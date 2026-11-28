@@ -2,7 +2,9 @@ import importlib
 import json
 import os
 import re
+import sqlite3
 import sys
+import tempfile
 from html.parser import HTMLParser
 from http.cookies import SimpleCookie
 from io import StringIO
@@ -18,7 +20,7 @@ from django.contrib.auth import get_user_model
 from django.core import mail
 from django.core.management import CommandError, call_command
 from django.db import IntegrityError, transaction
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.conf import settings
 from django.utils import timezone
 from django.urls import reverse
@@ -26,6 +28,7 @@ from django.contrib.staticfiles import finders
 
 from . import views
 from . import battle_services
+from . import dashboard_data
 from . import api_docs
 from .band_views import NEWS_ITEMS
 from .demo_flow import (
@@ -15094,3 +15097,100 @@ class SessionCookieHostScopeTests(TestCase):
         session_cookie = response.cookies[settings.SESSION_COOKIE_NAME]
         self.assertEqual(session_cookie["domain"], "")
         self.assertTrue(session_cookie.value)
+
+
+class OrchestrationDashboardEndToEndTests(TestCase):
+    """The orchestration dashboard aggregates the repo's planning artefacts
+    and the OpenCode sessions recorded for this repository, and serves them
+    to the designated admin account: a deployment without the flag serves
+    nothing of it, every other account is denied, the admin reads every
+    section, and the steering tab's save edits the root STEERING.md."""
+
+    def _fake_opencode_db(self, db_path):
+        """A copy of the storage shape opencode_sessions() reads, holding
+        one session for this repository and one for an unrelated directory."""
+        connection = sqlite3.connect(db_path)
+        connection.executescript(
+            """
+            CREATE TABLE session_v2 (
+                id text PRIMARY KEY,
+                slug text NOT NULL,
+                directory text NOT NULL,
+                title text,
+                version text NOT NULL,
+                agent text,
+                model text,
+                time_created integer NOT NULL,
+                time_updated integer NOT NULL
+            );
+            CREATE TABLE session_message (
+                id text PRIMARY KEY,
+                session_id text NOT NULL,
+                type text NOT NULL,
+                seq integer NOT NULL,
+                data text NOT NULL
+            );
+            """
+        )
+        connection.execute(
+            "INSERT INTO session_v2 VALUES (?, 'probe', ?, ?, '1', 'coder', ?, 1795889000000, 1795889100000)",
+            ("ses_dashboardprobe", str(settings.BASE_DIR),
+             "Fix the trusted card hover zoom", '{"id": "glm-5.3"}'),
+        )
+        connection.execute(
+            "INSERT INTO session_v2 VALUES (?, 'probe', '/home/lucas/other-repo', ?, '1', 'coder', ?, 1795888000000, 1795888100000)",
+            ("ses_otherrepoprobe", "Unrelated other repo session", '{"id": "glm-5.3"}'),
+        )
+        connection.execute(
+            "INSERT INTO session_message VALUES ('msg_dashboardprobe', ?, 'user', 1, ?)",
+            ("ses_dashboardprobe",
+             json.dumps({"text": "Fix the hover zoom so trusted cards zoom too."})),
+        )
+        connection.commit()
+        connection.close()
+        return db_path
+
+    def test_the_admin_reads_every_section_and_saves_a_steering_note(self):
+        dashboard_url = reverse("MMM:dashboard")
+        save_url = reverse("MMM:saveSteering")
+        admin = _verified_account("paintedpillars", ADMIN_ACCOUNT_EMAIL)
+
+        self.client.force_login(admin)
+        with override_settings(DASHBOARD_ENABLED=False):
+            self.assertEqual(self.client.get(dashboard_url).status_code, 404)
+            self.assertEqual(self.client.post(save_url, {"steering": "x"}).status_code, 404)
+
+        with override_settings(DASHBOARD_ENABLED=True):
+            self.client.logout()
+            self.assertRedirects(
+                self.client.get(dashboard_url),
+                f"{reverse('account_login')}?next={dashboard_url}",
+            )
+
+            self.client.force_login(_verified_account("someone.else", "someone.else@gmail.com"))
+            self.assertEqual(self.client.get(dashboard_url).status_code, 403)
+            self.assertEqual(self.client.post(save_url, {"steering": "x"}).status_code, 403)
+
+            self.client.force_login(admin)
+            with tempfile.TemporaryDirectory() as scratch:
+                db_path = self._fake_opencode_db(Path(scratch) / "opencode.db")
+                with mock.patch.object(dashboard_data, "opencode_db_path", return_value=db_path):
+                    page = self.client.get(dashboard_url).content.decode()
+                for section in ("Roadmap", "Done", "Rules", "Contexts", "Agents", "Sessions", "Steering"):
+                    self.assertIn(section, page)
+                self.assertIn("agent-loops/dashboard", page)
+                self.assertIn("Repository guidance", page)
+                self.assertIn("Fix the trusted card hover zoom", page)
+                self.assertNotIn("Unrelated other repo session", page)
+
+                steering_path = Path(scratch) / "STEERING.md"
+                with mock.patch.object(dashboard_data, "steering_path", return_value=steering_path):
+                    saved = self.client.post(save_url, {"steering": "Ship the dashboard polish first."})
+                    self.assertEqual(saved.status_code, 302)
+                    self.assertEqual(saved["Location"], dashboard_url + "#steering")
+                    self.assertEqual(steering_path.read_text(), "Ship the dashboard polish first.")
+                    self.assertIn(
+                        "Ship the dashboard polish first.",
+                        self.client.get(dashboard_url).content.decode(),
+                    )
+

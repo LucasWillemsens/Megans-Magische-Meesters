@@ -1,0 +1,129 @@
+{% extends 'base.jinja2' %}
+
+{% macro artefact_list(items, empty_text) %}
+    {% for item in items %}
+    <details class="dashboardItem">
+        <summary>{{ item.name }}</summary>
+        <pre class="dashboardItemContent">{{ item.content }}</pre>
+    </details>
+    {% else %}
+    <p class="dashboardEmpty">{{ empty_text }}</p>
+    {% endfor %}
+{% endmacro %}
+
+{% block title %}Orchestration dashboard{% endblock %}
+
+{% block body_class %}dashboardPage{% endblock %}
+
+{% block extra_head %}
+<link rel="stylesheet" href="{{ static('dashboard.css') }}">
+{% endblock %}
+
+{% block content %}
+<div class="dashboardShell">
+    <nav class="dashboardNav">
+        <h1>Orchestration</h1>
+        <button type="button" class="dashboardNavLink active" data-section="roadmap">Roadmap</button>
+        <button type="button" class="dashboardNavLink" data-section="done">Done</button>
+        <button type="button" class="dashboardNavLink" data-section="rules">Rules</button>
+        <button type="button" class="dashboardNavLink" data-section="contexts">Contexts</button>
+        <button type="button" class="dashboardNavLink" data-section="agents">Agents</button>
+        <button type="button" class="dashboardNavLink" data-section="sessions">Sessions</button>
+        <button type="button" class="dashboardNavLink" data-section="steering">Steering</button>
+    </nav>
+    <div class="dashboardMain">
+        <section class="dashboardSection active" id="roadmap">
+            <h2> Roadmap </h2>
+            <p>Every goal description under roadmap/, deepest paths last.</p>
+            {{ artefact_list(roadmapGoals, "No roadmap descriptions were found.") }}
+        </section>
+
+        <section class="dashboardSection" id="done">
+            <h2> Done </h2>
+            <p>Delivered work recorded under done/.</p>
+            {{ artefact_list(doneItems, "No done descriptions were found.") }}
+        </section>
+
+        <section class="dashboardSection" id="rules">
+            <h2> Rules </h2>
+            <p>The version log rules.md first, then every rule in rules/.</p>
+            {{ artefact_list(rules, "No rules were found.") }}
+        </section>
+
+        <section class="dashboardSection" id="contexts">
+            <h2> Contexts </h2>
+            <p>The context files agents read at the repository root. STEERING.md
+            appears here once it exists; the Steering tab creates it.</p>
+            {{ artefact_list(contextFiles, "No context files were found.") }}
+        </section>
+
+        <section class="dashboardSection" id="agents">
+            <h2> Agents </h2>
+            <p>The agent definitions from .opencode/agents/.</p>
+            {{ artefact_list(agents, "No agent definitions were found.") }}
+        </section>
+
+        <section class="dashboardSection" id="sessions">
+            <h2> Sessions </h2>
+            <p>OpenCode sessions this machine recorded for this repository,
+            newest first, read from its local storage.</p>
+            {% if sessions %}
+            <div class="dashboardTableWrap">
+                <table class="dashboardSessions">
+                    <thead>
+                        <tr>
+                            <th>Session</th>
+                            <th>Title</th>
+                            <th>Agent</th>
+                            <th>Model</th>
+                            <th>Messages</th>
+                            <th>Created</th>
+                            <th>Updated</th>
+                            <th>First prompt</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                    {% for session in sessions %}
+                        <tr>
+                            <td title="{{ session.id }}">{{ session.shortId }}</td>
+                            <td>{{ session.title }}</td>
+                            <td>{{ session.agent }}</td>
+                            <td>{{ session.model }}</td>
+                            <td class="dashboardNumber">{{ session.messageCount }}</td>
+                            <td>{{ printLocalTime(session.timeCreated) }}</td>
+                            <td>{{ printLocalTime(session.timeUpdated) }}</td>
+                            <td class="dashboardPrompt">{{ session.promptPreview }}</td>
+                        </tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% else %}
+            <p class="dashboardEmpty">
+                No OpenCode sessions were found for this repository on this machine.
+            </p>
+            {% endif %}
+        </section>
+
+        <section class="dashboardSection" id="steering">
+            <h2> Steering </h2>
+            <p>Edits the STEERING.md at the repository root, which agents
+            working in this workspace read before their next request.</p>
+            {% if not steeringExists %}
+            <p class="dashboardHint">
+                STEERING.md does not exist yet; saving creates it.
+            </p>
+            {% endif %}
+            <form method="post" class="dashboardSteeringForm" action="{{ saveSteeringUrl }}">
+                {{ csrf_input }}
+                <label for="steeringText">STEERING.md</label>
+                <textarea id="steeringText" name="steering" rows="18">{{ steeringContent }}</textarea>
+                <button type="submit">Save STEERING.md</button>
+            </form>
+        </section>
+    </div>
+</div>
+<script type="module" src="{{ static('dashboard.js') }}"></script>
+{% endblock %}
+
+{% block back_button %}<a class="backlink" href="{{ url('MMM:index') }}">back</a>{% endblock %}

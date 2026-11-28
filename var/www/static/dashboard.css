@@ -1,0 +1,185 @@
+:root {
+    --dashboard-accent: #2d4a2d;
+    --dashboard-accent-soft: #e6efe6;
+    --dashboard-panel: #ffffff;
+    --dashboard-border: #d8d8d8;
+    --dashboard-muted: #666666;
+    --dashboard-nav: #f0f0f0;
+}
+
+body.dashboardPage {
+    display: block;
+    padding: 0;
+    margin: 0;
+}
+
+.dashboardShell {
+    display: flex;
+    align-items: stretch;
+    min-height: 100vh;
+}
+
+.dashboardNav {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    padding: 1.25rem 1rem;
+    min-width: 10rem;
+    background: var(--dashboard-nav);
+    border-right: 1px solid var(--dashboard-border);
+}
+
+.dashboardNav h1 {
+    font-size: 1.3rem;
+    color: var(--dashboard-accent);
+    margin: 0 0 1rem 0;
+}
+
+.dashboardNavLink {
+    padding: 0.5rem 0.75rem;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.dashboardNavLink:hover {
+    background: var(--dashboard-accent-soft);
+}
+
+.dashboardNavLink.active {
+    background: var(--dashboard-accent);
+    color: #ffffff;
+}
+
+.dashboardMain {
+    flex: 1;
+    padding: 1.25rem 1.5rem;
+    min-width: 0;
+}
+
+.dashboardSection {
+    margin-bottom: 2rem;
+}
+
+body.dashboardTabsEnabled .dashboardSection {
+    display: none;
+}
+
+body.dashboardTabsEnabled .dashboardSection.active {
+    display: block;
+}
+
+.dashboardSection h2 {
+    margin: 0 0 0.25rem 0;
+}
+
+.dashboardSection > p {
+    color: var(--dashboard-muted);
+    margin-top: 0.25rem;
+}
+
+.dashboardEmpty {
+    color: var(--dashboard-muted);
+}
+
+.dashboardHint {
+    color: var(--dashboard-muted);
+    font-style: italic;
+}
+
+.dashboardItem {
+    background: var(--dashboard-panel);
+    border: 1px solid var(--dashboard-border);
+    border-radius: 6px;
+    margin-bottom: 0.5rem;
+}
+
+.dashboardItem summary {
+    padding: 0.5rem 0.75rem;
+    font-weight: 600;
+    cursor: pointer;
+    overflow-wrap: anywhere;
+}
+
+.dashboardItemContent {
+    margin: 0;
+    padding: 0.75rem;
+    border-top: 1px solid var(--dashboard-border);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-height: 24rem;
+    overflow-y: auto;
+    font-size: 0.85rem;
+    font-family: ui-monospace, monospace;
+}
+
+.dashboardTableWrap {
+    background: var(--dashboard-panel);
+    border: 1px solid var(--dashboard-border);
+    border-radius: 6px;
+    overflow-x: auto;
+}
+
+.dashboardSessions {
+    border-collapse: collapse;
+    width: 100%;
+    font-size: 0.85rem;
+}
+
+.dashboardSessions th,
+.dashboardSessions td {
+    padding: 0.45rem 0.6rem;
+    border-bottom: 1px solid var(--dashboard-border);
+    text-align: left;
+    vertical-align: top;
+}
+
+.dashboardSessions th {
+    background: var(--dashboard-accent-soft);
+}
+
+.dashboardSessions tr:last-child td {
+    border-bottom: none;
+}
+
+.dashboardNumber {
+    text-align: right;
+}
+
+.dashboardPrompt {
+    white-space: pre-line;
+    max-width: 22rem;
+    color: var(--dashboard-muted);
+}
+
+.dashboardSteeringForm {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    max-width: 40rem;
+}
+
+.dashboardSteeringForm textarea {
+    font: inherit;
+    padding: 0.5rem;
+    border: 1px solid var(--dashboard-border);
+    border-radius: 6px;
+}
+
+.dashboardSteeringForm button {
+    align-self: flex-start;
+    padding: 0.5rem 1rem;
+    border: 1px solid var(--dashboard-border);
+    border-radius: 6px;
+    background: var(--dashboard-accent-soft);
+    font: inherit;
+    cursor: pointer;
+}
+
+.dashboardSteeringForm button:hover {
+    background: var(--dashboard-accent);
+    color: #ffffff;
+}

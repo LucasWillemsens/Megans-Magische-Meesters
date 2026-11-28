@@ -126,6 +126,13 @@ ACCOUNT_DEFAULT_HTTP_PROTOCOL = env_value('MMM_ACCOUNT_HTTP_PROTOCOL', 'https')
 # The one account whose linked email is allowed into the game's admin pages.
 ADMIN_EMAIL = env_value('MMM_ADMIN_EMAIL', 'paintedpillars@gmail.com')
 
+# The orchestration dashboard aggregates the repo's planning artefacts and
+# the on-disk OpenCode sessions for the designated admin account. It follows
+# the deployment, not the debug server: on (MMM_DEBUG off) it is served
+# unless MMM_DASHBOARD=0 disables it, while a debug runserver keeps it off
+# unless MMM_DASHBOARD=1 opts in.
+DASHBOARD_ENABLED = env_flag('MMM_DASHBOARD', not DEBUG)
+
 SESSION_COOKIE_SECURE = env_flag('MMM_SECURE_COOKIES', False)
 SESSION_COOKIE_HTTPONLY = False  # Set to True to prevent JavaScript access to cookies
 SESSION_COOKIE_SAMESITE = 'Lax'  # Adjust as needed (None, Lax, Strict)
