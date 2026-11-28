@@ -34,6 +34,9 @@ env/
 # Assets downloaded
 assets/downloaded/
 
+# Orchestration steering, edited from the admin dashboard
+STEERING.md
+
 # Per-PR test environment runtime state
 /var/deployments/
 

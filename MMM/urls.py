@@ -17,11 +17,15 @@ Including another URLconf
 from django.urls import path
 
 from . import api_views
+from . import dashboard_views
 from . import views
 
 app_name = "MMM"
 urlpatterns = [
     path("admin/", views.index, name="index"),
+
+    path("dashboard/", dashboard_views.dashboard, name="dashboard"),
+    path("dashboard/steering/", dashboard_views.saveSteering, name="saveSteering"),
 
     path("", views.home, name="home"),
     path("title/", views.titlePage, name="titlePage"),
@@ -31,6 +35,8 @@ urlpatterns = [
     path("deck/name/", views.renameDeckPlayer, name="renameDeckPlayer"),
     path("settings/", views.demoSettings, name="demoSettings"),
     path("settings/zoom/", views.toggleCardZoom, name="toggleCardZoom"),
+    path("settings/hold/", views.setShortcutHold, name="setShortcutHold"),
+    path("settings/specials/", views.toggleSpecialsAutochoose, name="toggleSpecialsAutochoose"),
 
     path("player/<int:player_id>/", views.viewPlayer, name="viewPlayer"),
 

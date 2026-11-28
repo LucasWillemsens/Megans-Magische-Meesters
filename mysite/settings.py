@@ -126,6 +126,13 @@ ACCOUNT_DEFAULT_HTTP_PROTOCOL = env_value('MMM_ACCOUNT_HTTP_PROTOCOL', 'https')
 # The one account whose linked email is allowed into the game's admin pages.
 ADMIN_EMAIL = env_value('MMM_ADMIN_EMAIL', 'paintedpillars@gmail.com')
 
+# The orchestration dashboard aggregates the repo's planning artefacts and
+# the on-disk OpenCode sessions for the designated admin account. It follows
+# the deployment, not the debug server: on (MMM_DEBUG off) it is served
+# unless MMM_DASHBOARD=0 disables it, while a debug runserver keeps it off
+# unless MMM_DASHBOARD=1 opts in.
+DASHBOARD_ENABLED = env_flag('MMM_DASHBOARD', not DEBUG)
+
 SESSION_COOKIE_SECURE = env_flag('MMM_SECURE_COOKIES', False)
 SESSION_COOKIE_HTTPONLY = False  # Set to True to prevent JavaScript access to cookies
 SESSION_COOKIE_SAMESITE = 'Lax'  # Adjust as needed (None, Lax, Strict)
@@ -210,6 +217,29 @@ TIME_ZONE = 'Europe/Amsterdam'
 USE_I18N = True
 
 USE_TZ = True
+
+
+# Email
+
+# The contact form delivers a signed-in visitor's message to the band at
+# this address with a copy to the sender's own email. SMTP credentials
+# come from the deployment environment; without a configured host the
+# console backend prints the mail instead of sending it, so development
+# and unconfigured deployments need no secrets.
+CONTACT_EMAIL = env_value('MMM_CONTACT_EMAIL', 'paintedpillars@gmail.com')
+
+DEFAULT_FROM_EMAIL = env_value('MMM_DEFAULT_FROM_EMAIL', CONTACT_EMAIL)
+
+EMAIL_HOST = env_value('MMM_SMTP_HOST', '')
+EMAIL_BACKEND = (
+    'django.core.mail.backends.smtp.EmailBackend'
+    if EMAIL_HOST
+    else 'django.core.mail.backends.console.EmailBackend'
+)
+EMAIL_PORT = int(env_value('MMM_SMTP_PORT', '587'))
+EMAIL_HOST_USER = env_value('MMM_SMTP_USER', '')
+EMAIL_HOST_PASSWORD = env_value('MMM_SMTP_PASSWORD', '')
+EMAIL_USE_TLS = env_flag('MMM_SMTP_USE_TLS', True)
 
 
 # Static files (CSS, JavaScript, Images)

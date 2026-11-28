@@ -414,6 +414,12 @@ class loadingAnimationsSystem {
         }
 
         if (phase === 'enemy') {
+            document
+                .querySelector('.playerScreen .deckHand .end-turn')
+                ?.addEventListener('click', (event) => {
+                    event.preventDefault();
+                    this.skipAnimations();
+                });
             focusEnemySide();
             playerElements.forEach(animateElement);
             let cursor = playerElements.length * perElementWindow;
@@ -430,7 +436,7 @@ class loadingAnimationsSystem {
                     : 0;
                 const boardWindow = markerWindow + Math.max(movesWindow, delay / 2);
                 schedule(() => {
-                    turnMarker(boardWindow - 300, `${name}'s turn`, this._scheduler);
+                    turnMarker(boardWindow - 300, `${possessive(name)} turn`, this._scheduler);
                 }, cursor);
                 if (boardElements.length > 0) {
                     schedule(() => {
@@ -624,19 +630,20 @@ class loadingAnimationsSystem {
         const element = document.querySelector(selector);
         if (!element) return;
 
-        // Determine if this is a trust-only effect (no flight, just glow)
+        // Determine if this is a trust-only effect (no lane change, just the
+        // flight into the lane's trusted row)
         if (cardInfo.trust && cardInfo.sourceLane === cardInfo.destinationLane) {
-            // Card stays in place, just add trust glow
-            element.classList.add('trust-glow');
-            this._scheduler.schedule(() => {
-                element.classList.remove('trust-glow');
-            }, cardDuration + 500);
+            this._flyTrustedCard(element, cardInfo, cardDuration);
             return;
         }
 
         // Use duplicateCard for flight animations
         const sourceLane = cardInfo.sourceLane;
         const sourceOrdinal = cardInfo.sourceOrdinal;
+        // A play that moves the card onto a lane puts the real element at its
+        // destination slot first, hidden, so the flight lands on the card in
+        // the lane where it stays until the shuffle-back wave takes it.
+        this._placeCardAtDestinationLane(element, cardInfo);
         // Create duplicate flying from source to the element's current position
         const duplicate = duplicateCard(element, sourceLane, sourceOrdinal);
         if (duplicate) {
@@ -662,6 +669,84 @@ class loadingAnimationsSystem {
                 duplicate.classList.add('to-original');
             });
         }
+    }
+
+    _placeCardAtDestinationLane(element, cardInfo) {
+        const laneNames = {1: 'Intelligence', 2: 'Speed', 3: 'Visciousness', 4: 'Resolve'};
+        const destinationLane = Number.parseInt(cardInfo.destinationLane, 10);
+        if (!laneNames[destinationLane] || destinationLane === Number.parseInt(cardInfo.sourceLane, 10)) {
+            return;
+        }
+        const enemyBoard = element.closest('.enemyBoard');
+        const laneElement = enemyBoard
+            ? enemyBoard.querySelector(`.lane.${laneNames[destinationLane]}`)
+            : document.querySelector(`.playerScreen .playerBoard .lane.${laneNames[destinationLane]}`);
+        const laneRow = laneElement ? findCardRowForOrdinal(laneElement, cardInfo.destinationOrdinal, 5) : null;
+        if (!laneRow) return;
+        element.classList.add('loading');
+        const insertIndex = Math.min(
+            Math.max(0, Number.parseInt(cardInfo.destinationOrdinal, 10) - 1),
+            laneRow.children.length,
+        );
+        laneRow.insertBefore(element, laneRow.children[insertIndex] ?? null);
+    }
+
+    _flyTrustedCard(element, cardInfo, cardDuration) {
+        // The board renders the newly trusted card on its untrusted lane
+        // slot; move the real card, hidden, into its lane's trusted row
+        // and fly an upright clone from the old slot onto it, so the card
+        // visibly travels into the trusted row and lands rotated into the
+        // sideways trusted presentation.
+        this._placeCardAtTrustedRow(element, cardInfo);
+        const duplicate = duplicateCard(element, cardInfo.sourceLane, cardInfo.sourceOrdinal, true);
+        if (!duplicate) {
+            element.classList.remove('loading');
+            element.classList.add('trust-glow');
+            this._scheduler.schedule(() => element.classList.remove('trust-glow'), 1500);
+            return;
+        }
+        const moveDuration = Math.min(1.0, cardDuration / 1000);
+        const targetRect = element.getBoundingClientRect();
+        const sourceRect = duplicate.getBoundingClientRect();
+        duplicate.style.setProperty('--move-duration', `${moveDuration}s`);
+        duplicate.style.setProperty('--move-x', `${targetRect.left + targetRect.width / 2 - sourceRect.left - sourceRect.width / 2}px`);
+        duplicate.style.setProperty('--move-y', `${targetRect.top + targetRect.height / 2 - sourceRect.top - sourceRect.height / 2}px`);
+        duplicate.classList.add('trust-flight');
+        let revealed = false;
+        const onReveal = () => {
+            if (revealed) return;
+            revealed = true;
+            duplicate.remove();
+            element.classList.remove('loading');
+            element.classList.add('trust-glow');
+            this._scheduler.schedule(() => element.classList.remove('trust-glow'), 1500);
+        };
+        duplicate.addEventListener('transitionend', onReveal, { once: true });
+        this._scheduler.schedule(onReveal, moveDuration * 1000 + 100);
+        requestAnimationFrame(() => {
+            duplicate.classList.add('to-original');
+        });
+    }
+
+    _placeCardAtTrustedRow(element, cardInfo) {
+        const laneNames = {1: 'Intelligence', 2: 'Speed', 3: 'Visciousness', 4: 'Resolve'};
+        const laneNumber = Number.parseInt(cardInfo.destinationLane, 10);
+        const laneName = laneNames[laneNumber];
+        if (!laneName) return;
+        const enemyBoard = element.closest('.enemyBoard');
+        const laneElement = enemyBoard
+            ? enemyBoard.querySelector(`.lane.${laneName}`)
+            : document.querySelector(`.playerScreen .playerBoard .lane.${laneName}`);
+        const trustedRow = laneElement
+            ? laneElement.querySelector(':scope > ul.cardRow[title="trustedCards"]')
+            : null;
+        if (!trustedRow) return;
+        element.classList.add('loading', 'trustedCard');
+        const insertIndex = Math.min(
+            Math.max(0, Number.parseInt(cardInfo.destinationOrdinal, 10) - 1),
+            trustedRow.children.length,
+        );
+        trustedRow.insertBefore(element, trustedRow.children[insertIndex] ?? null);
     }
 
     _playParticipantEffectStep(step, duration) {
@@ -793,6 +878,11 @@ class loadingAnimationsSystem {
         duplicate.style.zIndex = 1000;
         document.body.appendChild(duplicate);
 
+        const sourceCard = document.querySelector(`[data-card-id="${cardInfo.cardId}"]`);
+        if (sourceCard) {
+            sourceCard.classList.add('loading');
+        }
+
         // Animate to deck center at normal size, fading out
         requestAnimationFrame(() => {
             duplicate.style.left = `${deckRect.left + deckRect.width / 2 - elRect.width / 2}px`;
@@ -864,6 +954,11 @@ class loadingAnimationsSystem {
             board.classList.add('board-dimmed');
         }
     }
+}
+
+function possessive(name) {
+    const trimmed = name.trim();
+    return /s$/i.test(trimmed) ? `${trimmed}'` : `${trimmed}'s`;
 }
 
 function showBanner(text, holdMs = 2000, variant = 'special', scheduler = null) {
@@ -1033,7 +1128,7 @@ function insertHandClone(source, clone) {
     }
 }
 
-function duplicateCard(element, lane, ordinal)
+function duplicateCard(element, lane, ordinal, keepFaceUp = false)
 {
     let laneElement  = null;
     const enemyBoard = element.closest('.enemyBoard');
@@ -1120,6 +1215,11 @@ function duplicateCard(element, lane, ordinal)
             laneElement.insertBefore(duplicate, beforeElement);
         } else {
             laneElement.appendChild(duplicate);
+        }
+        if (keepFaceUp) {
+            // A trust flight departs from a face-up lane card: the clone
+            // keeps the card's upright face-up look at its source slot.
+            return duplicate;
         }
         duplicate.classList.add('flipFaceUp');
         duplicate.classList.add('faceDown');

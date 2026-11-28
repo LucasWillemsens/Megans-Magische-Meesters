@@ -8,6 +8,8 @@ from django.urls import reverse
 from .account_access import is_admin_account
 
 from .battle_services import (
+    SPECIAL_WAITING_MESSAGE,
+    _ordered_lane_cards,
     chunk_hand_cards,
     context_board,
     cookie_staged_plays,
@@ -42,6 +44,14 @@ from .models import (
 
 TURN_PHASE_COOKIE = "turn_phase"
 CARD_ZOOM_SESSION_KEY = "card_zoom"
+SPECIALS_AUTOCHOOSE_SESSION_KEY = "specials_autochoose"
+SHORTCUT_HOLD_SESSION_KEY = "shortcut_hold_ms"
+SHORTCUT_HOLD_MIN_MS = 0
+SHORTCUT_HOLD_MAX_MS = 2000
+SHORTCUT_HOLD_STEP_MS = 100
+SHORTCUT_HOLD_DEFAULT_MS = 1000
+END_TURN_MOVES_BLOCKED_TITLE = "End turn is unavailable while your moves animate"
+HAND_CARD_DECK_BLOCKED_TITLE = "This card is in the deck and cannot be played"
 OWNED_CARD_SORT_KEYS = {"name", "type", "date"}
 DEMO_PLAYER_SESSION_KEY = "demo_player_id"
 TITLE_VISITED_SESSION_KEY = "title_visited"
@@ -122,11 +132,23 @@ def card_zoom_enabled(request):
     return bool(request.session.get(CARD_ZOOM_SESSION_KEY, True))
 
 
+def specials_autochoose(request):
+    return bool(request.session.get(SPECIALS_AUTOCHOOSE_SESSION_KEY, True))
+
+
+def shortcut_hold_ms(request):
+    return request.session.get(SHORTCUT_HOLD_SESSION_KEY, SHORTCUT_HOLD_DEFAULT_MS)
+
+
 def demoSettings(request):
     context = {
         "player": current_demo_player(request),
         "cardZoomEnabled": card_zoom_enabled(request),
         "toggleZoomUrl": reverse("MMM:toggleCardZoom"),
+        "shortcutHoldMs": shortcut_hold_ms(request),
+        "saveHoldUrl": reverse("MMM:setShortcutHold"),
+        "specialsAutochoose": specials_autochoose(request),
+        "toggleSpecialsUrl": reverse("MMM:toggleSpecialsAutochoose"),
     }
     return _render(request, "MMM/settings.jinja2", context)
 
@@ -135,6 +157,27 @@ def toggleCardZoom(request):
     if request.method != "POST":
         return redirect(reverse("MMM:demoSettings"))
     request.session[CARD_ZOOM_SESSION_KEY] = request.POST.get("enable", "") == "true"
+    return redirect(reverse("MMM:demoSettings"))
+
+
+def toggleSpecialsAutochoose(request):
+    if request.method != "POST":
+        return redirect(reverse("MMM:demoSettings"))
+    request.session[SPECIALS_AUTOCHOOSE_SESSION_KEY] = (
+        request.POST.get("enable", "") == "true"
+    )
+    return redirect(reverse("MMM:demoSettings"))
+
+
+def setShortcutHold(request):
+    if request.method != "POST":
+        return redirect(reverse("MMM:demoSettings"))
+    try:
+        requested_ms = int(request.POST.get("hold_ms", ""))
+    except ValueError:
+        requested_ms = shortcut_hold_ms(request)
+    clamped_ms = max(SHORTCUT_HOLD_MIN_MS, min(SHORTCUT_HOLD_MAX_MS, requested_ms))
+    request.session[SHORTCUT_HOLD_SESSION_KEY] = clamped_ms - clamped_ms % SHORTCUT_HOLD_STEP_MS
     return redirect(reverse("MMM:demoSettings"))
 
 
@@ -420,15 +463,18 @@ def viewBoard(request, game_id, player_id, error_message="", clear_cookies=False
     bot_timelines = []
     if phase_from_cookie and turn_phase == "enemy":
         finished, _, _ = game_outcome(game)
-        if not finished:
+        if not finished and game.pendingSpecial is None:
             try:
-                bot_actions, bot_timelines = run_bot_turn(game, player_id)
+                bot_actions, bot_timelines = run_bot_turn(
+                    game, player_id, specials_autochoose(request)
+                )
             except Exception as exc:
                 bot_actions = []
                 bot_timelines = []
                 error_message = str(exc)
             game.roundNumber = max(game.roundNumber, 1) + 1
             game.save(update_fields=["roundNumber"])
+            game.refresh_from_db(fields=["pendingSpecial"])
         plays_by_card = {}
         for bot_action in bot_actions:
             play = plays_by_card.setdefault(str(bot_action["cardId"]), dict(bot_action))
@@ -440,6 +486,14 @@ def viewBoard(request, game_id, player_id, error_message="", clear_cookies=False
 
     finished, _, _ = game_outcome(game)
 
+    special_waiting = game.pendingSpecial is not None
+    end_turn_blocked_reason = (
+        END_TURN_MOVES_BLOCKED_TITLE
+        if turn_phase == "playerMoves"
+        else (SPECIAL_WAITING_MESSAGE if special_waiting and turn_phase != "enemy" else "")
+    )
+    draw_blocked_reason = SPECIAL_WAITING_MESSAGE if special_waiting else ""
+
     if not clear_cookies:
         clear_cookies = turn_phase == "enemy"
 
@@ -450,10 +504,11 @@ def viewBoard(request, game_id, player_id, error_message="", clear_cookies=False
             response.delete_cookie(TURN_PHASE_COOKIE, path=board_url)
         return response
 
-    own_board = context_board(gameCards, current_participant.id)
+    pre_shuffle_cards = _pre_shuffle_cards_by_participant(timeline_steps)
+    own_board = context_board(gameCards, current_participant.id, pre_shuffle_cards.get(current_participant.id))
     enemy_boards = []
     for enemy_participant in game.history.participants.exclude(id=current_participant.id).select_related("player"):
-        enemy_board = context_board(gameCards, enemy_participant.id)
+        enemy_board = context_board(gameCards, enemy_participant.id, pre_shuffle_cards.get(enemy_participant.id))
 
         enemy_boards.append(
             {
@@ -488,10 +543,15 @@ def viewBoard(request, game_id, player_id, error_message="", clear_cookies=False
         "turnAllowances": current_participant.getTurnAllowances(),
         "enemyBoards": enemy_boards,
         "turnPhase": turn_phase,
+        "pendingSpecial": game.pendingSpecial,
+        "end_turn_blocked_reason": end_turn_blocked_reason,
+        "draw_blocked_reason": draw_blocked_reason,
+        "handCardDeckBlockedTitle": HAND_CARD_DECK_BLOCKED_TITLE,
         "nextUrl": result_url if finished and turn_phase != "playerMoves" else board_url,
         "actionPlays": action_plays or [],
         "timelineSteps": timeline_steps or [],
         "cardZoomEnabled": card_zoom_enabled(request),
+        "shortcutHoldMs": shortcut_hold_ms(request),
     }
     response = _render(request, "MMM/battle/viewBoard.jinja2", context, clear_cookies=clear_cookies)
 
@@ -525,6 +585,7 @@ def boardAction(request, game_id, player_id):
         current_participant,
         action,
         cookie_staged_plays(request.COOKIES, game),
+        specials_autochoose=specials_autochoose(request),
     )
 
     request.session['plays'] = []
@@ -611,8 +672,18 @@ def _addLoadingAnimations(context, request):
         )
     context["handCards"] = _update_moved_hand_cards(context["handCards"], plays)
     context["handFans"] = chunk_hand_cards(context["handCards"])
-    context["ownLaneRows"] = _update_played_cards(context["ownLaneRows"],plays)
+    trust_sources = _timeline_trust_sources(context.get("timelineSteps"))
+    context["ownLaneRows"] = _stage_trusted_cards_on_lanes(
+        context["ownLaneRows"],
+        trust_sources.get(context["current_participant"].id, {}),
+    )
+    context["ownLaneRows"] = _update_played_cards(context["ownLaneRows"], plays)
     for enemy_board in context.get("enemyBoards", []):
+        enemy_trust_sources = trust_sources.get(enemy_board["participant"].id, {})
+        if enemy_trust_sources:
+            enemy_board["laneRows"] = _stage_trusted_cards_on_lanes(
+                enemy_board["laneRows"], enemy_trust_sources
+            )
         enemy_plays = [
             play
             for play in plays
@@ -623,8 +694,15 @@ def _addLoadingAnimations(context, request):
             enemy_board["handCards"] = _update_moved_hand_cards(
                 enemy_board["handCards"], enemy_plays
             )
-            enemy_board["handFans"] = chunk_hand_cards(enemy_board["handCards"])
     return context
+
+
+def _mark_card_as_loading(card, play):
+    if play["sourceLane"] is not None:
+        card.state.lane = play["sourceLane"]
+    if play["sourceOrdinal"] is not None:
+        card.state.laneOrdinal = play["sourceOrdinal"]
+    card.cssClass = "loading"
 
 
 def _update_moved_hand_cards(hand_cards, plays):
@@ -632,12 +710,70 @@ def _update_moved_hand_cards(hand_cards, plays):
         card_id = int(play["cardId"])
         for card in hand_cards:
             if card.id == card_id:
-                if play["sourceLane"] is not None:
-                    card.state.lane = play["sourceLane"]
-                if play["sourceOrdinal"] is not None:
-                    card.state.laneOrdinal = play["sourceOrdinal"]
-                card.cssClass = "loading"
+                _mark_card_as_loading(card, play)
     return hand_cards
+
+
+def _pre_shuffle_cards_by_participant(timeline_steps):
+    """Group the timeline's shuffle-back entries per participant; a card a
+    card-effect step plays out of the hand keeps its hand slot for the
+    render instead of its played lane, so it stays visible in the hand
+    until its flight departs and lands in the lane; context_board renders
+    the shuffled-back cards on their pre-shuffle lanes and hand slots —
+    the drawn card of the deck-emptying draw included, staged in the hand
+    for its deck->hand flight."""
+    pre_shuffle_cards = {}
+    played_hand_ordinals = {}
+    for step in timeline_steps or []:
+        if step["kind"] == "card-effect":
+            for card in step["affectedCards"]:
+                if card["sourceLane"] == 0 and card["destinationLane"] > 0:
+                    played_hand_ordinals.setdefault(step["participantId"], {})[card["cardId"]] = card["sourceOrdinal"]
+            continue
+        if step["kind"] != "shuffle-back":
+            continue
+        hand_ordinals = played_hand_ordinals.get(step["participantId"], {})
+        entries = pre_shuffle_cards.setdefault(step["participantId"], [])
+        for card in step["affectedCards"]:
+            if card["cardId"] in hand_ordinals:
+                card = {**card, "sourceLane": 0, "sourceOrdinal": hand_ordinals[card["cardId"]]}
+            entries.append(card)
+    return pre_shuffle_cards
+
+
+def _timeline_trust_sources(timeline_steps):
+    """The timeline's trust card-effects per participant: which cards the
+    special newly trusted and the lane slot each one still sits on."""
+    trust_sources = {}
+    for step in timeline_steps or []:
+        if step["kind"] != "card-effect":
+            continue
+        for card in step["affectedCards"]:
+            if card["trust"]:
+                trust_sources.setdefault(step["participantId"], {})[card["cardId"]] = card
+    return trust_sources
+
+
+def _stage_trusted_cards_on_lanes(lane_rows, trust_sources):
+    """Render the timeline's newly trusted cards as untrusted lane cards on
+    their pre-trust slots, so the trust card-effect flight carries each one
+    into its lane's trusted row when the timeline plays."""
+    if not trust_sources:
+        return lane_rows
+    for row in lane_rows:
+        staged_cards = [card for card in row["trustedCards"] if card.id in trust_sources]
+        if not staged_cards:
+            continue
+        row["trustedCards"] = [
+            card for card in row["trustedCards"] if card.id not in trust_sources
+        ]
+        for card in staged_cards:
+            source = trust_sources[card.id]
+            card.state.trusted = False
+            card.state.lane = source["sourceLane"]
+            card.state.laneOrdinal = source["sourceOrdinal"]
+        row["cards"] = _ordered_lane_cards(row["cards"] + staged_cards)
+    return lane_rows
 
 
 def _update_played_cards(lane_rows, plays):
@@ -646,9 +782,5 @@ def _update_played_cards(lane_rows, plays):
         for row in lane_rows:
             for card in row["cards"]:
                 if card.id == card_id:
-                    if play["sourceLane"] is not None:
-                        card.state.lane = play["sourceLane"]
-                    if play["sourceOrdinal"] is not None:
-                        card.state.laneOrdinal = play["sourceOrdinal"]
-                    card.cssClass = "loading"
+                    _mark_card_as_loading(card, play)
     return lane_rows
