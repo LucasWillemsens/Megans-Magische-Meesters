@@ -13814,11 +13814,13 @@ console.log('end turn release keys ok');
         several cards and the zoomed stage always shows the same card that
         carries the hover highlight — frozen together through the cooldown,
         moved together by one event after it — never one card highlighted
-        while another one is zoomed. Tabbing keyboard focus onto a card
-        zoomes it the same way, straight through the cooldown, and the
-        zoomed copy in the middle of the screen never joins the tab order.
-        Leaving the card, the screen or pressing Escape closes the stage as
-        before.
+        while another one is zoomed. My own trusted lane cards are part of
+        that sweep: hovering one zoomes it like every other card on my
+        board, untrusted lane cards unchanged. Tabbing keyboard focus onto
+        a card zoomes it the same way, straight through the cooldown, and
+        the zoomed copy in the middle of the screen never joins the tab
+        order. Leaving the card, the screen or pressing Escape closes the
+        stage as before.
         """
         zoom_js = _read_static_asset('cardZoom.js')
         hover_js = _read_static_asset('hoverCooldown.js')
@@ -13842,6 +13844,20 @@ const hologramRow = new FakeElement('ul', 'hologramRow');
 lane.appendChild(hologramRow);
 const hologram = new FakeElement('div', 'hologram');
 hologramRow.appendChild(hologram);
+const untrustedRow = new FakeElement('ul', 'cardRow');
+untrustedRow.setAttribute('title', 'cards');
+lane.appendChild(untrustedRow);
+const untrustedLaneCard = new FakeElement('li', 'cardContainer');
+untrustedLaneCard.offsetHeight = 90;
+untrustedLaneCard.appendChild(new FakeElement('div', 'card smallCard'));
+untrustedRow.appendChild(untrustedLaneCard);
+const trustedRow = new FakeElement('ul', 'cardRow');
+trustedRow.setAttribute('title', 'trustedCards');
+lane.appendChild(trustedRow);
+const trustedLaneCard = new FakeElement('li', 'cardContainer trustedCard');
+trustedLaneCard.offsetHeight = 90;
+trustedLaneCard.appendChild(new FakeElement('div', 'card smallCard'));
+trustedRow.appendChild(trustedLaneCard);
 
 const stripNotSegments = (part) => part.replace(/:not\([^)]*\)/g, ' ');
 FakeElement.prototype.matches = function (selector) {
@@ -14098,6 +14114,23 @@ assert('whichever input moved last owns the zoom',
 pressEscape();
 assert('Escape releases the focus-driven zoom the same way as the hover-driven one',
     zoomStage() === null && !secondCard.classes.has('card-zoomed'));
+
+nowMs = 7200;
+mouseMove(trustedLaneCard);
+assert('hovering one of my trusted lane cards zooms it like every other card on my board',
+    zoomStage() !== null && hoverManager.hoveredCard === trustedLaneCard &&
+    manager.zoomedCard === trustedLaneCard &&
+    trustedLaneCard.classes.has('card-hover') && trustedLaneCard.classes.has('card-zoomed') &&
+    zoomStage().children[0] !== trustedLaneCard &&
+    zoomStage().children[0].classes.has('trustedCard') &&
+    zoomScaleValues[zoomScaleValues.length - 1] === '5.6');
+nowMs = 7800;
+mouseMove(untrustedLaneCard);
+assert('the zoom then moves on from the trusted card to an untrusted lane card unchanged',
+    zoomStage() !== null && hoverManager.hoveredCard === untrustedLaneCard &&
+    manager.zoomedCard === untrustedLaneCard &&
+    untrustedLaneCard.classes.has('card-hover') && untrustedLaneCard.classes.has('card-zoomed') &&
+    !trustedLaneCard.classes.has('card-hover') && !trustedLaneCard.classes.has('card-zoomed'));
 
 console.log('hover and focus zoom stay one card ok');
 """.replace('__HOVER_JS__', repr(hover_js)).replace('__ZOOM_JS__', repr(zoom_js))
