@@ -12,6 +12,12 @@
 - Turn limits are enforced by `BattleParticipant.drawCard()` / `playCard()`; `getTurnAllowances()` feeds the board's `#turnLimits` data and client-side staged-action guards. Keep these limits in sync.
 - Plays/flips are staged in cookies keyed by `GameCard` ID with a JSON payload (`laneValue`, `sourceLane`, `sourceOrdinal`, `flipFaceUp`); `boardAction()` consumes them via `playcards()`. On `end_turn`, the POST does not run the bot: it marks the enemy phase, and the next `viewBoard()` GET runs `_run_bot_turn()`. Preserve this phase/animation flow when changing board actions.
 
+## Way of working
+
+- The way of working serves one purpose: pursuing and refining fun features in the quickest way that minimizes bugs. It never optimizes for volume — adding a large amount of mechanics and completing all goals in the roadmap, ending up with a messy game riddled with side effects, is failure, not progress. The roadmap is a menu of fun-feature opportunities, not a completionist contract.
+- Adding something new stays easy and smooth: a new feature fits neatly into the project and the structure of the game adapts to it, because changes and additions are inevitable.
+- At a new requested change, the whole context it touches is understood before anything changes, and the change itself is understood completely and planned roughly — enough to align with the user, never in detail that restricts future adaptation.
+
 ## User-centric requirements, plans, and tests
 
 - Requirements and plans come from the user and speak in terms of what the user sees and can do: agent-derived scoping is never encoded as agreed specification — preserve user input and mark unresolved choices as open. Roadmap descriptions and their acceptance criteria specify user-visible, checkable behavior that survives renames; naming files and describing seams and concerns is the allowed specificity, and a one-line fix never becomes a roadmap entry.

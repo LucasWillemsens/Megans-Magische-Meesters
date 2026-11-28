@@ -9,3 +9,4 @@
 - 2026-11-25 — user-centric-requirements-and-planning v1 — merges the same-day tests-assert-user-visible-behavior-never-markup-shells-or-literal-source-text rule (removed with its log entry) and absorbs the pr-35-polish roadmap-descriptions candidate (PR #36)
 - 2026-11-25 — user-centric-requirements-and-planning v2 — absorbed the painted-pillars-site preserve-user-intent candidate (PR #32) into description and context
 - 2026-11-25 — user-centric-requirements-and-planning v3 — description sharpened at user direction: example lists moved to the context and testing reframed as the art of having less — not encouraged, unit tests near-useless beyond the coding agent verifying itself, only meaningful end-to-end tests and cleanup or merging
+- 2026-11-28 — way-of-working-optimizes-for-quickly-pursuing-and-refining-fun-features-with-minimal-bugs-not-for-volume-or-roadmap-completion v1
