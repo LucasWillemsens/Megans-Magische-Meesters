@@ -1,0 +1,10 @@
+Show the project's memory artefacts and make rule candidates reorderable by drag and drop. The end-to-end test verifies these files are discoverable and that moving a candidate changes its displayed priority order.
+
+Implementation:
+1. Include roadmap scratchpads, area lessons.md files, and candidates.md files in the dashboard's memory artefacts.
+2. Present rule candidates in an ordered list that can be rearranged by drag and drop.
+3. Preserve the user's chosen candidate order when the dashboard is revisited.
+
+Acceptance criteria:
+- [ ] Available scratchpad.md, lessons.md, and candidates.md files are shown with their paths and contents.
+- [ ] Rule candidates can be dragged into a different order, and the changed order remains visible after reload.

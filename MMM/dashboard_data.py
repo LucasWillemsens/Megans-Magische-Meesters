@@ -3,6 +3,12 @@ and done descriptions, the rules, the repo's context files, the agent
 definitions, and the OpenCode sessions this machine has recorded for the
 repository.
 
+Every read and the one write resolve against the working repository that
+settings.WORKING_REPO names, so a deployment can report on the canonical
+working repository's live files — uncommitted work included — instead of
+its own checkout: production passes that path through its deployment
+environment, while local and PR deployments default to their own checkout.
+
 This module is the single seam for dashboard data: every function returns
 plain data shaped for the template, so a later OpenCode server-API
 integration can replace the on-disk reading in opencode_sessions() with the
@@ -23,8 +29,12 @@ from django.conf import settings
 PROMPT_PREVIEW_CHARS = 240
 
 
+def working_repo():
+    return Path(settings.WORKING_REPO)
+
+
 def steering_path():
-    return Path(settings.BASE_DIR) / "STEERING.md"
+    return working_repo() / "STEERING.md"
 
 
 def steering_content():
@@ -43,15 +53,15 @@ def opencode_db_path():
 
 
 def roadmap_goals():
-    return _description_entries(Path(settings.BASE_DIR) / "roadmap")
+    return _description_entries(working_repo() / "roadmap")
 
 
 def done_items():
-    return _description_entries(Path(settings.BASE_DIR) / "done")
+    return _description_entries(working_repo() / "done")
 
 
 def rules_files():
-    repo = Path(settings.BASE_DIR)
+    repo = working_repo()
     return _file_entries(
         [("rules.md", repo / "rules.md")]
         + [(f"rules/{rule.name}", rule) for rule in sorted((repo / "rules").glob("*.md"))]
@@ -59,7 +69,7 @@ def rules_files():
 
 
 def context_files():
-    repo = Path(settings.BASE_DIR)
+    repo = working_repo()
     return _file_entries(
         [
             ("AGENTS.md", repo / "AGENTS.md"),
@@ -69,13 +79,13 @@ def context_files():
 
 
 def agent_definitions():
-    agents_dir = Path(settings.BASE_DIR) / ".opencode" / "agents"
+    agents_dir = working_repo() / ".opencode" / "agents"
     return _file_entries([(agent.stem, agent) for agent in sorted(agents_dir.glob("*.md"))])
 
 
 def opencode_sessions():
-    """Read the sessions OpenCode stored on disk for this repository, newest
-    first, straight from its local database file."""
+    """Read the sessions OpenCode stored on disk for the working
+    repository, newest first, straight from its local database file."""
     db_path = opencode_db_path()
     if not db_path.exists():
         return []
@@ -88,7 +98,7 @@ def opencode_sessions():
             WHERE directory = ?
             ORDER BY time_updated DESC
             """,
-            (str(settings.BASE_DIR),),
+            (str(working_repo()),),
         ).fetchall()
         message_counts = dict(
             connection.execute(

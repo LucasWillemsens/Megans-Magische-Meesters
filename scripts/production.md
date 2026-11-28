@@ -21,7 +21,13 @@ never touches its `db.sqlite3`: every gate and the server itself run from
 the isolated checkout under `production/repo/` against
 `production/db.sqlite3`. Beyond resolving its `origin` remote, the only
 thing the manager reads from the working repository is the downloaded-art
-directory it copies into the static tree.
+directory it copies into the static tree. The served orchestration
+dashboard reaches further, by design: the deployment environment carries
+the working repository's path (`MMM_WORKING_REPO`), so the dashboard reads
+that repository's live planning artefacts — uncommitted work included —
+and its steering save edits that repository's `STEERING.md`, the file the
+user edits. Both are the dashboard user's doing; the manager itself stays
+read-only toward the working repository.
 
 ## Commands
 
@@ -91,8 +97,18 @@ server process run with:
 | `MMM_SECURE_COOKIES` | `true` |
 | `MMM_DB_PATH` | `production/db.sqlite3` |
 | `MMM_STATIC_ROOT` | `production/staticfiles` |
+| `MMM_WORKING_REPO` | the canonical working repository's path |
 | `MMM_GOOGLE_CLIENT_ID` | from `production/env.json`, only when stored |
 | `MMM_GOOGLE_CLIENT_SECRET` | from `production/env.json`, only when stored |
+
+`MMM_WORKING_REPO` points the orchestration dashboard at the canonical
+working repository instead of the isolated checkout: every dashboard read
+follows it — the roadmap and done descriptions, the rules, the context
+files, the agent definitions, the root `STEERING.md`, and the OpenCode
+sessions recorded for that directory — so uncommitted work shows up the
+moment it exists, and the steering tab's save edits that repository's
+`STEERING.md`. Local and PR deployments leave the variable unset, so their
+dashboards keep reading their own checkout.
 
 Without stored Google credentials a deploy still completes — it prints a
 warning and serves the site with Google sign-in unconfigured (the login

@@ -15101,14 +15101,41 @@ class SessionCookieHostScopeTests(TestCase):
 
 class OrchestrationDashboardEndToEndTests(TestCase):
     """The orchestration dashboard aggregates the repo's planning artefacts
-    and the OpenCode sessions recorded for this repository, and serves them
-    to the designated admin account: a deployment without the flag serves
-    nothing of it, every other account is denied, the admin reads every
-    section, and the steering tab's save edits the root STEERING.md."""
+    and the OpenCode sessions recorded for the working repository, and
+    serves them to the designated admin account: a deployment without the
+    flag serves nothing of it, every other account is denied, the admin
+    reads every section of the working repository the deployment reports on
+    — production's is the canonical working repository, so uncommitted work
+    shows there — and the steering tab's save edits that repository's
+    STEERING.md."""
 
-    def _fake_opencode_db(self, db_path):
+    def _scratch_working_repo(self, repo_root):
+        """A miniature working repository with one recognizable artefact per
+        dashboard section, standing in for the canonical working repository a
+        production deployment reports on."""
+        (repo_root / "roadmap" / "dashboard-usability").mkdir(parents=True)
+        (repo_root / "roadmap" / "dashboard-usability" / "description.txt").write_text(
+            "Probe: freshly designed untracked roadmap area."
+        )
+        (repo_root / "done" / "hover-zoom").mkdir(parents=True)
+        (repo_root / "done" / "hover-zoom" / "description.txt").write_text(
+            "Probe: delivered hover zoom polish."
+        )
+        (repo_root / "rules.md").write_text("Probe: version log of the rules.")
+        (repo_root / "rules").mkdir()
+        (repo_root / "rules" / "probe-rule.md").write_text("Probe: rule from the rules directory.")
+        (repo_root / "AGENTS.md").write_text("Probe: repository guidance.")
+        (repo_root / "STEERING.md").write_text("Probe: steering note from before.")
+        (repo_root / ".opencode" / "agents").mkdir(parents=True)
+        (repo_root / ".opencode" / "agents" / "probe-agent.md").write_text(
+            "Probe: agent definition."
+        )
+        return repo_root
+
+    def _fake_opencode_db(self, db_path, directory):
         """A copy of the storage shape opencode_sessions() reads, holding
-        one session for this repository and one for an unrelated directory."""
+        one session for the given working repository and one for an
+        unrelated directory."""
         connection = sqlite3.connect(db_path)
         connection.executescript(
             """
@@ -15134,7 +15161,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
         )
         connection.execute(
             "INSERT INTO session_v2 VALUES (?, 'probe', ?, ?, '1', 'coder', ?, 1795889000000, 1795889100000)",
-            ("ses_dashboardprobe", str(settings.BASE_DIR),
+            ("ses_dashboardprobe", str(directory),
              "Fix the trusted card hover zoom", '{"id": "glm-5.3"}'),
         )
         connection.execute(
@@ -15173,24 +15200,33 @@ class OrchestrationDashboardEndToEndTests(TestCase):
 
             self.client.force_login(admin)
             with tempfile.TemporaryDirectory() as scratch:
-                db_path = self._fake_opencode_db(Path(scratch) / "opencode.db")
+                working_repo = self._scratch_working_repo(Path(scratch) / "working-repo")
+                db_path = self._fake_opencode_db(Path(scratch) / "opencode.db", working_repo)
                 with mock.patch.object(dashboard_data, "opencode_db_path", return_value=db_path):
-                    page = self.client.get(dashboard_url).content.decode()
-                for section in ("Roadmap", "Done", "Rules", "Contexts", "Agents", "Sessions", "Steering"):
-                    self.assertIn(section, page)
-                self.assertIn("agent-loops/dashboard", page)
-                self.assertIn("Repository guidance", page)
-                self.assertIn("Fix the trusted card hover zoom", page)
-                self.assertNotIn("Unrelated other repo session", page)
+                    with override_settings(WORKING_REPO=working_repo):
+                        page = self.client.get(dashboard_url).content.decode()
+                        for section in ("Roadmap", "Done", "Rules", "Contexts", "Agents", "Sessions", "Steering"):
+                            self.assertIn(section, page)
+                        self.assertIn("dashboard-usability/description.txt", page)
+                        self.assertIn("Probe: freshly designed untracked roadmap area.", page)
+                        self.assertIn("Probe: delivered hover zoom polish.", page)
+                        self.assertIn("Probe: version log of the rules.", page)
+                        self.assertIn("Probe: rule from the rules directory.", page)
+                        self.assertIn("Probe: repository guidance.", page)
+                        self.assertIn("Probe: steering note from before.", page)
+                        self.assertIn("Probe: agent definition.", page)
+                        self.assertIn("Fix the trusted card hover zoom", page)
+                        self.assertNotIn("Unrelated other repo session", page)
 
-                steering_path = Path(scratch) / "STEERING.md"
-                with mock.patch.object(dashboard_data, "steering_path", return_value=steering_path):
-                    saved = self.client.post(save_url, {"steering": "Ship the dashboard polish first."})
-                    self.assertEqual(saved.status_code, 302)
-                    self.assertEqual(saved["Location"], dashboard_url + "#steering")
-                    self.assertEqual(steering_path.read_text(), "Ship the dashboard polish first.")
-                    self.assertIn(
-                        "Ship the dashboard polish first.",
-                        self.client.get(dashboard_url).content.decode(),
-                    )
+                        saved = self.client.post(save_url, {"steering": "Ship the dashboard polish first."})
+                        self.assertEqual(saved.status_code, 302)
+                        self.assertEqual(saved["Location"], dashboard_url + "#steering")
+                        self.assertEqual(
+                            (working_repo / "STEERING.md").read_text(),
+                            "Ship the dashboard polish first.",
+                        )
+                        self.assertIn(
+                            "Ship the dashboard polish first.",
+                            self.client.get(dashboard_url).content.decode(),
+                        )
 

@@ -12,9 +12,14 @@ is copied in after it, so the tree never depends on untracked files inside
 the checkout. The production database, the Django secret key, and the
 optional Google OAuth client credentials live beside the checkout, never
 inside it, so all of them survive every rebuild. The manager never writes
-the working repository and never touches its db.sqlite3;
-beyond resolving its origin remote it only reads from the extra static
-directory.
+the working repository and never touches its db.sqlite3; beyond resolving
+its origin remote it only reads from the extra static directory. The
+deployment environment it builds carries the working repository's path
+(MMM_WORKING_REPO), so the served orchestration dashboard reads that
+repository's live planning artefacts — uncommitted work included — and its
+steering save edits that repository's STEERING.md; both are the dashboard
+user's doing, and the manager itself stays read-only toward the working
+repository.
 
 Usage:
     python3 scripts/production.py deploy [--force]
@@ -215,6 +220,7 @@ def deployment_environment(env_config):
         "MMM_SECURE_COOKIES": "true",
         "MMM_DB_PATH": str(production_database()),
         "MMM_STATIC_ROOT": str(production_static_root()),
+        "MMM_WORKING_REPO": str(REPO_ROOT),
     }
     for config_name, env_name in GOOGLE_CREDENTIAL_ENV_NAMES.items():
         value = env_config.get(config_name)

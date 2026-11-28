@@ -15,8 +15,12 @@ import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-ROADMAP_DIR = REPO_ROOT / "roadmap"
-DONE_DIR = REPO_ROOT / "done"
+# Roadmap and done data are scaffolding: they normally live in this
+# repository, and MMM_SCAFFOLDING_REPO points at the checkout that holds
+# them when they live elsewhere. The README stays a game-repo artefact.
+SCAFFOLDING_REPO = Path(os.environ.get("MMM_SCAFFOLDING_REPO") or REPO_ROOT).expanduser()
+ROADMAP_DIR = SCAFFOLDING_REPO / "roadmap"
+DONE_DIR = SCAFFOLDING_REPO / "done"
 README_PATH = REPO_ROOT / "README.md"
 
 SECTION_ORDER = [

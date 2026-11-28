@@ -133,6 +133,13 @@ ADMIN_EMAIL = env_value('MMM_ADMIN_EMAIL', 'paintedpillars@gmail.com')
 # unless MMM_DASHBOARD=1 opts in.
 DASHBOARD_ENABLED = env_flag('MMM_DASHBOARD', not DEBUG)
 
+# The repository the dashboard reports on and whose STEERING.md its save
+# edits. Production's deployment environment points MMM_WORKING_REPO at the
+# canonical working repository, whose live files include uncommitted work,
+# so the deployed dashboard follows it; local and PR deployments leave the
+# variable unset and report on their own checkout.
+WORKING_REPO = env_path('MMM_WORKING_REPO', BASE_DIR)
+
 SESSION_COOKIE_SECURE = env_flag('MMM_SECURE_COOKIES', False)
 SESSION_COOKIE_HTTPONLY = False  # Set to True to prevent JavaScript access to cookies
 SESSION_COOKIE_SAMESITE = 'Lax'  # Adjust as needed (None, Lax, Strict)

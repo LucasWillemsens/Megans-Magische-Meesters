@@ -1,0 +1,18 @@
+Create a standalone fresh game repository that carries forward the current game's user-visible behavior and generated README.
+
+Objective: the end-to-end check verifies that the new repository runs as an independent game project, without requiring the scaffolding repository for its runtime, while remaining able to use that repository's shared workflow.
+
+Implementation:
+1. Create a fresh repository for the Django/Jinja2 game, using the current repository as the source of game behavior and required assets rather than creating a second application inside the current repository.
+2. Name the repository `magical masters`; start it with a fresh Git history. The user will create its GitHub remote under the intended account and configure the checkout.
+3. Keep application runtime, game data and static assets with the game repository; keep roadmap/rules/agent/tooling configuration in the separate scaffolding repository.
+4. Generate and maintain a fresh game README as an output artefact from scaffolding roadmap data only after the roadmap is revised; do not base the initial README on the current roadmap.
+5. Assume both repositories are checked out in parallel sibling folders (for example, `/home/lucas/MMM/magical-masters` beside the existing `/home/lucas/MMM/repo` checkout); the same parallel-folder arrangement applies in real usage, including on a server.
+6. Keep the existing game serving paintedpillars.com while the fresh game is built and verified. Add the option to choose whether the deployment agent serves production from the existing megans-magische-meesters repository or `magical masters`; account for changes to `.opencode/agents/deployment.md`, its deployment skill, and potentially `scripts/production.py` repository-root resolution. Do not perform a production cutover.
+
+Acceptance criteria:
+- [ ] The fresh game repository can be installed and run without checking out the scaffolding repository.
+- [ ] Its README contains the generated roadmap output while planning source files remain canonical in the scaffolding repository.
+- [ ] The fresh game exposes the current game's established user-visible flow, with parity verified by the feature-parity goal.
+
+User action: create the `magical masters` GitHub remote under the intended account and configure its remote URL; the current GitHub CLI authentication is for AuthenticXP, not LucasWillemsens. The same user action applies to the `authentic software engineering platform` remote.

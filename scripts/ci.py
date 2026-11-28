@@ -25,13 +25,14 @@ from datetime import datetime
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-ROADMAP_DIR = REPO_ROOT / "roadmap"
-DONE_DIR = REPO_ROOT / "done"
-README_PATH = REPO_ROOT / "README.md"
+# Roadmap, done, and ci_fixes data are scaffolding: they normally live in
+# this repository, and MMM_SCAFFOLDING_REPO points at the checkout that
+# holds them when they live elsewhere. The README the pipeline refreshes
+# stays a game-repo artefact.
+SCAFFOLDING_REPO = Path(os.environ.get("MMM_SCAFFOLDING_REPO") or REPO_ROOT).expanduser()
+ROADMAP_DIR = SCAFFOLDING_REPO / "roadmap"
+DONE_DIR = SCAFFOLDING_REPO / "done"
 UPDATE_SCRIPT = REPO_ROOT / "scripts" / "update_roadmap.py"
-
-DJANGO_DIRS = [REPO_ROOT / "MMM", REPO_ROOT / "mysite"]
-STATIC_DIR = REPO_ROOT / "var" / "www" / "static"
 
 # Minimum matcher score to auto-add a roadmap item to done/. Set at the HIGH
 # confidence boundary: observed false positives (filename-stem and partial
@@ -43,7 +44,7 @@ LOW_MATCH_FLOOR = 0.15
 # ---------------------------------------------------------------------------
 # Self-improvement: path to recorded corrections and learned blocklists
 # ---------------------------------------------------------------------------
-CI_FIXES_DIR = REPO_ROOT / "ci_fixes"
+CI_FIXES_DIR = SCAFFOLDING_REPO / "ci_fixes"
 FALSE_POSITIVE_BLOCKLIST = CI_FIXES_DIR / "false_positive_blocklist.json"
 # Dynamic threshold adjustment: track how many corrections were recorded
 # and tighten the threshold slightly with each correction.
@@ -223,7 +224,7 @@ def record_correction(roadmap_path, false_positive_keywords, description_excerpt
     with open(log_path, "a") as f:
         f.write(json.dumps(record) + "\n")
     try:
-        display_path = log_path.relative_to(REPO_ROOT)
+        display_path = log_path.relative_to(SCAFFOLDING_REPO)
     except ValueError:
         display_path = log_path
     print(f"  Recorded correction in {display_path}")
@@ -571,7 +572,7 @@ def ensure_done_structure(rel_path, dry_run=False):
     done_target = DONE_DIR / rel_path
 
     if not done_target.exists() and not done_target.suffix:
-        print(f"  Creating: {done_target.relative_to(REPO_ROOT)}/")
+        print(f"  Creating: {done_target.relative_to(SCAFFOLDING_REPO)}/")
         if not dry_run:
             done_target.mkdir(parents=True, exist_ok=True)
 
@@ -634,7 +635,7 @@ def analyze_and_update_done(matched_items, done_descs, dry_run=False):
         if done_target.is_dir():
             desc_file = done_target / "description.txt"
 
-        print(f"  WRITE: {desc_file.relative_to(REPO_ROOT)}")
+        print(f"  WRITE: {desc_file.relative_to(SCAFFOLDING_REPO)}")
         if not dry_run:
             desc_file.write_text(description + "\n")
         updated += 1

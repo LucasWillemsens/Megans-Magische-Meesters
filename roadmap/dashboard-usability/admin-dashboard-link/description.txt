@@ -1,0 +1,9 @@
+Make the orchestration dashboard reachable from the admin page. The end-to-end test verifies that an administrator can follow a visible link from the admin page to the dashboard.
+
+Implementation:
+1. Add a dashboard link to the existing admin page.
+2. Preserve the dashboard's existing access restrictions.
+
+Acceptance criteria:
+- [ ] The designated admin can follow a visible link on the admin page to the orchestration dashboard.
+- [ ] The dashboard link is not exposed to users who cannot access the admin page.

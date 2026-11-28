@@ -1,0 +1,9 @@
+Present roadmap and done artefacts together in a navigable tree that makes the relationships between loaded files clear. The end-to-end test verifies that roadmap and done items appear in their directory hierarchy in a single view.
+
+Implementation:
+1. Replace the separately presented roadmap and done lists with one combined tree view, preserving their association with their respective source roots.
+2. Represent nested directories and descriptions hierarchically so users can expand and inspect the associated content.
+
+Acceptance criteria:
+- [ ] Roadmap and done entries are visible in the same tree view rather than separate dashboard sections.
+- [ ] Nested entries appear under their parent directories, and opening an entry shows its description content.

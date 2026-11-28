@@ -1,14 +1,13 @@
-Rebuild the Jinja2 templates in the parallel app with shared macros and includes so no card or board markup is duplicated.
+Build the fresh game's Jinja2 templates with shared macros and includes so card and board markup is not duplicated.
 
 Code locations (source being re-implemented):
-- MMM/jinja2/MMM/ — index, detail, createGame, viewCard, viewGame, viewPlayer, results.
-- MMM/jinja2/MMM/battle/ — viewBoard.jinja2 (the largest, with repeated lane/card/hologram blocks), viewResult.jinja2.
+- Current template behavior reference: `MMM/jinja2/MMM/` and `MMM/jinja2/MMM/battle/`.
 
 Implementation notes:
 - Extract a macro (or include) for rendering a single card container and reuse it for hand, lanes, holograms, and enemy board — one source of truth for card markup.
 - Extract repeated page chrome (header, buttons, navigation) into a shared base template or includes.
 - Keep templates logic-light: lane grouping, stat computation, and state checks happen in views/logic functions, not in Jinja conditionals.
-- Templates must stay Jinja2 syntax (not Django template language) and keep working with the mysite.jinja2.environment setup.
+- Templates must stay Jinja2 syntax and render the same user-visible pages in the fresh game.
 - Preserve every CSS class and id that var/www/static/*.js and *.css reference (cardDragDrop.js hooks, loadingAnimations.js hooks, hologram classes) unless the JS is cleaned up in the same change.
 
 Acceptance criteria:

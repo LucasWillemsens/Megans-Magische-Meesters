@@ -1,0 +1,9 @@
+Allow the user to write all files displayed by the dashboard. The end-to-end test edits a displayed file, saves it, and verifies that the saved content is shown on reload.
+
+Implementation:
+1. Provide an editing and save flow for every file the dashboard displays, including files that are currently read-only and files shown by other dashboard subgoals.
+2. Save changes to the corresponding file and provide observable feedback on the result.
+
+Acceptance criteria:
+- [ ] Every file displayed by the dashboard can be edited and saved from the dashboard.
+- [ ] After saving, the file's updated content is shown on the dashboard and is present in its corresponding project file.

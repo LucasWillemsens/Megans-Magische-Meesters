@@ -1,0 +1,21 @@
+Move reusable orchestration and workflow scaffolding into a standalone scaffolding repository while keeping the production dashboard usable.
+
+Objective: the end-to-end check verifies that the dashboard continues to browse and save the canonical scaffolding artefacts after they move, and that a project can use the shared workflow tooling without game application files.
+
+Implementation:
+1. Establish a standalone repository for `roadmap/`, `done/`, `rules/`, `rules.md`, root `AGENTS.md`, `.opencode/`, root `opencode.json`, `STEERING.md`, scaffolding memory files, `ci_fixes/`, and workflow tooling including `scripts/ci.py` and `scripts/update_roadmap.py`.
+2. Name the repository `authentic software engineering platform`; create it as a fresh Git history. The user will create its GitHub remote under the intended account and configure the checkout.
+3. Assume it is checked out beside the game repository in a parallel folder (for example, `/home/lucas/MMM/`); the same sibling-folder arrangement applies to real usage, including on a server.
+4. Keep paintedpillars/MMM-specific deployment managers (`scripts/production.py` and `scripts/pr_environments.py`) outside shared scaffolding unless the deployment plan establishes they are needed by the game deployment.
+5. Make the production dashboard and local workflow commands read and write the canonical scaffolding repository, including README generation from its roadmap data.
+6. Include or link the local OpenCode session database in the scaffolding workflow without copying or exposing private session data as shared repository content.
+7. Preserve the generated README as an output artefact in the game repository, not as scaffolding content.
+
+Acceptance criteria:
+- [ ] The game repository no longer owns the agreed scaffolding files; the `authentic software engineering platform` repository contains their canonical editable copies.
+- [ ] From the deployed production dashboard, the user can browse the canonical roadmap, done, rules, context, agent, and memory artefacts, and dashboard edits are saved to the canonical scaffolding location.
+- [ ] Roadmap generation and CI roadmap matching/completion use the canonical scaffolding data, and the generated README artefact is updated in the game repository.
+- [ ] A second project can use the shared scaffolding workflows without depending on game application files.
+- [ ] OpenCode session history remains associated with the working project and is accessible through the scaffolding workflow without committing the local session database.
+
+User action: create the `authentic software engineering platform` GitHub remote under the intended account and configure its remote URL; the current GitHub CLI authentication is for AuthenticXP, not LucasWillemsens.

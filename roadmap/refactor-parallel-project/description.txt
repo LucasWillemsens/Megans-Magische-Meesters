@@ -1,11 +1,15 @@
-Rebuild the project as a clean parallel codebase with every existing feature present, refactored into readable, testable modules with less code clutter and no duplicate lines.
+Create two independent repositories: a reusable scaffolding repository for project orchestration, and a fresh game repository that carries forward the current game and its refactor quality goals.
 
-The current codebase works but has grown organically: MMM/views.py is an ~800-line monolith mixing game flow, board actions, bot turns, and special actions, and the Jinja2 templates repeat card and board markup across pages. This goal creates a second, parallel Django app inside the same repository that re-implements all current functionality with clean structure.
+The scaffolding repository owns roadmap, done, rules, tooling, and OpenCode configuration/data. The fresh game repository contains the Django game, not the scaffolding. The current repository is the source for behavior and implementation context; it is not a parallel Django app target.
 
-Ground rules:
-- Feature parity only — no new gameplay features; the parallel project must do everything the current one does, nothing more.
-- The existing MMM app keeps working untouched until the parallel project reaches full parity; only then is the switch made.
-- Reuse the existing models and database (MMM/models.py) initially; this goal targets views and templates, not the data layer.
-- Every piece of game logic must live in importable, unit-testable functions — not buried inside view functions or template logic.
+The fresh game repository, `magical masters`, carries forward existing player-visible gameplay without adding new gameplay features. Its implementation should incorporate focused modules, importable testable game logic, and shared/logic-light Jinja2 templates as specified by its subgoals. The scaffolding repository is `authentic software engineering platform`. Both repositories start fresh Git histories and are used from parallel local checkout folders. The new game does not replace the paintedpillars.com deployment yet; deployment must gain an option to select whether production is served from the existing megans-magische-meesters repository or `magical masters`.
 
-Includes: project-scaffold, views-modules, template-cleanup, feature-parity-tests.
+Subgoals:
+- [ ] scaffolding-repository
+- [ ] fresh-game-repository
+- [ ] views-modules
+- [ ] template-cleanup
+- [ ] feature-parity-tests
+- [ ] dynamic-rules
+
+Ordering: establish the two repository boundaries before implementing the fresh game's refactored views, templates, and parity checks. Dynamic rules remain a separate gameplay-system goal and are not part of feature-parity-only migration.

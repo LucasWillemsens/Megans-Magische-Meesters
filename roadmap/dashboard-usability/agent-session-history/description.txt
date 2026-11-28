@@ -1,0 +1,9 @@
+Provide insight into agents' session histories using the OpenCode session information stored locally. The end-to-end test verifies that a selected session's history is readable from the dashboard.
+
+Implementation:
+1. Read relevant local OpenCode session and message data for this repository, building on the existing local session listing.
+2. Present session history in context with its session and agent identity.
+
+Acceptance criteria:
+- [ ] The dashboard lets the user inspect the message history for a listed local OpenCode session.
+- [ ] Session history is associated with the correct session and agent, and the dashboard remains usable when no local session history is available.

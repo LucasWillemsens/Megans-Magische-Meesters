@@ -1,0 +1,8 @@
+Improve the orchestration dashboard as the main project interaction surface, with one subgoal per requested capability.
+
+Subgoals:
+- [ ] unified-project-tree
+- [ ] admin-dashboard-link
+- [ ] memory-and-candidate-priorities
+- [ ] dashboard-file-editing
+- [ ] agent-session-history
