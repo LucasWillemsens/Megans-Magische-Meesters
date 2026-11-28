@@ -1583,6 +1583,11 @@ button.draw{
         max-height: none;
     }
 
+    .playerScreen .playerBoard,
+    .playerScreen ul.enemyBoards li.enemyBoard {
+        flex-direction: column;
+    }
+
     ul.lanes {
         width: 100%;
         padding: 0;
