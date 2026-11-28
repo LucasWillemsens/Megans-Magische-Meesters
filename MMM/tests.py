@@ -2,6 +2,7 @@ import importlib
 import json
 import os
 import re
+import shutil
 import sqlite3
 import sys
 import tempfile
@@ -15099,27 +15100,181 @@ class SessionCookieHostScopeTests(TestCase):
         self.assertTrue(session_cookie.value)
 
 
+class _DashboardTreeNesting(HTMLParser):
+    """Walks the rendered dashboard and records, for every <details> that
+    carries a data-path, the data-path of the <details> it is nested in —
+    so the project tree's hierarchy is asserted as rendered structure."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.open_paths = []
+        self.parent_by_path = {}
+
+    def handle_starttag(self, tag, attrs):
+        if tag != 'details':
+            return
+        path = dict(attrs).get('data-path')
+        if path is None:
+            self.open_paths.append(None)
+            return
+        self.parent_by_path[path] = next(
+            (open_path for open_path in reversed(self.open_paths) if open_path is not None),
+            None,
+        )
+        self.open_paths.append(path)
+
+    def handle_endtag(self, tag):
+        if tag == 'details' and self.open_paths:
+            self.open_paths.pop()
+
+
+class _DashboardCandidateLists(HTMLParser):
+    """Walks the rendered dashboard and records, for every candidates.md
+    reorder form, the file path from its hidden input and the candidates
+    in document order with their data-candidate-index — so the priority
+    order each candidates.md renders is asserted as rendered structure."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.lists = {}
+        self._in_candidate_form = False
+        self._path = None
+        self._index = None
+        self._title_chars = None
+
+    def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        if tag == 'form':
+            self._in_candidate_form = 'dashboardCandidateForm' in (attributes.get('class') or '').split()
+        elif tag == 'input' and self._in_candidate_form and attributes.get('name') == 'path':
+            self._path = attributes.get('value')
+            self.lists[self._path] = []
+        elif tag == 'li' and 'dashboardCandidate' in (attributes.get('class') or '').split():
+            self._index = attributes.get('data-candidate-index')
+        elif tag == 'span' and 'dashboardCandidateTitle' in (attributes.get('class') or '').split():
+            self._title_chars = []
+
+    def handle_data(self, data):
+        if self._title_chars is not None:
+            self._title_chars.append(data)
+
+    def handle_endtag(self, tag):
+        if tag == 'span' and self._title_chars is not None:
+            self.lists[self._path].append((self._index, ''.join(self._title_chars)))
+            self._title_chars = None
+        elif tag == 'form':
+            self._in_candidate_form = False
+
+
+class _DashboardFileForms(HTMLParser):
+    """Walks the rendered dashboard and records, for every per-file edit
+    form, the file path from its hidden input and the textarea content it
+    would save — so every displayed file being editable is asserted as
+    rendered structure."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.forms = {}
+        self._form = None
+        self._content_chars = None
+
+    def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        if tag == 'form' and 'dashboardFileForm' in (attributes.get('class') or '').split():
+            self._form = {}
+        elif self._form is not None and tag == 'input' and attributes.get('name') == 'path':
+            self._form['path'] = attributes.get('value')
+            self.forms[self._form['path']] = self._form
+        elif self._form is not None and tag == 'textarea':
+            self._content_chars = []
+
+    def handle_data(self, data):
+        if self._content_chars is not None:
+            self._content_chars.append(data)
+
+    def handle_endtag(self, tag):
+        if tag == 'textarea' and self._content_chars is not None:
+            self._form['content'] = ''.join(self._content_chars)
+            self._content_chars = None
+        elif tag == 'form' and self._form is not None:
+            self._form = None
+
+
 class OrchestrationDashboardEndToEndTests(TestCase):
     """The orchestration dashboard aggregates the repo's planning artefacts
     and the OpenCode sessions recorded for the working repository, and
     serves them to the designated admin account: a deployment without the
     flag serves nothing of it, every other account is denied, the admin
-    reads every section of the working repository the deployment reports on
-    — production's is the canonical working repository, so uncommitted work
-    shows there — and the steering tab's save edits that repository's
-    STEERING.md."""
+    landing page links the dashboard only where the deployment serves it
+    and the admin follows that link in, then reads every section of the
+    working repository the deployment reports on — production's is the
+    canonical working repository, so uncommitted work shows there — with
+    roadmap and done descriptions arriving as one tree whose nested
+    entries keep their source-rooted paths, and a working repository
+    without done artefacts still rendering that root empty rather than
+    erroring. Every displayed file — tree descriptions, memory files,
+    rules, context files, agent definitions — carries an edit form; the
+    steering tab's save edits that repository's STEERING.md. The memory
+    tab shows the scratchpad, lessons, and candidates files beneath
+    roadmap/ and done/ with their repository paths; saving a reordered
+    candidate list rewrites only that candidates.md file — the other
+    files' candidate order and STEERING.md stay as they were, and a path
+    outside the displayed candidates.md files is rejected. Saving a
+    non-STEERING artefact's edited content rewrites that file and shows
+    the updated content with a confirmation on reload, while paths that
+    name no existing displayed file — missing, undisplayed, or outside
+    the repository — are rejected without creating or changing anything.
+    OpenCode session data is local storage, never a repository file, and
+    stays read-only: the listing summarizes each session's agent-relevant
+    text — prompts and assistant replies, never the tool or internal
+    parts, bounded so long sessions preview briefly — and opening a
+    session from the listing shows its complete message history, every
+    message type and part in message order, with the session's and the
+    messages' agent identity. A session of another repository, an unknown
+    id, and a session with no messages cannot leak or break: the first
+    two answer not found, the third renders a clear empty history, and a
+    machine with no OpenCode database keeps the dashboard usable with an
+    empty session listing."""
 
     def _scratch_working_repo(self, repo_root):
         """A miniature working repository with one recognizable artefact per
-        dashboard section, standing in for the canonical working repository a
-        production deployment reports on."""
+        dashboard section — including the memory ladder's scratchpad,
+        lessons, and two candidates.md files whose candidate order the
+        journey reorders — its project tree nesting a planned goal inside a
+        roadmap area whose directory name also exists under done/, standing
+        in for the canonical working repository a production deployment
+        reports on."""
         (repo_root / "roadmap" / "dashboard-usability").mkdir(parents=True)
         (repo_root / "roadmap" / "dashboard-usability" / "description.txt").write_text(
             "Probe: freshly designed untracked roadmap area."
         )
-        (repo_root / "done" / "hover-zoom").mkdir(parents=True)
-        (repo_root / "done" / "hover-zoom" / "description.txt").write_text(
-            "Probe: delivered hover zoom polish."
+        (repo_root / "roadmap" / "dashboard-usability" / "unified-project-tree").mkdir()
+        (repo_root / "roadmap" / "dashboard-usability" / "unified-project-tree" / "description.txt").write_text(
+            "Probe: planned unified project tree."
+        )
+        (repo_root / "done" / "dashboard-usability").mkdir(parents=True)
+        (repo_root / "done" / "dashboard-usability" / "description.txt").write_text(
+            "Probe: delivered dashboard usability groundwork."
+        )
+        (repo_root / "roadmap" / "dashboard-usability" / "unified-project-tree" / "scratchpad.md").write_text(
+            "Probe: scratchpad of the planned goal."
+        )
+        (repo_root / "roadmap" / "dashboard-usability" / "lessons.md").write_text(
+            "Probe: lesson distilled from the dashboard usability goals."
+        )
+        (repo_root / "roadmap" / "dashboard-usability" / "memory-and-candidate-priorities").mkdir()
+        (repo_root / "roadmap" / "dashboard-usability" / "memory-and-candidate-priorities" / "candidates.md").write_text(
+            "# memory-and-candidate-priorities candidates\n\n"
+            "## Probe first candidate\n"
+            "- Pattern: probe pattern one.\n"
+            "- Evidence: PR 40.\n\n"
+            "## Probe second candidate\n"
+            "- Pattern: probe pattern two.\n"
+            "- Evidence: PR 41.\n"
+        )
+        (repo_root / "done" / "dashboard-usability" / "candidates.md").write_text(
+            "## Delivered probe candidate\n"
+            "- Pattern: delivered probe pattern.\n"
         )
         (repo_root / "rules.md").write_text("Probe: version log of the rules.")
         (repo_root / "rules").mkdir()
@@ -15133,9 +15288,18 @@ class OrchestrationDashboardEndToEndTests(TestCase):
         return repo_root
 
     def _fake_opencode_db(self, db_path, directory):
-        """A copy of the storage shape opencode_sessions() reads, holding
-        one session for the given working repository and one for an
-        unrelated directory."""
+        """A copy of the storage shape the dashboard reads from OpenCode's
+        local database, holding one message-filled session for the given
+        working repository, one session of the same repository with no
+        messages, and one session of an unrelated directory."""
+        long_prompt = (
+            "Fix the hover zoom so trusted cards zoom too. The board's trusted "
+            "cards keep their size while every other card scales — trace the zoom "
+            "handling, find the branch that skips trusted cards, and extend it so "
+            "the trusted styling also responds to the zoom setting. "
+            + "Work through the checklist: reproduce, fix, verify. " * 16
+            + "SUMMARY-TAIL-MARKER"
+        )
         connection = sqlite3.connect(db_path)
         connection.executescript(
             """
@@ -15165,13 +15329,63 @@ class OrchestrationDashboardEndToEndTests(TestCase):
              "Fix the trusted card hover zoom", '{"id": "glm-5.3"}'),
         )
         connection.execute(
+            "INSERT INTO session_v2 VALUES (?, 'probe', ?, ?, '1', 'coder', ?, 1795889500000, 1795889600000)",
+            ("ses_emptyprobe", str(directory),
+             "Empty probe session", '{"id": "glm-5.3"}'),
+        )
+        connection.execute(
             "INSERT INTO session_v2 VALUES (?, 'probe', '/home/lucas/other-repo', ?, '1', 'coder', ?, 1795888000000, 1795888100000)",
             ("ses_otherrepoprobe", "Unrelated other repo session", '{"id": "glm-5.3"}'),
         )
-        connection.execute(
-            "INSERT INTO session_message VALUES ('msg_dashboardprobe', ?, 'user', 1, ?)",
-            ("ses_dashboardprobe",
-             json.dumps({"text": "Fix the hover zoom so trusted cards zoom too."})),
+        connection.executemany(
+            "INSERT INTO session_message (id, session_id, type, seq, data) VALUES (?, ?, ?, ?, ?)",
+            [
+                ("msg_probe_user", "ses_dashboardprobe", "user", 1, json.dumps({"text": long_prompt})),
+                ("msg_probe_reasoned", "ses_dashboardprobe", "assistant", 2, json.dumps(
+                    {
+                        "agent": "coder",
+                        "content": [
+                            {
+                                "type": "reasoning",
+                                "text": "Weigh the zoom fix options against the trusted branch in the board styles.",
+                            },
+                            {
+                                "type": "tool",
+                                "name": "shell",
+                                "state": {
+                                    "status": "completed",
+                                    "input": {"command": "cd repo; grep -R zoom var/www/static"},
+                                    "content": [{"type": "text", "text": "zoom rules live in cards.css"}],
+                                },
+                            },
+                        ],
+                    }
+                )),
+                ("msg_probe_reply", "ses_dashboardprobe", "assistant", 3, json.dumps(
+                    {
+                        "agent": "coder",
+                        "content": [
+                            {
+                                "type": "text",
+                                "text": "Trusted cards zoom too now; the fix is in the board styles.",
+                            }
+                        ],
+                    }
+                )),
+                ("msg_probe_synthetic", "ses_dashboardprobe", "synthetic", 4, json.dumps(
+                    {
+                        "text": "The server restarted while you were working.",
+                        "description": "Continuing after restart",
+                    }
+                )),
+                ("msg_probe_system", "ses_dashboardprobe", "system", 5, json.dumps(
+                    {
+                        "text": "The date is now: Sat Nov 28 2026",
+                        "description": "Instructions updated: core/date",
+                    }
+                )),
+                ("msg_probe_idle", "ses_dashboardprobe", "idle", 6, json.dumps({"outcome": "succeeded"})),
+            ],
         )
         connection.commit()
         connection.close()
@@ -15180,12 +15394,26 @@ class OrchestrationDashboardEndToEndTests(TestCase):
     def test_the_admin_reads_every_section_and_saves_a_steering_note(self):
         dashboard_url = reverse("MMM:dashboard")
         save_url = reverse("MMM:saveSteering")
+        candidate_order_url = reverse("MMM:saveCandidateOrder")
+        file_save_url = reverse("MMM:saveFile")
+        session_history_url = reverse("MMM:sessionHistory", args=["ses_dashboardprobe"])
         admin = _verified_account("paintedpillars", ADMIN_ACCOUNT_EMAIL)
 
         self.client.force_login(admin)
         with override_settings(DASHBOARD_ENABLED=False):
             self.assertEqual(self.client.get(dashboard_url).status_code, 404)
             self.assertEqual(self.client.post(save_url, {"steering": "x"}).status_code, 404)
+            self.assertEqual(
+                self.client.post(candidate_order_url, {"path": "x", "order": "0"}).status_code,
+                404,
+            )
+            self.assertEqual(
+                self.client.post(file_save_url, {"path": "x", "content": "y"}).status_code,
+                404,
+            )
+            self.assertEqual(self.client.get(session_history_url).status_code, 404)
+            admin_landing = self.client.get(reverse("MMM:index")).content.decode()
+            self.assertNotIn(f'href="{dashboard_url}"', admin_landing)
 
         with override_settings(DASHBOARD_ENABLED=True):
             self.client.logout()
@@ -15193,23 +15421,67 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                 self.client.get(dashboard_url),
                 f"{reverse('account_login')}?next={dashboard_url}",
             )
+            self.assertRedirects(
+                self.client.post(file_save_url, {"path": "x", "content": "y"}),
+                f"{reverse('account_login')}?next={dashboard_url}",
+            )
+            self.assertRedirects(
+                self.client.get(session_history_url),
+                f"{reverse('account_login')}?next={dashboard_url}",
+            )
 
             self.client.force_login(_verified_account("someone.else", "someone.else@gmail.com"))
             self.assertEqual(self.client.get(dashboard_url).status_code, 403)
             self.assertEqual(self.client.post(save_url, {"steering": "x"}).status_code, 403)
+            self.assertEqual(
+                self.client.post(candidate_order_url, {"path": "x", "order": "0"}).status_code,
+                403,
+            )
+            self.assertEqual(
+                self.client.post(file_save_url, {"path": "x", "content": "y"}).status_code,
+                403,
+            )
+            self.assertEqual(self.client.get(session_history_url).status_code, 403)
 
             self.client.force_login(admin)
+            admin_landing = self.client.get(reverse("MMM:index")).content.decode()
+            self.assertIn(f'href="{dashboard_url}"', admin_landing)
             with tempfile.TemporaryDirectory() as scratch:
                 working_repo = self._scratch_working_repo(Path(scratch) / "working-repo")
                 db_path = self._fake_opencode_db(Path(scratch) / "opencode.db", working_repo)
                 with mock.patch.object(dashboard_data, "opencode_db_path", return_value=db_path):
                     with override_settings(WORKING_REPO=working_repo):
                         page = self.client.get(dashboard_url).content.decode()
-                        for section in ("Roadmap", "Done", "Rules", "Contexts", "Agents", "Sessions", "Steering"):
+                        for section in ("Project tree", "Memory", "Rules", "Contexts", "Agents", "Sessions", "Steering"):
                             self.assertIn(section, page)
-                        self.assertIn("dashboard-usability/description.txt", page)
+                        self.assertIn("roadmap/dashboard-usability/description.txt", page)
                         self.assertIn("Probe: freshly designed untracked roadmap area.", page)
-                        self.assertIn("Probe: delivered hover zoom polish.", page)
+                        self.assertIn("roadmap/dashboard-usability/unified-project-tree/description.txt", page)
+                        self.assertIn("Probe: planned unified project tree.", page)
+                        self.assertIn("done/dashboard-usability/description.txt", page)
+                        self.assertIn("Probe: delivered dashboard usability groundwork.", page)
+                        self.assertIn("Expand all", page)
+
+                        tree_nesting = _DashboardTreeNesting()
+                        tree_nesting.feed(page)
+                        self.assertEqual(
+                            tree_nesting.parent_by_path["roadmap/dashboard-usability"],
+                            "roadmap",
+                        )
+                        self.assertEqual(
+                            tree_nesting.parent_by_path["roadmap/dashboard-usability/unified-project-tree"],
+                            "roadmap/dashboard-usability",
+                        )
+                        self.assertEqual(
+                            tree_nesting.parent_by_path[
+                                "roadmap/dashboard-usability/unified-project-tree/description.txt"
+                            ],
+                            "roadmap/dashboard-usability/unified-project-tree",
+                        )
+                        self.assertEqual(
+                            tree_nesting.parent_by_path["done/dashboard-usability/description.txt"],
+                            "done/dashboard-usability",
+                        )
                         self.assertIn("Probe: version log of the rules.", page)
                         self.assertIn("Probe: rule from the rules directory.", page)
                         self.assertIn("Probe: repository guidance.", page)
@@ -15217,6 +15489,221 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         self.assertIn("Probe: agent definition.", page)
                         self.assertIn("Fix the trusted card hover zoom", page)
                         self.assertNotIn("Unrelated other repo session", page)
+
+                        self.assertIn("roadmap/dashboard-usability/unified-project-tree/scratchpad.md", page)
+                        self.assertIn("Probe: scratchpad of the planned goal.", page)
+                        self.assertIn("roadmap/dashboard-usability/lessons.md", page)
+                        self.assertIn("Probe: lesson distilled from the dashboard usability goals.", page)
+                        rendered_candidates = _DashboardCandidateLists()
+                        rendered_candidates.feed(page)
+                        self.assertEqual(
+                            rendered_candidates.lists[
+                                "roadmap/dashboard-usability/memory-and-candidate-priorities/candidates.md"
+                            ],
+                            [("0", "Probe first candidate"), ("1", "Probe second candidate")],
+                        )
+                        self.assertEqual(
+                            rendered_candidates.lists["done/dashboard-usability/candidates.md"],
+                            [("0", "Delivered probe candidate")],
+                        )
+
+                        file_forms = _DashboardFileForms()
+                        file_forms.feed(page)
+                        self.assertEqual(
+                            set(file_forms.forms),
+                            {
+                                "roadmap/dashboard-usability/description.txt",
+                                "roadmap/dashboard-usability/unified-project-tree/description.txt",
+                                "done/dashboard-usability/description.txt",
+                                "roadmap/dashboard-usability/unified-project-tree/scratchpad.md",
+                                "roadmap/dashboard-usability/lessons.md",
+                                "roadmap/dashboard-usability/memory-and-candidate-priorities/candidates.md",
+                                "done/dashboard-usability/candidates.md",
+                                "rules.md",
+                                "rules/probe-rule.md",
+                                "AGENTS.md",
+                                "STEERING.md",
+                                ".opencode/agents/probe-agent.md",
+                            },
+                        )
+                        self.assertEqual(
+                            file_forms.forms["rules/probe-rule.md"]["content"],
+                            "Probe: rule from the rules directory.",
+                        )
+                        self.assertEqual(
+                            file_forms.forms[".opencode/agents/probe-agent.md"]["content"],
+                            "Probe: agent definition.",
+                        )
+
+                        self.assertIn(f'href="{session_history_url}"', page)
+                        self.assertIn("user: Fix the hover zoom so trusted cards zoom too.", page)
+                        self.assertIn("assistant: Trusted cards zoom too now", page)
+                        for internal_text in (
+                            "Weigh the zoom fix options",
+                            "cd repo; grep -R zoom var/www/static",
+                            "zoom rules live in cards.css",
+                            "The server restarted while you were working.",
+                            "The date is now: Sat Nov 28 2026",
+                            "SUMMARY-TAIL-MARKER",
+                        ):
+                            self.assertNotIn(internal_text, page)
+                        self.assertIn("Empty probe session", page)
+
+                        history = self.client.get(session_history_url)
+                        self.assertEqual(history.status_code, 200)
+                        history_page = history.content.decode()
+                        self.assertIn("Fix the trusted card hover zoom", history_page)
+                        self.assertIn("coder", history_page)
+                        self.assertIn("glm-5.3", history_page)
+                        self.assertIn("SUMMARY-TAIL-MARKER", history_page)
+                        message_positions = [
+                            history_page.find(text)
+                            for text in (
+                                "Fix the hover zoom so trusted cards zoom too.",
+                                "Weigh the zoom fix options",
+                                "cd repo; grep -R zoom var/www/static",
+                                "zoom rules live in cards.css",
+                                "Trusted cards zoom too now; the fix is in the board styles.",
+                                "Continuing after restart",
+                                "The server restarted while you were working.",
+                                "The date is now: Sat Nov 28 2026",
+                                "succeeded",
+                            )
+                        ]
+                        self.assertEqual(
+                            message_positions,
+                            sorted(message_positions),
+                            "The session history must render every message in message order.",
+                        )
+                        self.assertNotIn(-1, message_positions)
+                        history_forms = _DashboardFileForms()
+                        history_forms.feed(history_page)
+                        self.assertEqual(history_forms.forms, {})
+
+                        empty_history = self.client.get(
+                            reverse("MMM:sessionHistory", args=["ses_emptyprobe"])
+                        )
+                        self.assertEqual(empty_history.status_code, 200)
+                        empty_history_page = empty_history.content.decode()
+                        self.assertIn("Empty probe session", empty_history_page)
+                        self.assertIn("This session has no recorded messages.", empty_history_page)
+
+                        self.assertEqual(
+                            self.client.get(
+                                reverse("MMM:sessionHistory", args=["ses_otherrepoprobe"])
+                            ).status_code,
+                            404,
+                        )
+                        self.assertEqual(
+                            self.client.get(
+                                reverse("MMM:sessionHistory", args=["ses_nosuchsession"])
+                            ).status_code,
+                            404,
+                        )
+
+                        reordered = self.client.post(
+                            candidate_order_url,
+                            {
+                                "path": "roadmap/dashboard-usability/memory-and-candidate-priorities/candidates.md",
+                                "order": "1,0",
+                            },
+                        )
+                        self.assertEqual(reordered.status_code, 302)
+                        self.assertEqual(reordered["Location"], dashboard_url + "#memory")
+                        self.assertEqual(
+                            (
+                                working_repo
+                                / "roadmap"
+                                / "dashboard-usability"
+                                / "memory-and-candidate-priorities"
+                                / "candidates.md"
+                            ).read_text(),
+                            "# memory-and-candidate-priorities candidates\n\n"
+                            "## Probe second candidate\n"
+                            "- Pattern: probe pattern two.\n"
+                            "- Evidence: PR 41.\n"
+                            "## Probe first candidate\n"
+                            "- Pattern: probe pattern one.\n"
+                            "- Evidence: PR 40.\n\n",
+                        )
+                        reloaded_candidates = _DashboardCandidateLists()
+                        reloaded_candidates.feed(self.client.get(dashboard_url).content.decode())
+                        self.assertEqual(
+                            reloaded_candidates.lists[
+                                "roadmap/dashboard-usability/memory-and-candidate-priorities/candidates.md"
+                            ],
+                            [("0", "Probe second candidate"), ("1", "Probe first candidate")],
+                        )
+                        self.assertEqual(
+                            reloaded_candidates.lists["done/dashboard-usability/candidates.md"],
+                            [("0", "Delivered probe candidate")],
+                        )
+                        self.assertEqual(
+                            (working_repo / "STEERING.md").read_text(),
+                            "Probe: steering note from before.",
+                        )
+                        rejected = self.client.post(
+                            candidate_order_url,
+                            {"path": "STEERING.md", "order": "1,0"},
+                        )
+                        self.assertEqual(rejected.status_code, 400)
+                        self.assertEqual(
+                            (working_repo / "STEERING.md").read_text(),
+                            "Probe: steering note from before.",
+                        )
+
+                        saved_rule = self.client.post(
+                            file_save_url,
+                            {
+                                "path": "rules/probe-rule.md",
+                                "content": "Probe: rule edited from the dashboard.",
+                            },
+                        )
+                        self.assertEqual(saved_rule.status_code, 302)
+                        self.assertEqual(
+                            saved_rule["Location"],
+                            dashboard_url + "?saved=rules/probe-rule.md#rules",
+                        )
+                        self.assertEqual(
+                            (working_repo / "rules" / "probe-rule.md").read_text(),
+                            "Probe: rule edited from the dashboard.",
+                        )
+                        reloaded = self.client.get(saved_rule["Location"])
+                        reloaded_page = reloaded.content.decode()
+                        self.assertIn("Probe: rule edited from the dashboard.", reloaded_page)
+                        self.assertIn("Saved rules/probe-rule.md", reloaded_page)
+
+                        (working_repo / "undisplayed-notes.md").write_text("Probe: never displayed.")
+                        rejected_undisplayed = self.client.post(
+                            file_save_url,
+                            {"path": "undisplayed-notes.md", "content": "Probe: tampered."},
+                        )
+                        self.assertEqual(rejected_undisplayed.status_code, 400)
+                        self.assertEqual(
+                            (working_repo / "undisplayed-notes.md").read_text(),
+                            "Probe: never displayed.",
+                        )
+                        rejected_missing = self.client.post(
+                            file_save_url,
+                            {
+                                "path": "roadmap/not-a-goal/description.txt",
+                                "content": "Probe: never created.",
+                            },
+                        )
+                        self.assertEqual(rejected_missing.status_code, 400)
+                        self.assertFalse((working_repo / "roadmap" / "not-a-goal").exists())
+                        rejected_outside = self.client.post(
+                            file_save_url,
+                            {"path": "../outside.md", "content": "Probe: stays outside."},
+                        )
+                        self.assertEqual(rejected_outside.status_code, 400)
+                        self.assertFalse((Path(scratch) / "outside.md").exists())
+                        self.assertNotIn(
+                            "Saved undisplayed-notes.md",
+                            self.client.get(
+                                dashboard_url + "?saved=undisplayed-notes.md"
+                            ).content.decode(),
+                        )
 
                         saved = self.client.post(save_url, {"steering": "Ship the dashboard polish first."})
                         self.assertEqual(saved.status_code, 302)
@@ -15229,4 +15716,26 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             "Ship the dashboard polish first.",
                             self.client.get(dashboard_url).content.decode(),
                         )
+
+                        shutil.rmtree(working_repo / "done")
+                        one_source = self.client.get(dashboard_url)
+                        self.assertEqual(one_source.status_code, 200)
+                        one_source_page = one_source.content.decode()
+                        self.assertIn("Probe: freshly designed untracked roadmap area.", one_source_page)
+                        self.assertIn("No descriptions under this root yet.", one_source_page)
+
+                        with mock.patch.object(
+                            dashboard_data,
+                            "opencode_db_path",
+                            return_value=Path(scratch) / "absent-opencode.db",
+                        ):
+                            no_database = self.client.get(dashboard_url)
+                            self.assertEqual(no_database.status_code, 200)
+                            self.assertIn(
+                                "No OpenCode sessions were found for this repository on this machine.",
+                                no_database.content.decode(),
+                            )
+                            self.assertEqual(
+                                self.client.get(session_history_url).status_code, 404
+                            )
 

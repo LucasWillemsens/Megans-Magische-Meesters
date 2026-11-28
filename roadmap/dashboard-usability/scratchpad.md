@@ -5,7 +5,15 @@
 - Admin page is `MMM/jinja2/MMM/index.jinja2` at `MMM: index`; it does not currently link the dashboard.
 - Existing repository has only one `scratchpad.md` and no `lessons.md` or `candidates.md` in roadmap/done/rules. Rule definitions live in `rules/*.md` with a root `rules.md` version log.
 - Existing `roadmap/agent-loops/dashboard` covers a different agent-loop dashboard scope. This new area follows the requested dashboard-usability grouping and its five user-provided items.
-- Open decisions intentionally left unspecified: where/how candidate ordering is persisted and its scope; what file types/paths count as all files shown and whether edits may create/delete files; which OpenCode message kinds/parts and how much history to show; exact visual tree controls. Keep requirements user-visible and ask if implementation requires a product choice.
+- Resolved by the user: candidate order is written into each `candidates.md` file itself, independently per file; every displayed file is editable but existing files only (no create/delete); session rows initially show a bounded summary of agent-relevant text, while selecting a session loads complete history including all message types/parts. The precise tree controls remain open to implementation as long as the tree is accessible and shows source paths.
+
+## 2026-11-28 — subgoal specifications
+
+- Confirmed current implementation paths and behavior against commit `79ae5fb`: `MMM/dashboard_data.py`, `MMM/dashboard_views.py`, `MMM/jinja2/MMM/dashboard.jinja2`, `var/www/static/dashboard.js`, `var/www/static/dashboard.css`, `MMM/urls.py`, and `MMM/jinja2/MMM/index.jinja2`. Dashboard authorization is shared through `_dashboard_gate`; artifact reads/writes resolve through `settings.WORKING_REPO`.
+- Refined all five subgoals around visible user outcomes. Kept them as independent leaves. The unified tree combines only roadmap/done; memory discovery covers `scratchpad.md`, `lessons.md`, and `candidates.md`; session data is local/read-only.
+- Existing `roadmap/agent-loops/priority-ordering/description.txt` specifies a distinct contract: ordering roadmap goals in root `STEERING.md`, ignored/uncommitted. The new memory-priorities goal orders candidates and must not silently reuse that format.
+- The user resolved the previously blocking product choices: candidate priorities are stored per `candidates.md`; all displayed files are editable, existing files only; session summaries are bounded/agent-text-focused, with complete all-parts history on selection.
+- Existing broad test is `OrchestrationDashboardEndToEndTests.test_the_admin_reads_every_section_and_saves_a_steering_note` in `MMM/tests.py`; build work should extend/replace this as a single meaningful dashboard journey rather than add source-text assertions.
 
 ## 2026-11-28 — scaffolding migration decision
 

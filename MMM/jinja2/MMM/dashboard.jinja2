@@ -1,14 +1,50 @@
 {% extends 'base.jinja2' %}
 
-{% macro artefact_list(items, empty_text) %}
+{% macro file_edit_form(path, content, save_url, csrf) %}
+<form method="post" class="dashboardFileForm" action="{{ save_url }}">
+    {{ csrf }}
+    <input type="hidden" name="path" value="{{ path }}">
+    <details class="dashboardFileEdit">
+        <summary>Edit this file</summary>
+        <textarea name="content" rows="14">{{ content }}</textarea>
+        <button type="submit">Save {{ path }}</button>
+    </details>
+</form>
+{% endmacro %}
+
+{% macro artefact_list(items, empty_text, save_url, csrf) %}
     {% for item in items %}
-    <details class="dashboardItem">
+    <details class="dashboardItem" data-path="{{ item.path }}">
         <summary>{{ item.name }}</summary>
+        <p class="dashboardTreePath">{{ item.path }}</p>
         <pre class="dashboardItemContent">{{ item.content }}</pre>
+        {{ file_edit_form(item.path, item.content, save_url, csrf) }}
     </details>
     {% else %}
     <p class="dashboardEmpty">{{ empty_text }}</p>
     {% endfor %}
+{% endmacro %}
+
+{% macro project_tree_dir(node, save_url, csrf, root_class='') %}
+<details class="dashboardTreeDir{% if root_class %} {{ root_class }}{% endif %}" data-path="{{ node.path }}">
+    <summary>{% if root_class %}{{ node.name }}/<span class="dashboardTreeCount">{{ node.entryCount }} entries</span>{% else %}{{ node.name }}{% endif %}</summary>
+    <div class="dashboardTreeChildren">
+        {% for entry in node.entries %}
+        <details class="dashboardItem dashboardTreeLeaf" data-path="{{ entry.path }}">
+            <summary>{{ entry.name }}</summary>
+            <p class="dashboardTreePath">{{ entry.path }}</p>
+            <pre class="dashboardItemContent">{{ entry.content }}</pre>
+            {{ file_edit_form(entry.path, entry.content, save_url, csrf) }}
+        </details>
+        {% endfor %}
+        {% for subdir in node.subdirs %}
+        {{ project_tree_dir(subdir, save_url, csrf) }}
+        {% endfor %}
+        {% if not node.entries and not node.subdirs %}
+        <p class="dashboardEmpty">No descriptions under this root yet.</p>
+        {% endif %}
+    </div>
+</details>
 {% endmacro %}
 
 {% block title %}Orchestration dashboard{% endblock %}
@@ -23,8 +59,8 @@
 <div class="dashboardShell">
     <nav class="dashboardNav">
         <h1>Orchestration</h1>
-        <button type="button" class="dashboardNavLink active" data-section="roadmap">Roadmap</button>
-        <button type="button" class="dashboardNavLink" data-section="done">Done</button>
+        <button type="button" class="dashboardNavLink active" data-section="project">Project tree</button>
+        <button type="button" class="dashboardNavLink" data-section="memory">Memory</button>
         <button type="button" class="dashboardNavLink" data-section="rules">Rules</button>
         <button type="button" class="dashboardNavLink" data-section="contexts">Contexts</button>
         <button type="button" class="dashboardNavLink" data-section="agents">Agents</button>
@@ -32,41 +68,99 @@
         <button type="button" class="dashboardNavLink" data-section="steering">Steering</button>
     </nav>
     <div class="dashboardMain">
-        <section class="dashboardSection active" id="roadmap">
-            <h2> Roadmap </h2>
-            <p>Every goal description under roadmap/, deepest paths last.</p>
-            {{ artefact_list(roadmapGoals, "No roadmap descriptions were found.") }}
+        {% if savedFile %}
+        <p class="dashboardSavedNote">Saved {{ savedFile }} — its section shows the updated content.</p>
+        {% endif %}
+        <section class="dashboardSection active" id="project">
+            <h2> Project tree </h2>
+            <p>Every goal description under roadmap/ and done/ in one tree,
+            grouped by its source root; opening a description shows its
+            content with its repository-relative path, and its edit form
+            saves changes to that file.</p>
+            {% if projectTree.entryCount %}
+            <div class="dashboardTreeControls">
+                <button type="button" class="dashboardTreeToggle" data-tree-action="expand">Expand all</button>
+                <button type="button" class="dashboardTreeToggle" data-tree-action="collapse">Collapse all</button>
+            </div>
+            {% endif %}
+            <div class="dashboardTree">
+                {% for root in projectTree.roots %}
+                {{ project_tree_dir(root, saveFileUrl, csrf_input, root_class='dashboardTreeRoot') }}
+                {% endfor %}
+            </div>
         </section>
 
-        <section class="dashboardSection" id="done">
-            <h2> Done </h2>
-            <p>Delivered work recorded under done/.</p>
-            {{ artefact_list(doneItems, "No done descriptions were found.") }}
+        <section class="dashboardSection" id="memory">
+            <h2> Memory </h2>
+            <p>The memory ladder beneath roadmap/ and done/: each goal's
+            scratchpad.md, its area's lessons.md, and its candidates.md,
+            every file with its repository path. A candidates.md file lists
+            its rule candidates in priority order — its list order; drag a
+            candidate to a new position and save to rewrite only that
+            file's order. Every file also opens an edit form that saves
+            the whole file. The roadmap-goal order in STEERING.md is a
+            separate contract and is not touched.</p>
+            {% for file in memoryFiles %}
+            <details class="dashboardItem" data-path="{{ file.path }}">
+                <summary>{{ file.name }}</summary>
+                <p class="dashboardTreePath">{{ file.path }}</p>
+                {% if file.kind == 'candidates' and file.candidates %}
+                {% if file.preamble %}<pre class="dashboardItemContent">{{ file.preamble }}</pre>{% endif %}
+                <form method="post" class="dashboardCandidateForm" action="{{ saveCandidateOrderUrl }}">
+                    {{ csrf_input }}
+                    <input type="hidden" name="path" value="{{ file.path }}">
+                    <ol class="dashboardCandidateList">
+                        {% for candidate in file.candidates %}
+                        <li class="dashboardCandidate" draggable="true" data-candidate-index="{{ loop.index0 }}">
+                            <span class="dashboardCandidateTitle">{{ candidate.title }}</span>
+                            <pre class="dashboardCandidateBody">{{ candidate.body }}</pre>
+                        </li>
+                        {% endfor %}
+                    </ol>
+                    <input type="hidden" name="order" value="{{ file.defaultOrder }}">
+                    <button type="submit">Save candidate order</button>
+                </form>
+                {% else %}
+                <pre class="dashboardItemContent">{{ file.content }}</pre>
+                {% endif %}
+                {{ file_edit_form(file.path, file.content, saveFileUrl, csrf_input) }}
+            </details>
+            {% else %}
+            <p class="dashboardEmpty">No scratchpads, lessons, or candidates were found.</p>
+            {% endfor %}
         </section>
 
         <section class="dashboardSection" id="rules">
             <h2> Rules </h2>
-            <p>The version log rules.md first, then every rule in rules/.</p>
-            {{ artefact_list(rules, "No rules were found.") }}
+            <p>The version log rules.md first, then every rule in rules/;
+            each file's edit form saves changes to it.</p>
+            {{ artefact_list(rules, "No rules were found.", saveFileUrl, csrf_input) }}
         </section>
 
         <section class="dashboardSection" id="contexts">
             <h2> Contexts </h2>
             <p>The context files agents read at the repository root. STEERING.md
-            appears here once it exists; the Steering tab creates it.</p>
-            {{ artefact_list(contextFiles, "No context files were found.") }}
+            appears here once it exists; the Steering tab creates it. Each
+            file's edit form saves changes to it.</p>
+            {{ artefact_list(contextFiles, "No context files were found.", saveFileUrl, csrf_input) }}
         </section>
 
         <section class="dashboardSection" id="agents">
             <h2> Agents </h2>
-            <p>The agent definitions from .opencode/agents/.</p>
-            {{ artefact_list(agents, "No agent definitions were found.") }}
+            <p>The agent definitions from .opencode/agents/; each file's
+            edit form saves changes to it.</p>
+            {{ artefact_list(agents, "No agent definitions were found.", saveFileUrl, csrf_input) }}
         </section>
 
         <section class="dashboardSection" id="sessions">
             <h2> Sessions </h2>
             <p>OpenCode sessions this machine recorded for this repository,
-            newest first, read from its local storage.</p>
+            newest first, read from its local storage. Each row summarizes
+            the session's agent-relevant text — the prompts and the
+            assistant's replies, never the tool or internal parts; opening
+            a session shows its complete message history, every message
+            type and part. Session data is not a repository file and stays
+            read-only.</p>
             {% if sessions %}
             <div class="dashboardTableWrap">
                 <table class="dashboardSessions">
@@ -79,7 +173,8 @@
                             <th>Messages</th>
                             <th>Created</th>
                             <th>Updated</th>
-                            <th>First prompt</th>
+                            <th>Summary</th>
+                            <th>History</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -92,7 +187,8 @@
                             <td class="dashboardNumber">{{ session.messageCount }}</td>
                             <td>{{ printLocalTime(session.timeCreated) }}</td>
                             <td>{{ printLocalTime(session.timeUpdated) }}</td>
-                            <td class="dashboardPrompt">{{ session.promptPreview }}</td>
+                            <td class="dashboardSummary">{{ session.summary }}</td>
+                            <td><a class="dashboardSessionLink" href="{{ url('MMM:sessionHistory', args=[session.id]) }}">Open history</a></td>
                         </tr>
                     {% endfor %}
                     </tbody>

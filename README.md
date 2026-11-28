@@ -216,18 +216,19 @@ Capture later action items that improve match polish and post-game flow after th
 
 ### Refactor: parallel project
 
-Rebuild the project as a clean parallel codebase with every existing feature present, refactored into readable, testable modules with less code clutter and no duplicate lines.
+Create two independent repositories: a reusable scaffolding repository for project orchestration, and a fresh game repository that carries forward the current game and its refactor quality goals.
 
-- [ ] The rules of the game should become mostly dynamicly loaded. For example: the amount of starting draw / play / flip a player can play during its turn should be configurable.
+- [ ] The fresh game's rules should become mostly dynamically loaded. For example: the amount of starting draw / play / flip a player can play during its turn should be configurable.
 Also, The maximum number of cards a player can hold in their hand or have in their deck should be configurable as well.
 When the specials are executed is another rule that is now hardcoded to be when a player draws their last card in the deck, but this should work based on a trigger. Drawing your last card should fire this trigger by default, but other events should also be able to trigger it.
 When the game is lost should be a rule. Right now, it is when someone escapes sucessfully. The others lose at that moment. Or when someone uses the visciousness special successfully, they win. When someone does not have enough resolve during their visciousness special, they lose however. These rules should be configured as defaults but be able to be changed in game.
 There should also be a setting to activate losing your trusted cards after a game. When enabled, the cards you trust during your game should be captured in the lootpile. The winner gets the cards lootpile. When someone escapes, they get their own cards back from the lootpile, but they manage to steal one of the cards of their opponent from the lootpile. The amount of cards stolen should also be configurable.
 Any setting like this should be stored as a rule in a new database table called rules.
-- [ ] Prove the parallel project has every existing functionality by porting the test suite and completing a feature-parity checklist.
-- [ ] Create the parallel Django app skeleton that hosts the refactored codebase alongside the existing MMM app.
-- [ ] Rebuild the Jinja2 templates in the parallel app with shared macros and includes so no card or board markup is duplicated.
-- [ ] Rebuild the view layer in the parallel app as a package of focused modules where thin views delegate to unit-testable game-logic functions.
+- [ ] Verify the fresh game preserves the current game's player-visible behavior with one end-to-end parity check and a behavior checklist.
+- [ ] Create a standalone fresh game repository that carries forward the current game's user-visible behavior and generated README.
+- [ ] Move reusable orchestration and workflow scaffolding into a standalone scaffolding repository while keeping the production dashboard usable.
+- [ ] Build the fresh game's Jinja2 templates with shared macros and includes so card and board markup is not duplicated.
+- [ ] Implement the fresh game's view layer as focused modules where thin views delegate to importable, directly testable game-logic functions.
 
 ### UX
 
@@ -267,6 +268,16 @@ Data layer for players, cards, decks, games, and in-play card state. Django mode
 - [x] Deck (title, description, artSource, cards M2M, player FK) groups cards for battle. Deck.create() defaults to the player's full collection with generated title/description. Deck.available() returns false when any card is no longer owned or already in use as a GameCard.
 - [x] Game (title, artSource, history FK, roundNumber, freeForAll) is the master object; BattleHistory (challenger FK, participants M2M, lootPile M2M of Cards) stores participants and loot; BattleParticipant (player/startingCard/deck FKs; joinedBattle; fled, defeated, computerControlled flags; per-turn counters drawn/played/flippedCardsAmount) links a player to one battle. Factories: createHuman, createRobot, createRandomDeck (min 3 cards incl. starting card), addHumanChallenger/addRobotChallenger (starting card joins the lootPile).
 - [x] Player (name, profilePictureSource), Symbol (iconName, effectDescription), and Card (title, artSource, cardType 0–3 = Intelligence/Speed/Viciousness/Resolve, symbols M2M) are modeled. CardOwnerHistory records each ownership acquisition; Player.getKnownCards() returns every card ever owned, getCollection() filters to cards whose latest owner is the player.
+
+### Dashboard Usability
+
+Improve the orchestration dashboard as the main project interaction surface, with one subgoal per requested capability.
+
+- [ ] Make the orchestration dashboard reachable from the admin page. The end-to-end test verifies that an administrator can follow a visible link from the admin page to the dashboard.
+- [ ] Provide insight into agents' session histories using the OpenCode session information stored locally. The end-to-end test verifies that a selected session's history is readable from the dashboard.
+- [ ] Allow the user to write all files displayed by the dashboard. The end-to-end test edits a displayed file, saves it, and verifies that the saved content is shown on reload.
+- [ ] Show the project's memory artefacts and make rule candidates reorderable by drag and drop. The end-to-end test verifies these files are discoverable and that moving a candidate changes its displayed priority order.
+- [ ] Present roadmap and done artefacts together in a navigable tree that makes the relationships between loaded files clear. The end-to-end test verifies that roadmap and done items appear in their directory hierarchy in a single view.
 
 ### Game Mechanics
 

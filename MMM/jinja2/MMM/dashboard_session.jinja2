@@ -1,0 +1,51 @@
+{% extends 'base.jinja2' %}
+
+{% block title %}Session history{% endblock %}
+
+{% block body_class %}dashboardPage{% endblock %}
+
+{% block extra_head %}
+<link rel="stylesheet" href="{{ static('dashboard.css') }}">
+{% endblock %}
+
+{% block content %}
+<div class="dashboardHistory">
+    <h1>Session history</h1>
+    <p class="dashboardHistoryBack">
+        <a href="{{ url('MMM:dashboard') }}#sessions">back to the dashboard's sessions</a>
+    </p>
+    <div class="dashboardHistorySession">
+        <h2>{{ session.title }}</h2>
+        <p class="dashboardTreePath" title="{{ session.id }}">{{ session.shortId }}</p>
+        <p class="dashboardHistoryMeta">
+            Agent {{ session.agent }} · Model {{ session.model }} ·
+            {{ session.messageCount }} messages ·
+            created {{ printLocalTime(session.timeCreated) }} ·
+            updated {{ printLocalTime(session.timeUpdated) }}
+        </p>
+    </div>
+    {% for message in sessionMessages %}
+    <div class="dashboardMessage {{ message.type }}">
+        <p class="dashboardMessageHead">
+            <span class="dashboardMessageType">{{ message.type }}</span>
+            {% if message.agent %}<span class="dashboardMessageAgent">{{ message.agent }}</span>{% endif %}
+            {% if message.timeCreated %}<span class="dashboardMessageTime">{{ printLocalTime(message.timeCreated) }}</span>{% endif %}
+            {% if message.description %}<span class="dashboardMessageDescription">{{ message.description }}</span>{% endif %}
+        </p>
+        {% if message.text %}
+        <pre class="dashboardMessageText">{{ message.text }}</pre>
+        {% endif %}
+        {% for part in message.parts %}
+        <div class="dashboardMessagePart {{ part.kind }}">
+            {% if part.label %}<p class="dashboardPartLabel">{{ part.label }}</p>{% endif %}
+            {% if part.text %}<pre class="dashboardPartText">{{ part.text }}</pre>{% endif %}
+        </div>
+        {% endfor %}
+    </div>
+    {% else %}
+    <p class="dashboardEmpty">This session has no recorded messages.</p>
+    {% endfor %}
+</div>
+{% endblock %}
+
+{% block back_button %}<a class="backlink" href="{{ url('MMM:index') }}">back</a>{% endblock %}

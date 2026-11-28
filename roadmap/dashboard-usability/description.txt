@@ -1,4 +1,4 @@
-Improve the orchestration dashboard as the main project interaction surface, with one subgoal per requested capability.
+Improve the orchestration dashboard so the user can create a useful checkpoint of repository guidance, roadmap and done work, memory, rules, and agent activity before moving on to a new repository.
 
 Subgoals:
 - [ ] unified-project-tree
@@ -6,3 +6,5 @@ Subgoals:
 - [ ] memory-and-candidate-priorities
 - [ ] dashboard-file-editing
 - [ ] agent-session-history
+
+The subgoals are independently verifiable and may be implemented in any order. File editing applies to the complete set of files surfaced by the other dashboard sections.

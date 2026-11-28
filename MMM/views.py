@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db.models import Max
 from django.http import HttpResponse, HttpResponseForbidden
 from django.contrib.auth.views import redirect_to_login
@@ -192,6 +193,7 @@ def index(request):
         "latest_cards_list": Card.objects.order_by("title")[:5],
         "players": Player.objects.order_by("name"),
         "assestsDir": "MMM/",
+        "dashboardEnabled": settings.DASHBOARD_ENABLED,
     }
     return _render(request, "MMM/index.jinja2", context)
 

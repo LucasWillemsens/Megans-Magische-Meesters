@@ -1,9 +1,11 @@
-Present roadmap and done artefacts together in a navigable tree that makes the relationships between loaded files clear. The end-to-end test verifies that roadmap and done items appear in their directory hierarchy in a single view.
+Present roadmap and done artefacts in one navigable project tree while keeping the source roots clear. The end-to-end check verifies hierarchy, source identity, and readable descriptions in one dashboard view.
 
 Implementation:
-1. Replace the separately presented roadmap and done lists with one combined tree view, preserving their association with their respective source roots.
-2. Represent nested directories and descriptions hierarchically so users can expand and inspect the associated content.
+1. Combine the roadmap and done description entries gathered by `MMM/dashboard_data.py` into a tree grouped by their source root.
+2. Render the combined hierarchy in `MMM/jinja2/MMM/dashboard.jinja2`; reuse or extend dashboard presentation behavior in `var/www/static/dashboard.js` and `var/www/static/dashboard.css` for opening nested directories and descriptions.
+3. Keep each entry's repository-relative path and distinguish `roadmap/` from `done/`, including when nested directory names overlap.
 
 Acceptance criteria:
-- [ ] Roadmap and done entries are visible in the same tree view rather than separate dashboard sections.
-- [ ] Nested entries appear under their parent directories, and opening an entry shows its description content.
+- [ ] One dashboard section contains both roadmap and done items, grouped under visibly distinct `roadmap/` and `done/` roots.
+- [ ] Each nested description appears under its directory path; opening it shows its content without losing its source path.
+- [ ] Empty roots or a repository containing only one source still render clearly without an error.

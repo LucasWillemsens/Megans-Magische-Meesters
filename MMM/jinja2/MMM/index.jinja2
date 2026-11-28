@@ -99,5 +99,13 @@
             API docs
         </a>
     </div>
+
+    {% if dashboardEnabled %}
+    <div class="createButton">
+        <a href="{{ url('MMM:dashboard') }}" draggable="false">
+            Orchestration dashboard
+        </a>
+    </div>
+    {% endif %}
 </div>
 {% endblock %}

@@ -1,10 +1,14 @@
-Show the project's memory artefacts and make rule candidates reorderable by drag and drop. The end-to-end test verifies these files are discoverable and that moving a candidate changes its displayed priority order.
+Show the repository's memory-ladder files and let the user order displayed rule candidates. The end-to-end check verifies file discovery and that a reordered candidate list persists across dashboard reloads.
 
 Implementation:
-1. Include roadmap scratchpads, area lessons.md files, and candidates.md files in the dashboard's memory artefacts.
-2. Present rule candidates in an ordered list that can be rearranged by drag and drop.
-3. Preserve the user's chosen candidate order when the dashboard is revisited.
+1. Extend artefact gathering in `MMM/dashboard_data.py` to find roadmap scratchpads, area-level lesson logs, and goal-level candidate files beneath the working repository's roadmap; preserve repository-relative paths and contents.
+2. Present these files in `MMM/jinja2/MMM/dashboard.jinja2` with their paths, and present candidate entries as an explicitly ordered list.
+3. Add an interaction in `var/www/static/dashboard.js` and matching styling in `var/www/static/dashboard.css` for candidate reordering; save the chosen order by writing the reordered list into that same `candidates.md` file.
+4. Keep this feature distinct from the agent-loops `priority-ordering` contract, which orders roadmap goals in root `STEERING.md`; this goal orders rule candidates only.
 
 Acceptance criteria:
 - [ ] Available scratchpad.md, lessons.md, and candidates.md files are shown with their paths and contents.
-- [ ] Rule candidates can be dragged into a different order, and the changed order remains visible after reload.
+- [ ] The dashboard presents available rule candidates in a visible order, and the user can move a candidate to a different position.
+- [ ] Each `candidates.md` file's list order is its priority order; reordering a candidate updates that file, and the selected order remains visible after reload.
+- [ ] Reordering candidates in one `candidates.md` does not change candidate order in another file.
+- [ ] The candidate-ordering interaction does not change the root `STEERING.md` roadmap-goal order.

@@ -1,9 +1,9 @@
 """Gathers every artefact the orchestration dashboard shows: the roadmap
-and done descriptions, the rules, the repo's context files, the agent
-definitions, and the OpenCode sessions this machine has recorded for the
-repository.
+and done descriptions as one project tree, the rules, the repo's context
+files, the agent definitions, and the OpenCode sessions this machine has
+recorded for the repository.
 
-Every read and the one write resolve against the working repository that
+Every read and every write resolve against the working repository that
 settings.WORKING_REPO names, so a deployment can report on the canonical
 working repository's live files — uncommitted work included — instead of
 its own checkout: production passes that path through its deployment
@@ -11,12 +11,14 @@ environment, while local and PR deployments default to their own checkout.
 
 This module is the single seam for dashboard data: every function returns
 plain data shaped for the template, so a later OpenCode server-API
-integration can replace the on-disk reading in opencode_sessions() with the
-same data shape fetched from the API and the views and template keep
-working unchanged.
+integration can replace the on-disk reading in opencode_sessions() and
+session_history() with the same data shape fetched from the API and the
+views and template keep working unchanged.
 
-The dashboard's one write, editing the root STEERING.md, lives here too,
-next to the reads, so every access to that file goes through steering_path().
+The dashboard's writes — editing the root STEERING.md, reordering a
+candidates.md file's list, and saving the edited content of any displayed
+file — live here too, next to the reads, so every access to those files
+goes through steering_path(), _candidate_file_path(), and displayed_files().
 """
 
 import json
@@ -26,7 +28,19 @@ from pathlib import Path
 
 from django.conf import settings
 
-PROMPT_PREVIEW_CHARS = 240
+SESSION_SUMMARY_EXCERPTS = 8
+
+SESSION_SUMMARY_EXCERPT_CHARS = 320
+
+SESSION_SUMMARY_CHARS = 640
+
+MESSAGE_TEXT_CHARS = 4000
+
+PROJECT_SOURCES = ("roadmap", "done")
+
+MEMORY_FILE_NAMES = ("scratchpad.md", "lessons.md", "candidates.md")
+
+CANDIDATE_HEADING = "## "
 
 
 def working_repo():
@@ -48,23 +62,108 @@ def save_steering(content):
     steering_path().write_text(content)
 
 
+def save_candidate_order(relative_path, order_text):
+    """Rewrites a displayed candidates.md file with its candidate sections
+    in the posted order: each '## '-headed section moves as a whole, its
+    text preserved verbatim, so the file's list order is the chosen
+    priority order. Raises ValueError with a clear message when the posted
+    path is not a displayed candidates.md file or the order does not match
+    the file's current candidates."""
+    file_path = _candidate_file_path(relative_path)
+    preamble, candidates = _candidate_file_parts(file_path.read_text())
+    order = _candidate_order(order_text)
+    if sorted(order) != list(range(len(candidates))):
+        raise ValueError("The candidate order does not match the file's current candidates.")
+    file_path.write_text(preamble + "".join(candidates[index] for index in order))
+
+
+def displayed_files():
+    """Every repository file the dashboard displays as an editable
+    artefact, each mapped to the section that shows it: the project
+    tree's description entries, the memory-ladder files, the rules, the
+    context files, and the agent definitions. OpenCode session data is
+    this machine's local storage, not a repository file, so it stays out
+    and read-only. This mapping is the save flow's allowlist: only its
+    keys can be written."""
+    files = {}
+    for root in project_tree()["roots"]:
+        _collect_tree_files(root, files)
+    for entry in memory_files():
+        files[entry["path"]] = "memory"
+    for entry in rules_files():
+        files[entry["path"]] = "rules"
+    for entry in context_files():
+        files[entry["path"]] = "contexts"
+    for entry in agent_definitions():
+        files[entry["path"]] = "agents"
+    return files
+
+
+def save_file(relative_path, content):
+    """Writes the posted content into the displayed file the posted path
+    names and returns the dashboard section that shows the file. Raises
+    ValueError with a clear message when the posted path is not an
+    existing displayed file, so a save reaches neither files outside the
+    working repository nor repository files the dashboard does not show,
+    and can create or delete nothing."""
+    displayed = displayed_files()
+    repo = working_repo().resolve()
+    file_path = (repo / relative_path).resolve()
+    if not file_path.is_relative_to(repo):
+        raise ValueError("Only files inside the working repository can be saved.")
+    posted_path = file_path.relative_to(repo).as_posix()
+    if not file_path.is_file():
+        raise ValueError(
+            "The dashboard saves only files that already exist; it cannot create files."
+        )
+    if posted_path not in displayed:
+        raise ValueError("Only the files the dashboard displays can be saved.")
+    file_path.write_text(content)
+    return displayed[posted_path]
+
+
 def opencode_db_path():
     return Path.home() / ".local/share/opencode/opencode.db"
 
 
-def roadmap_goals():
-    return _description_entries(working_repo() / "roadmap")
+def project_tree():
+    """The roadmap and done description entries as one directory tree:
+    every source root holds its own description first, then one nested
+    node per subdirectory that carries descriptions. Every directory and
+    entry keeps its repository-relative path, so directories sharing a
+    name under different roots stay distinguishable."""
+    repo = working_repo()
+    roots = [_tree_dir_node(repo / source, repo) for source in PROJECT_SOURCES]
+    return {
+        "roots": roots,
+        "entryCount": sum(root["entryCount"] for root in roots),
+    }
 
 
-def done_items():
-    return _description_entries(working_repo() / "done")
+def memory_files():
+    """The memory-ladder files beneath the roadmap and done roots: each
+    goal's scratchpad.md, its area's lessons.md, and its candidates.md,
+    every file with its repository-relative path and contents. A
+    candidates.md file carries its candidate entries in file order — the
+    priority order the dashboard lets the user change, per file."""
+    repo = working_repo()
+    files = []
+    for source in PROJECT_SOURCES:
+        source_root = repo / source
+        if not source_root.exists():
+            continue
+        for path in sorted(source_root.rglob("*.md")):
+            if path.name in MEMORY_FILE_NAMES:
+                files.append(_memory_entry(path, repo))
+    return files
 
 
 def rules_files():
     repo = working_repo()
     return _file_entries(
         [("rules.md", repo / "rules.md")]
-        + [(f"rules/{rule.name}", rule) for rule in sorted((repo / "rules").glob("*.md"))]
+        + [(f"rules/{rule.name}", rule) for rule in sorted((repo / "rules").glob("*.md"))],
+        repo,
     )
 
 
@@ -74,18 +173,25 @@ def context_files():
         [
             ("AGENTS.md", repo / "AGENTS.md"),
             ("STEERING.md", steering_path()),
-        ]
+        ],
+        repo,
     )
 
 
 def agent_definitions():
-    agents_dir = working_repo() / ".opencode" / "agents"
-    return _file_entries([(agent.stem, agent) for agent in sorted(agents_dir.glob("*.md"))])
+    repo = working_repo()
+    agents_dir = repo / ".opencode" / "agents"
+    return _file_entries(
+        [(agent.stem, agent) for agent in sorted(agents_dir.glob("*.md"))], repo
+    )
 
 
 def opencode_sessions():
     """Read the sessions OpenCode stored on disk for the working
-    repository, newest first, straight from its local database file."""
+    repository, newest first, straight from its local database file; each
+    one carries a bounded summary of its agent-relevant text — the user
+    prompts and the assistant's text replies, never the tool or internal
+    parts between them."""
     db_path = opencode_db_path()
     if not db_path.exists():
         return []
@@ -105,56 +211,183 @@ def opencode_sessions():
                 "SELECT session_id, COUNT(*) FROM session_message GROUP BY session_id"
             )
         )
-        first_prompts = dict(
-            connection.execute(
-                """
-                SELECT m.session_id, m.data
-                FROM session_message AS m
-                JOIN (
-                    SELECT session_id, MIN(seq) AS first_seq
-                    FROM session_message
-                    WHERE type = 'user'
-                    GROUP BY session_id
-                ) AS first_user
-                ON m.session_id = first_user.session_id AND m.seq = first_user.first_seq
-                """
-            )
-        )
+        summary_excerpts = _summary_excerpts(connection)
     finally:
         connection.close()
     sessions = []
-    for session_id, title, agent, model, created_ms, updated_ms in session_rows:
-        sessions.append(
-            {
-                "id": session_id,
-                "shortId": session_id[:14],
-                "title": title or "(untitled)",
-                "agent": agent or "",
-                "model": _model_name(model),
-                "timeCreated": _epoch_datetime(created_ms),
-                "timeUpdated": _epoch_datetime(updated_ms),
-                "messageCount": message_counts.get(session_id, 0),
-                "promptPreview": _prompt_preview(first_prompts.get(session_id)),
-            }
-        )
+    for session_row in session_rows:
+        session_id = session_row[0]
+        session = _session_brief(session_row, message_counts.get(session_id, 0))
+        session["summary"] = _session_summary(summary_excerpts.get(session_id, []))
+        sessions.append(session)
     return sessions
 
 
-def _description_entries(area_dir):
-    if not area_dir.exists():
-        return []
-    return _file_entries(
-        (description.relative_to(area_dir).as_posix(), description)
-        for description in sorted(area_dir.rglob("description.txt"))
+def session_history(session_id):
+    """The complete message history of one session the working repository
+    lists — every message type and part, in message order — or None when
+    the id names no session of that repository, so another repository's
+    session cannot be opened. Read from the same local storage the
+    listing reads; nothing here writes."""
+    db_path = opencode_db_path()
+    if not db_path.exists():
+        return None
+    connection = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    try:
+        session_row = connection.execute(
+            """
+            SELECT id, title, agent, model, time_created, time_updated
+            FROM session_v2
+            WHERE id = ? AND directory = ?
+            """,
+            (session_id, str(working_repo())),
+        ).fetchone()
+        if session_row is None:
+            return None
+        message_rows = connection.execute(
+            """
+            SELECT type, data FROM session_message
+            WHERE session_id = ?
+            ORDER BY seq
+            """,
+            (session_id,),
+        ).fetchall()
+    finally:
+        connection.close()
+    return {
+        "session": _session_brief(session_row, len(message_rows)),
+        "messages": [_history_message(mtype, data) for mtype, data in message_rows],
+    }
+
+
+def _tree_dir_node(dir_path, repo):
+    """One directory of the project tree: its own description entry first,
+    then the subdirectories that carry descriptions, and how many
+    descriptions the directory holds in total — a missing directory
+    renders as the same empty node."""
+    node = {
+        "name": dir_path.name,
+        "path": dir_path.relative_to(repo).as_posix(),
+        "entries": [],
+        "subdirs": [],
+    }
+    description = dir_path / "description.txt"
+    if description.exists():
+        node["entries"].append(
+            {
+                "name": description.name,
+                "path": description.relative_to(repo).as_posix(),
+                "content": description.read_text(),
+            }
+        )
+    if dir_path.exists():
+        for child_path in sorted(dir_path.iterdir()):
+            if child_path.is_dir():
+                subdir = _tree_dir_node(child_path, repo)
+                if subdir["entries"] or subdir["subdirs"]:
+                    node["subdirs"].append(subdir)
+    node["entryCount"] = len(node["entries"]) + sum(
+        subdir["entryCount"] for subdir in node["subdirs"]
     )
+    return node
 
 
-def _file_entries(named_paths):
+def _collect_tree_files(node, files):
+    """The description files one project-tree node displays, mapped to the
+    section that shows them."""
+    for entry in node["entries"]:
+        files[entry["path"]] = "project"
+    for subdir in node["subdirs"]:
+        _collect_tree_files(subdir, files)
+
+
+def _file_entries(named_paths, repo):
     entries = []
     for name, path in named_paths:
         if path.exists():
-            entries.append({"name": name, "content": path.read_text()})
+            entries.append(
+                {
+                    "name": name,
+                    "path": path.relative_to(repo).as_posix(),
+                    "content": path.read_text(),
+                }
+            )
     return entries
+
+
+def _memory_entry(path, repo):
+    entry = {
+        "name": path.name,
+        "path": path.relative_to(repo).as_posix(),
+        "kind": path.stem,
+        "content": path.read_text(),
+    }
+    if path.name == "candidates.md":
+        preamble, candidates = _candidate_file_parts(entry["content"])
+        entries = _candidate_entries(candidates)
+        entry["preamble"] = preamble
+        entry["candidates"] = entries
+        entry["defaultOrder"] = ",".join(str(index) for index in range(len(entries)))
+    return entry
+
+
+def _candidate_file_path(relative_path):
+    """The working repository's candidates.md a posted reorder targets:
+    only an existing candidates.md beneath roadmap/ or done/ — exactly the
+    files the dashboard displays — is writable, so a posted path reaches
+    neither files outside the repository nor repository files the
+    dashboard does not show."""
+    repo = working_repo().resolve()
+    file_path = (repo / relative_path).resolve()
+    if not file_path.is_relative_to(repo) or file_path.name != "candidates.md":
+        raise ValueError("Only the dashboard's displayed candidates.md files can be reordered.")
+    if file_path.relative_to(repo).parts[0] not in PROJECT_SOURCES:
+        raise ValueError("Only candidates.md files beneath roadmap/ or done/ can be reordered.")
+    if not file_path.exists():
+        raise ValueError("The candidates.md file does not exist in the working repository.")
+    return file_path
+
+
+def _candidate_file_parts(content):
+    """A candidates.md split into its preamble — every line before the
+    first candidate heading — and its verbatim '## '-headed candidate
+    sections, so reordering rewrites the file with only the section order
+    changed."""
+    preamble = []
+    candidates = []
+    candidate = None
+    for line in content.splitlines(keepends=True):
+        if line.startswith(CANDIDATE_HEADING):
+            if candidate is not None:
+                candidates.append("".join(candidate))
+            candidate = [line]
+        elif candidate is None:
+            preamble.append(line)
+        else:
+            candidate.append(line)
+    if candidate is not None:
+        candidates.append("".join(candidate))
+    return "".join(preamble), candidates
+
+
+def _candidate_entries(candidate_sections):
+    """The ordered candidate entries the dashboard lists: each section's
+    heading text with its body lines verbatim."""
+    entries = []
+    for section in candidate_sections:
+        heading, _, body = section.partition("\n")
+        entries.append(
+            {"title": heading[len(CANDIDATE_HEADING):].strip(), "body": body}
+        )
+    return entries
+
+
+def _candidate_order(order_text):
+    """The posted candidate positions as integers, in the order they name."""
+    try:
+        return [int(position) for position in order_text.split(",") if position != ""]
+    except ValueError:
+        raise ValueError("The candidate order must be comma-separated positions.")
 
 
 def _epoch_datetime(epoch_ms):
@@ -170,10 +403,148 @@ def _model_name(model_json):
         return model_json
 
 
-def _prompt_preview(message_data):
-    if not message_data:
-        return ""
-    prompt = json.loads(message_data).get("text", "")
-    if len(prompt) > PROMPT_PREVIEW_CHARS:
-        return prompt[:PROMPT_PREVIEW_CHARS] + "…"
-    return prompt
+def _session_brief(session_row, message_count):
+    """One session's identity as the dashboard shows it, from its stored
+    row: id, title, agent, model, times, and how many messages it holds."""
+    session_id, title, agent, model, created_ms, updated_ms = session_row
+    return {
+        "id": session_id,
+        "shortId": session_id[:14],
+        "title": title or "(untitled)",
+        "agent": agent or "",
+        "model": _model_name(model),
+        "timeCreated": _epoch_datetime(created_ms),
+        "timeUpdated": _epoch_datetime(updated_ms),
+        "messageCount": message_count,
+    }
+
+
+def _summary_excerpts(connection):
+    """Per session of the working repository, its first agent-relevant
+    text pieces in message order — each user prompt and each text reply of
+    the assistant, none of the tool or internal parts — each piece already
+    bounded, at most a handful per session, so however large the stored
+    histories are, the listing ships little data."""
+    rows = connection.execute(
+        f"""
+        WITH pieces AS (
+            SELECT m.session_id AS sid, m.seq AS seq, -1 AS part, m.type AS kind,
+                   substr(json_extract(m.data, '$.text'), 1, {SESSION_SUMMARY_EXCERPT_CHARS}) AS excerpt
+            FROM session_message AS m
+            WHERE m.type = 'user'
+              AND json_extract(m.data, '$.text') IS NOT NULL
+              AND m.session_id IN (SELECT id FROM session_v2 WHERE directory = ?)
+            UNION ALL
+            SELECT m.session_id, m.seq, je.key, 'assistant',
+                   substr(json_extract(je.value, '$.text'), 1, {SESSION_SUMMARY_EXCERPT_CHARS})
+            FROM session_message AS m, json_each(m.data, '$.content') AS je
+            WHERE m.type = 'assistant'
+              AND json_extract(je.value, '$.type') = 'text'
+              AND m.session_id IN (SELECT id FROM session_v2 WHERE directory = ?)
+        )
+        SELECT sid, kind, excerpt FROM (
+            SELECT sid, kind, excerpt,
+                   ROW_NUMBER() OVER (PARTITION BY sid ORDER BY seq, part) AS rn
+            FROM pieces
+        ) WHERE rn <= {SESSION_SUMMARY_EXCERPTS}
+        """,
+        (str(working_repo()), str(working_repo())),
+    ).fetchall()
+    excerpts = {}
+    for session_id, kind, excerpt in rows:
+        excerpts.setdefault(session_id, []).append((kind, excerpt))
+    return excerpts
+
+
+def _session_summary(excerpts):
+    """One session's listing summary from its agent-relevant excerpts: a
+    line per excerpt labelled by who wrote it, kept whole until the
+    character bound, the cut marked so a longer history is evident."""
+    lines = []
+    used_chars = 0
+    for kind, excerpt in excerpts:
+        line = f"{kind}: {excerpt}"
+        if len(excerpt) == SESSION_SUMMARY_EXCERPT_CHARS:
+            line += "…"
+        if used_chars + len(line) > SESSION_SUMMARY_CHARS:
+            lines.append("…")
+            break
+        lines.append(line)
+        used_chars += len(line) + 1
+    return "\n".join(lines)
+
+
+def _history_message(mtype, data):
+    """One stored message as plain data for the history view: its type,
+    when it was recorded, the agent identity it carries, and its whole
+    meaningful payload — a prompt's or notice's text, an assistant
+    message's every part including its tool calls, or an event message's
+    own detail — each shown text bounded so a long history still renders."""
+    payload = json.loads(data)
+    time_created = (payload.get("time") or {}).get("created")
+    message = {
+        "type": mtype,
+        "timeCreated": _epoch_datetime(time_created) if time_created else None,
+        "agent": payload.get("agent") or "",
+        "description": payload.get("description") or "",
+        "text": _bounded_text(payload.get("text") or payload.get("summary") or ""),
+        "parts": _assistant_parts(payload) if mtype == "assistant" else [],
+    }
+    if mtype != "assistant" and not message["text"]:
+        message["text"] = _event_detail(payload)
+    return message
+
+
+def _assistant_parts(payload):
+    """Every part of one assistant message as plain data: the reasoning,
+    the tool calls with their input and output, and the text replies, each
+    part's text bounded so long tool output stays renderable."""
+    parts = []
+    for part in payload.get("content") or []:
+        kind = part.get("type") or "part"
+        if kind == "text":
+            parts.append({"kind": kind, "label": "", "text": _bounded_text(part.get("text") or "")})
+        elif kind == "tool":
+            parts.append(
+                {"kind": kind, "label": _tool_label(part), "text": _bounded_text(_tool_text(part))}
+            )
+        else:
+            part_text = part.get("text")
+            if not isinstance(part_text, str):
+                part_text = json.dumps(part)
+            parts.append({"kind": kind, "label": kind, "text": _bounded_text(part_text)})
+    return parts
+
+
+def _tool_label(part):
+    state = part.get("state") or {}
+    return f"{part.get('name') or 'tool'} — {state.get('status') or ''}"
+
+
+def _tool_text(part):
+    """One tool call's own text: the input it was invoked with and the
+    output it produced, so the history shows what the tool actually did."""
+    state = part.get("state") or {}
+    lines = []
+    tool_input = json.dumps(state.get("input")) if state.get("input") is not None else ""
+    if tool_input and tool_input != "{}":
+        lines.append(tool_input)
+    for output_piece in state.get("content") or []:
+        if isinstance(output_piece, dict) and output_piece.get("text"):
+            lines.append(output_piece["text"])
+    return "\n".join(lines)
+
+
+def _event_detail(payload):
+    """The compact detail of an event message — idle, a model or agent
+    switch, OpenCode's other non-conversational types — the message's own
+    fields except its timestamps, so every message type in a history
+    renders something readable."""
+    detail = {key: value for key, value in payload.items() if key != "time"}
+    return _bounded_text(json.dumps(detail))
+
+
+def _bounded_text(text):
+    if len(text) > MESSAGE_TEXT_CHARS:
+        return text[:MESSAGE_TEXT_CHARS] + "…"
+    return text

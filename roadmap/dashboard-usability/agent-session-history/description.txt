@@ -1,9 +1,16 @@
-Provide insight into agents' session histories using the OpenCode session information stored locally. The end-to-end test verifies that a selected session's history is readable from the dashboard.
+Let the user inspect message history for a listed OpenCode session associated with the working repository. The end-to-end check verifies selected-session attribution and readable history, including the empty-history case.
 
 Implementation:
-1. Read relevant local OpenCode session and message data for this repository, building on the existing local session listing.
-2. Present session history in context with its session and agent identity.
+1. Extend the read-only SQLite access in `MMM/dashboard_data.py` to retrieve messages for an already-listed repository session from `session_v2` and `session_message`, using the existing local database path and read-only connection.
+2. Initially show a bounded summary of agent-relevant text messages per session, omitting tool/internal parts; when the user selects a session, load and show its complete message history, including all message types and parts.
+3. Add a session-specific history view in `MMM/dashboard_views.py` and `MMM/urls.py` or an equivalent dashboard interaction, maintaining `_dashboard_gate` and restricting queries to sessions associated with `settings.WORKING_REPO`.
+4. Render the summary and selected-session history in `MMM/jinja2/MMM/dashboard.jinja2` with session identity and agent context; use `var/www/static/dashboard.js` and `var/www/static/dashboard.css` as needed for selection and presentation.
+4. Handle a missing database, session with no messages, and unavailable history without breaking the dashboard.
 
 Acceptance criteria:
 - [ ] The dashboard lets the user inspect the message history for a listed local OpenCode session.
+- [ ] Before selection, each listed session shows a bounded summary containing agent-relevant text messages and omitting tool/internal parts.
+- [ ] Selecting a session loads and displays its complete history, including all message types and parts, in message order.
 - [ ] Session history is associated with the correct session and agent, and the dashboard remains usable when no local session history is available.
+- [ ] A session belonging to another repository cannot be opened through the dashboard history view.
+- [ ] Missing database or message history produces a clear empty state; message data is never editable as a repository artefact.

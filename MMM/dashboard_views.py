@@ -1,17 +1,22 @@
 """The orchestration dashboard: one page aggregating the repo's planning
 artefacts and the OpenCode sessions recorded on this machine, served only
 where the deployment enables it and only to the designated admin account.
-Editing the root STEERING.md is the dashboard's one write.
+The dashboard's writes edit the root STEERING.md, reorder the candidates
+in a candidates.md file, and save the edited content of any displayed
+file; the session history view beside them is a read, because session
+data is this machine's local storage, never a repository artefact.
 
 The planned agent-loops controls (starting sessions, sending prompts to
-running agents) belong beside saveSteering here, reusing _dashboard_gate,
+running agents) belong beside the save views here, reusing _dashboard_gate,
 once the loop integration exists. All shown data comes from
 dashboard_data, the single seam a future OpenCode server API can plug into.
 """
 
+from urllib.parse import quote
+
 from django.conf import settings
 from django.contrib.auth.views import redirect_to_login
-from django.http import HttpResponseForbidden, HttpResponseNotFound
+from django.http import HttpResponseBadRequest, HttpResponseForbidden, HttpResponseNotFound
 from django.shortcuts import redirect, render
 from django.urls import reverse
 
@@ -23,16 +28,21 @@ def dashboard(request):
     blocked = _dashboard_gate(request)
     if blocked:
         return blocked
+    displayed = dashboard_data.displayed_files()
+    saved_path = request.GET.get("saved", "")
     context = {
-        "roadmapGoals": dashboard_data.roadmap_goals(),
-        "doneItems": dashboard_data.done_items(),
+        "projectTree": dashboard_data.project_tree(),
+        "memoryFiles": dashboard_data.memory_files(),
         "rules": dashboard_data.rules_files(),
         "contextFiles": dashboard_data.context_files(),
         "agents": dashboard_data.agent_definitions(),
         "sessions": dashboard_data.opencode_sessions(),
         "steeringContent": dashboard_data.steering_content(),
         "steeringExists": dashboard_data.steering_path().exists(),
+        "savedFile": saved_path if saved_path in displayed else "",
         "saveSteeringUrl": reverse("MMM:saveSteering"),
+        "saveCandidateOrderUrl": reverse("MMM:saveCandidateOrder"),
+        "saveFileUrl": reverse("MMM:saveFile"),
     }
     return render(request, "MMM/dashboard.jinja2", context)
 
@@ -45,6 +55,69 @@ def saveSteering(request):
         return redirect(reverse("MMM:dashboard"))
     dashboard_data.save_steering(request.POST.get("steering", ""))
     return redirect(reverse("MMM:dashboard") + "#steering")
+
+
+def saveCandidateOrder(request):
+    """Writes the posted candidate order into the candidates.md file it
+    names — the dashboard's second write — after the shared gate; a path
+    or order that does not match a displayed candidates.md file is
+    answered with the validation message rather than written."""
+    blocked = _dashboard_gate(request)
+    if blocked:
+        return blocked
+    if request.method != "POST":
+        return redirect(reverse("MMM:dashboard"))
+    try:
+        dashboard_data.save_candidate_order(
+            request.POST.get("path", ""),
+            request.POST.get("order", ""),
+        )
+    except ValueError as error:
+        return HttpResponseBadRequest(str(error))
+    return redirect(reverse("MMM:dashboard") + "#memory")
+
+
+def saveFile(request):
+    """Writes the posted content into the displayed file the posted path
+    names — the dashboard's general file save, beside the steering and
+    candidate-order writes — after the shared gate; a path that does not
+    name an existing displayed file is answered with the validation
+    message rather than written. The redirect lands back on the section
+    that shows the file, carrying the saved path for the confirmation."""
+    blocked = _dashboard_gate(request)
+    if blocked:
+        return blocked
+    if request.method != "POST":
+        return redirect(reverse("MMM:dashboard"))
+    path = request.POST.get("path", "")
+    try:
+        section = dashboard_data.save_file(path, request.POST.get("content", ""))
+    except ValueError as error:
+        return HttpResponseBadRequest(str(error))
+    return redirect(f"{reverse('MMM:dashboard')}?saved={quote(path)}#{section}")
+
+
+def sessionHistory(request, session_id):
+    """The complete message history of one listed OpenCode session — the
+    dashboard's session selection — after the shared gate; an id that
+    names no session of the working repository, including another
+    repository's, is answered as not found rather than a history. The
+    messages reach the template as sessionMessages because the framework's
+    flash-messages context processor already owns the context key
+    'messages'."""
+    blocked = _dashboard_gate(request)
+    if blocked:
+        return blocked
+    history = dashboard_data.session_history(session_id)
+    if history is None:
+        return HttpResponseNotFound(
+            "No OpenCode session with this id was found for the working repository."
+        )
+    return render(
+        request,
+        "MMM/dashboard_session.jinja2",
+        {"session": history["session"], "sessionMessages": history["messages"]},
+    )
 
 
 def _dashboard_gate(request):

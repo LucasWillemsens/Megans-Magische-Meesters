@@ -26,6 +26,13 @@ urlpatterns = [
 
     path("dashboard/", dashboard_views.dashboard, name="dashboard"),
     path("dashboard/steering/", dashboard_views.saveSteering, name="saveSteering"),
+    path("dashboard/candidates/", dashboard_views.saveCandidateOrder, name="saveCandidateOrder"),
+    path("dashboard/file/", dashboard_views.saveFile, name="saveFile"),
+    path(
+        "dashboard/session/<str:session_id>/",
+        dashboard_views.sessionHistory,
+        name="sessionHistory",
+    ),
 
     path("", views.home, name="home"),
     path("title/", views.titlePage, name="titlePage"),

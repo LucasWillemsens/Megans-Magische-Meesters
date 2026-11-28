@@ -1,9 +1,10 @@
-Make the orchestration dashboard reachable from the admin page. The end-to-end test verifies that an administrator can follow a visible link from the admin page to the dashboard.
+Make the orchestration dashboard discoverable from the existing admin landing page. The end-to-end check verifies the designated administrator can navigate to it while dashboard authorization remains enforced.
 
 Implementation:
-1. Add a dashboard link to the existing admin page.
-2. Preserve the dashboard's existing access restrictions.
+1. Add a visible dashboard link to `MMM/jinja2/MMM/index.jinja2` using the existing `MMM:dashboard` route in `MMM/urls.py`.
+2. Ensure link visibility and target access are consistent with the dashboard gate in `MMM/dashboard_views.py` and `MMM/account_access.py`.
 
 Acceptance criteria:
 - [ ] The designated admin can follow a visible link on the admin page to the orchestration dashboard.
-- [ ] The dashboard link is not exposed to users who cannot access the admin page.
+- [ ] The link is not exposed on the admin page to an account that is not the designated admin.
+- [ ] Direct dashboard requests by anonymous, non-admin, or disabled-deployment users retain the current login redirect, forbidden, or not-found behavior respectively.
