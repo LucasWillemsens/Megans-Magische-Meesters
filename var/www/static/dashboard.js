@@ -1,14 +1,10 @@
-const navLinks = Array.from(document.querySelectorAll('.dashboardNavLink'));
+const sectionLinks = Array.from(document.querySelectorAll('.dashboardSectionLink'));
 const overviewModes = Array.from(document.querySelectorAll('.dashboardModeSummary'));
-const overviewLinks = Array.from(document.querySelectorAll('.dashboardModeLink'));
 const overviewGoals = Array.from(document.querySelectorAll('.dashboardModeGoal'));
 const sections = Array.from(document.querySelectorAll('.dashboardSection'));
 let mindmapOpenGoal = null;
 
 function showSection(sectionId) {
-    for (const link of navLinks) {
-        link.classList.toggle('active', link.dataset.section === sectionId);
-    }
     for (const section of sections) {
         section.classList.toggle('active', section.id === sectionId);
     }
@@ -19,18 +15,11 @@ function navigateTo(sectionId) {
     history.replaceState(null, '', '#' + sectionId);
 }
 
-if (navLinks.length > 0 && sections.length > 0) {
+if (sections.length > 0) {
     document.body.classList.add('dashboardTabsEnabled');
 
-    for (const link of navLinks) {
+    for (const link of sectionLinks) {
         link.addEventListener('click', () => navigateTo(link.dataset.section));
-    }
-
-    for (const link of overviewLinks) {
-        link.addEventListener('click', (event) => {
-            event.stopPropagation();
-            navigateTo(link.dataset.section);
-        });
     }
 
     for (const goal of overviewGoals) {
@@ -53,16 +42,6 @@ if (navLinks.length > 0 && sections.length > 0) {
     } else {
         showSection(sections[0].id);
     }
-}
-
-const fileEdits = Array.from(document.querySelectorAll('.dashboardFileEdit'));
-
-for (const edit of fileEdits) {
-    edit.addEventListener('toggle', () => {
-        if (edit.open) {
-            edit.querySelector('textarea').focus();
-        }
-    });
 }
 
 const candidateForms = Array.from(document.querySelectorAll('.dashboardCandidateForm'));
@@ -404,13 +383,10 @@ if (mindmap) {
         const state = goalDetail.querySelector('.dashboardGoalDetailState');
         state.hidden = detail.state === 'planned';
         state.textContent = detail.state === 'done' ? 'Completed' : 'In progress';
-        goalDetail.querySelector('.dashboardGoalDetailProse').textContent = detail.prose;
         const missing = goalDetail.querySelector('.dashboardGoalDetailMissing');
         const editForm = goalDetail.querySelector('.dashboardFileForm');
-        const editDisclosure = editForm.querySelector('.dashboardFileEdit');
         missing.hidden = detail.descriptionPath !== null;
         editForm.hidden = detail.descriptionPath === null;
-        editDisclosure.open = false;
         editForm.querySelector('input[name="path"]').value = detail.descriptionPath;
         editForm.querySelector('textarea[name="content"]').value = detail.content;
         const sessionsBlock = goalDetail.querySelector('.dashboardGoalSessions');

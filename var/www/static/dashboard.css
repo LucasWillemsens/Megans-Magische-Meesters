@@ -16,61 +16,32 @@ body.dashboardPage {
     margin: 0;
 }
 
-.dashboardShell {
+.dashboardMain {
+    padding: 1.25rem 1.5rem;
+}
+
+.dashboardSectionLinks {
     display: flex;
-    align-items: stretch;
-    min-height: 100vh;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin: 0 0 0.8rem 0;
 }
 
-.dashboardNav {
-    display: flex;
-    flex-direction: column;
-    gap: 0.35rem;
-    padding: 1.25rem 1rem;
-    min-width: 10rem;
-    background: var(--dashboard-nav);
-    border-right: 1px solid var(--dashboard-border);
-}
-
-.dashboardNav h1 {
-    font-size: 1.3rem;
-    color: var(--dashboard-accent);
-    margin: 0 0 1rem 0;
-}
-
-.dashboardNavLink {
-    padding: 0.5rem 0.75rem;
-    border: none;
-    border-radius: 6px;
-    background: transparent;
+.dashboardSectionLink {
+    padding: 0.35rem 0.85rem;
+    border: 1px solid var(--dashboard-border);
+    border-radius: 999px;
+    background: var(--dashboard-panel);
     font: inherit;
-    text-align: left;
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--dashboard-accent);
     cursor: pointer;
 }
 
-.dashboardNavLink:hover {
+.dashboardSectionLink:hover {
+    border-color: var(--dashboard-accent);
     background: var(--dashboard-accent-soft);
-}
-
-.dashboardNavLink.active {
-    background: var(--dashboard-accent);
-    color: #ffffff;
-}
-
-.dashboardNavMode {
-    margin: 1rem 0 0.1rem 0;
-    padding: 0 0.75rem;
-    font-size: 0.68rem;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.09em;
-    color: var(--dashboard-muted);
-}
-
-.dashboardMain {
-    flex: 1;
-    padding: 1.25rem 1.5rem;
-    min-width: 0;
 }
 
 .dashboardSection {
@@ -135,54 +106,11 @@ body.dashboardTabsEnabled .dashboardSection.active {
     color: var(--dashboard-accent);
 }
 
-.dashboardModeOpens {
-    color: var(--dashboard-muted);
-    font-size: 0.75rem;
-    white-space: nowrap;
-}
-
-.dashboardModeBlock {
-    display: flex;
-    flex-direction: column;
-    gap: 0.35rem;
-}
-
-.dashboardModeBlockTitle {
-    align-self: flex-start;
-    padding: 0;
-    border: none;
-    background: transparent;
-    font: inherit;
-    font-size: 0.8rem;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: var(--dashboard-accent);
-    cursor: pointer;
-    text-align: left;
-}
-
-.dashboardModeBlockTitle:hover {
-    text-decoration: underline;
-}
-
-.dashboardModeList {
-    margin: 0;
-    padding-left: 1.1rem;
-}
-
-.dashboardModeList li {
-    margin-bottom: 0.3rem;
-    overflow-wrap: anywhere;
-}
-
 .dashboardModeGoal {
     padding: 0;
     border: none;
     background: transparent;
-    color: var(--dashboard-accent);
     font: inherit;
-    font-weight: 600;
     cursor: pointer;
     text-align: left;
 }
@@ -191,13 +119,45 @@ body.dashboardTabsEnabled .dashboardSection.active {
     text-decoration: underline;
 }
 
-.dashboardModeCount {
-    color: var(--dashboard-muted);
-    font-size: 0.8rem;
+.dashboardOverviewGoal {
+    margin-bottom: 0.75rem;
 }
 
-.dashboardModeItem {
-    font-weight: 600;
+.dashboardOverviewGoalName {
+    color: var(--goal-color, var(--dashboard-accent));
+    font-weight: 700;
+}
+
+.dashboardOverviewSubgoals {
+    margin: 0.2rem 0 0 0;
+    padding: 0.15rem 0 0.15rem 0.75rem;
+    list-style: none;
+    border-left: 3px solid var(--goal-color, var(--dashboard-border));
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+}
+
+.dashboardOverviewSubgoalName {
+    color: var(--subgoal-color, var(--dashboard-muted));
+    font-size: 0.85rem;
+}
+
+.dashboardOverviewSubgoal[data-state="wip"] .dashboardOverviewSubgoalName {
+    font-weight: 700;
+}
+
+.dashboardOverviewSubgoal[data-state="done"] .dashboardOverviewSubgoalName {
+    opacity: 0.55;
+}
+
+.dashboardOverviewSessions {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
 }
 
 .dashboardModePath {
@@ -222,18 +182,6 @@ body.dashboardTabsEnabled .dashboardSection.active {
     font-size: 0.75rem;
 }
 
-.dashboardModeMore {
-    margin: 0;
-    color: var(--dashboard-muted);
-    font-size: 0.8rem;
-}
-
-.dashboardModeStatus {
-    margin: 0;
-    color: var(--dashboard-muted);
-    font-size: 0.9rem;
-}
-
 .dashboardModeQuote {
     margin: 0;
     padding-left: 0.5rem;
@@ -242,13 +190,59 @@ body.dashboardTabsEnabled .dashboardSection.active {
     overflow-wrap: anywhere;
 }
 
-.dashboardEmpty {
-    color: var(--dashboard-muted);
+.dashboardOverviewCriticism {
+    margin-bottom: 0.75rem;
 }
 
-.dashboardHint {
+.dashboardOverviewCriticismTitle {
+    margin: 0 0 0.3rem 0;
+    font-size: 0.78rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--dashboard-danger);
+}
+
+.dashboardOverviewCandidates {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+}
+
+.dashboardOverviewCandidate {
+    padding: 0.35rem 0.5rem;
+    border-left: 3px solid var(--dashboard-danger);
+    background: var(--dashboard-danger-soft);
+    overflow-wrap: anywhere;
+}
+
+.dashboardOverviewCandidateTitle {
+    font-weight: 600;
+}
+
+.dashboardOverviewMemoryEntry {
+    margin-bottom: 0.6rem;
+}
+
+.dashboardOverviewMemoryEntry .dashboardTreePath {
+    margin: 0 0 0.1rem 0;
+    padding: 0;
+}
+
+.dashboardOverviewMemoryText {
+    margin: 0;
+    padding-left: 0.5rem;
+    border-left: 3px solid var(--dashboard-accent);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-size: 0.85rem;
+}
+
+.dashboardEmpty {
     color: var(--dashboard-muted);
-    font-style: italic;
 }
 
 .dashboardSavedNote {
@@ -758,17 +752,14 @@ button.dashboardBreadcrumbJump {
     padding: 0.4rem 0.75rem 0.75rem;
 }
 
-.dashboardFileEdit > summary {
-    color: var(--dashboard-muted);
-    cursor: pointer;
-}
-
-.dashboardFileEdit textarea {
+.dashboardFileForm textarea {
     display: block;
     width: 100%;
     box-sizing: border-box;
-    min-height: 10rem;
-    margin: 0.5rem 0;
+    field-sizing: content;
+    min-height: 8rem;
+    max-height: 28rem;
+    margin: 0;
     padding: 0.5rem;
     border: 1px solid var(--dashboard-border);
     border-radius: 6px;

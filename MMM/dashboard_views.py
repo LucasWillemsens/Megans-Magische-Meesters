@@ -1,54 +1,65 @@
-"""The orchestration dashboard: one page aggregating the repo's planning
-artefacts and the OpenCode sessions recorded on this machine, served only
-where the deployment enables it and only to the designated admin account.
-The page opens on the overview: three mode summaries as its whole
-content, each carrying what serves that mode's orchestration usage —
-planning its work streams in progress with their own state of play,
-the subgoals underway beside the ones already delivered, each opening
-the mindmap with that goal selected, beside the rules and candidates
-marked for the current planning; operational its latest day-fresh
-sessions, each opening its read-only history, beside the line the
-agents' steering currently carries; improving the status of the rules,
-the rule candidates, and the agents beside the newest lesson of every
-lessons.md — a click anywhere on a summary opens its mode's lead view,
-its block titles lead into the mode's own sections, and every detail
-stays in them. Sessions lead the operational mode's own section: the listing
-carries the repository's day-fresh sessions, newest first and concise
-— title, clock times, summary, and the read-only history each row
-opens — with the control beneath it widening the listing to every
-recorded session, and every goal's detail view linking the sessions of
-the last week whose titles name that goal. The dashboard's writes edit
-the root STEERING.md, reorder the candidates in a candidates.md file,
-reorder the subgoal lines of a level-1 goal description or of the
-roadmap's own area listing, create a new goal beneath the roadmap root
-or the goal the map is drilled into, delete the selected roadmap goals
-from the plan at one click, write and clear the
-current-planning priority marks of rules and candidates, and save the
-edited content of any displayed file; the session history view beside
-them is a read, because session data is this machine's local storage,
-never a repository artefact.
+"""The orchestration dashboard: one page per view, opened from the
+overview and served only where the deployment enables it and only to
+the designated admin account. The overview opens the dashboard on
+three mode summaries as its whole content, a click anywhere on a
+summary opening its mode's page — planning the goals in progress in
+the priority order the roadmap gives them, each followed by its top
+subgoals in the priority order its own description gives them, each
+name painted with its priority color and each opening the mindmap on
+its own goal; operational the day-fresh sessions, each opening its
+read-only history, beside the line the agents' steering currently
+carries, shown only while steering exists; improving the rule
+candidates as open points of criticism beside the newest entry of
+every recently written memory ladder file, so the user sees at a
+glance what the agents ran into — a block whose source holds nothing
+renders nothing. Every mode page carries the way back to the
+overview, and the sub pages the way back to the mode page that links
+them: the planning page links the top priorities, the improving page
+the rules and the agents.
 
-The mindmap's own detail view — the selected goal's description with
-breadcrumbs and its edit form — renders client-side from the goal
-details the page ships as one JSON script payload, so selecting a goal
-opens instantly without a reload, while every save still round-trips
-through the server views below.
+The planning page is the mindmap: the roadmap one level at a time,
+its drag reordering the subgoal lines of a level-1 goal description
+or of the roadmap's own area listing, its form creating a new goal
+beneath the roadmap root or the goal the map is drilled into, its
+checkboxes deleting the selected roadmap goals from the plan at one
+click, and its sidebar showing the selected goal's description as
+the editable field it always is, saving through the same file save
+every displayed file uses. The operational page combines the
+steering edit at its top — the dashboard's write to the root
+STEERING.md — with the session listing beneath it: the repository's
+day-fresh sessions, newest first and concise — title, clock times,
+summary, and the read-only history each row opens — with the
+control beneath it widening the listing to every recorded session,
+and every goal's detail view linking the sessions of the last week
+whose titles name that goal; the session history view beside them is
+a read, because session data is this machine's local storage, never
+a repository artefact. The improving page is the memory view: the
+delivered root goals of done/, each carrying the description of its
+delivered work as the editable field it always is and the read-only
+histories of the sessions its own 'Sessions:' line names, its
+delivered subgoals nested collapsed inside it, each opening to its
+own description, the memory ladder files of the work beneath it
+placing themselves under the goal they belong to, and the rule
+candidates of every candidates.md that holds them, reorderable by
+drag; the improving page also links the rules page — the rules and
+their current-planning priority marks — and the agents page — the
+agent definitions beside the context files agents read. The
+dashboard's remaining writes reorder the candidates in a
+candidates.md file, write and clear the current-planning priority
+marks of rules and candidates, and save the edited content of any
+displayed file.
 
-The improving mode's memory view lists the delivered root goals of
-done/ newest-session-first: each carries the description of its
-delivered work, the read-only histories of the sessions its own
-'Sessions:' line names, and the description edit form that saves the
-line's edits through the same file save every displayed file uses;
-its delivered subgoals nest collapsed inside it, each opening to its
-own description, and the memory ladder files of the work beneath it
-place themselves under the goal they belong to — the candidates
-lists of every candidates.md included, beside the files of goals no
-delivered root carries in the view's own trailing list.
+The mindmap's own detail view — the selected goal's description
+with breadcrumbs — renders client-side from the goal details the page
+ships as one JSON script payload, so selecting a goal opens instantly
+without a reload, while every save still round-trips through the
+server views below.
 
-The planned agent-loops controls (starting sessions, sending prompts to
-running agents) belong beside the save views here, reusing _dashboard_gate,
-once the loop integration exists. All shown data comes from
-dashboard_data, the single seam a future OpenCode server API can plug into.
+The planned agent-loop controls (starting sessions, sending prompts
+to running agents) belong beside the save views here, reusing
+_dashboard_gate, once the loop integration exists. All shown data
+comes from dashboard_data, the single seam a future OpenCode server
+API can plug into.
 """
 
 import json
@@ -64,8 +75,6 @@ from . import dashboard_data
 from .account_access import is_admin_account
 
 OVERVIEW_SESSIONS = 4
-
-OVERVIEW_WIP_GOALS = 6
 
 
 def dashboard(request):
@@ -92,7 +101,11 @@ def dashboard(request):
             session["url"] = reverse("MMM:sessionHistory", args=[session["id"]])
     rules = dashboard_data.rules_files()
     steering_content = dashboard_data.steering_content()
-    wip_goals = dashboard_data.wip_goals(mindmap)
+    overview_candidates = [
+        {"title": candidate["title"], "path": file["path"]}
+        for file in candidate_files
+        for candidate in file["candidates"]
+    ]
     saved_path = request.GET.get("saved", "")
     context = {
         "mindmap": mindmap,
@@ -100,17 +113,11 @@ def dashboard(request):
         "memoryFiles": dashboard_data.unplaced_memory_files(),
         "doneItems": done_items,
         "candidateFiles": candidate_files,
-        "wipGoals": wip_goals,
-        "overviewWipGoals": wip_goals[:OVERVIEW_WIP_GOALS],
+        "overviewCandidates": overview_candidates,
+        "wipGoals": dashboard_data.wip_goals(mindmap),
         "planningPriorities": planning_priorities,
-        "hasPlanningPriorities": bool(
-            planning_priorities["rules"] or planning_priorities["candidates"]
-        ),
-        "recentLessons": dashboard_data.recent_lessons(),
+        "recentMemoryEntries": dashboard_data.recent_memory_entries(),
         "rules": rules,
-        "ruleCount": sum(1 for entry in rules if entry["path"].startswith("rules/")),
-        "candidateCount": sum(len(file["candidates"]) for file in candidate_files),
-        "candidateFileCount": sum(1 for file in candidate_files if file["candidates"]),
         "contextFiles": dashboard_data.context_files(),
         "agents": dashboard_data.agent_definitions(),
         "sessions": sessions,
@@ -146,7 +153,7 @@ def saveSteering(request):
     if request.method != "POST":
         return redirect(reverse("MMM:dashboard"))
     dashboard_data.save_steering(request.POST.get("steering", ""))
-    return redirect(reverse("MMM:dashboard") + "#steering")
+    return redirect(reverse("MMM:dashboard") + "#sessions")
 
 
 def saveCandidateOrder(request):

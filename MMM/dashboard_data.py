@@ -13,8 +13,10 @@ it, and the memory ladder files of the work beneath it placed under
 the goal they belong to, a file whose goal no delivered root carries
 left to the view's own trailing list. The overview's mode summaries
 read from the same artefacts: the goals in progress from the mindmap
-the page already builds (wip_goals), and the newest lesson of every
-lessons.md, the files ordered by their own recency (recent_lessons).
+the page already builds (wip_goals), each with its top subgoals in
+their priority order, and the newest entry of the recently written
+scratchpad and lessons files, the files ordered by their own recency
+(recent_memory_entries).
 
 Every read and every write resolve against the working repository that
 settings.WORKING_REPO names, so a deployment can report on the canonical
@@ -61,9 +63,15 @@ SESSION_SUMMARY_EXCERPT_CHARS = 320
 
 SESSION_SUMMARY_CHARS = 640
 
-OVERVIEW_LESSONS = 3
-
 MESSAGE_TEXT_CHARS = 4000
+
+OVERVIEW_SUBGOALS = 10
+
+OVERVIEW_MEMORY_ENTRIES = 6
+
+MEMORY_ENTRY_CHARS = 200
+
+MEMORY_ENTRY_FILES = ("scratchpad.md", "lessons.md")
 
 PROJECT_SOURCES = ("roadmap", "done")
 
@@ -373,44 +381,35 @@ def mindmap():
 
 
 def wip_goals(mindmap):
-    """The roadmap's work streams currently in progress — the planning
-    mode's overview summary: every top-level mindmap node whose done
-    counterpart exists, each with how many of its descendant goals are
-    underway beside how many are already delivered beneath it — its own
-    state of play — the streams with the most underway first, where
-    the work's momentum is, and the delivered count, then the name,
-    breaking the ties. The mindmap already read every goal's state, so
-    this walks its nodes and reads nothing again."""
-
-    def descendant_states(node):
-        underway = 0
-        delivered = 0
-        for child in node["children"]:
-            if child["state"] == "wip":
-                underway += 1
-            elif child["state"] == "done":
-                delivered += 1
-            child_underway, child_delivered = descendant_states(child)
-            underway += child_underway
-            delivered += child_delivered
-        return underway, delivered
-
+    """The overview's goals in progress — the planning summary's whole
+    content: every top-level mindmap node whose done counterpart exists,
+    in the priority order the map already gives the areas, each carrying
+    the color its priority position paints it and its first subgoals in
+    the priority order the map gives them — a subgoal the listing
+    description omits and one already delivered among them, carrying
+    their state beside the color their own priority position paints
+    them. The mindmap already read every goal's state, so this walks
+    its nodes and reads nothing again."""
     goals = []
     for root in mindmap["roots"]:
         if root["state"] != "wip":
             continue
-        underway, delivered = descendant_states(root)
         goals.append(
             {
                 "name": root["name"],
                 "path": root["path"],
-                "underwayCount": underway,
-                "deliveredCount": delivered,
+                "color": root["color"],
+                "subgoals": [
+                    {
+                        "name": child["name"],
+                        "path": child["path"],
+                        "state": child["state"],
+                        "color": child["color"],
+                    }
+                    for child in root["children"][:OVERVIEW_SUBGOALS]
+                ],
             }
         )
-    goals.sort(
-        key=lambda goal: (-goal["underwayCount"], -goal["deliveredCount"], goal["name"])
-    )
     return goals
 
 
@@ -432,38 +431,46 @@ def memory_files():
     return files
 
 
-def recent_lessons(limit=OVERVIEW_LESSONS):
-    """The most recently distilled lessons the improving mode's overview
-    summary lists: the newest lesson heading of every lessons.md
-    beneath roadmap/ and done/ — its last '## '-headed section, because
-    the ladder appends — the files ordered by their own last
-    modification, newest first, each with its repository-relative path.
-    A lessons.md that holds no lesson section yet contributes nothing."""
+def recent_memory_entries(limit=OVERVIEW_MEMORY_ENTRIES):
+    """The newest entry of the most recently written memory ladder files
+    — the improving mode's overview summary: every scratchpad.md and
+    lessons.md beneath roadmap/ and done/ contributes its last '## '
+    section — the newest, because the ladder appends — as one excerpt
+    of at most MEMORY_ENTRY_CHARS characters, the files ordered by
+    their own last modification, newest first, each with its
+    repository-relative path, so the user sees at a glance what the
+    agents recently ran into and how they keep their notes. A file
+    that holds no such section yet contributes nothing."""
     repo = working_repo()
-    lessons = []
+    entries = []
     for source in PROJECT_SOURCES:
         source_root = repo / source
         if not source_root.exists():
             continue
-        for path in sorted(source_root.rglob("lessons.md")):
-            heading = _newest_lesson_heading(path.read_text())
-            if heading is not None:
-                lessons.append(
-                    (path.stat().st_mtime, heading, path.relative_to(repo).as_posix())
-                )
-    lessons.sort(key=lambda lesson: (-lesson[0], lesson[2]))
+        for name in MEMORY_ENTRY_FILES:
+            for path in sorted(source_root.rglob(name)):
+                section = _newest_memory_section(path.read_text())
+                if section is not None:
+                    entries.append(
+                        (
+                            path.stat().st_mtime,
+                            path.relative_to(repo).as_posix(),
+                            section,
+                        )
+                    )
+    entries.sort(key=lambda entry: (-entry[0], entry[1]))
     return [
-        {"heading": heading, "path": path}
-        for _, heading, path in lessons[:limit]
+        {"excerpt": _bounded_text(section, MEMORY_ENTRY_CHARS), "path": path}
+        for _, path, section in entries[:limit]
     ]
 
 
 def done_items():
     """The delivered root goals the improving mode's memory view lists:
     every level-1 directory beneath done/ that carries a description.txt,
-    each with its description — the prose the view shows and the raw
-    text its edit form saves, so the 'Sessions:' attribution line stays
-    editable through the same file save every displayed file uses — the
+    each with its description — the raw text its always-editable field
+    saves, so the 'Sessions:' attribution line stays editable through
+    the same file save every displayed file uses — the
     sessions that line attributes the delivery to, comma-separated ids
     resolved from the working repository's recorded sessions, newest
     first, each opening its read-only history, its delivered subgoals —
@@ -490,7 +497,6 @@ def done_items():
                 "name": goal_dir.name,
                 "path": goal_dir.relative_to(repo).as_posix(),
                 "descriptionPath": description_file.relative_to(repo).as_posix(),
-                "prose": _done_description_prose(content, annotated_sessions),
                 "content": content,
                 "annotatedSessions": annotated_sessions or [],
                 "newestFileTime": _newest_file_time(goal_dir),
@@ -727,20 +733,6 @@ def _read_description(goal_dir):
     return description.read_text()
 
 
-def _description_prose(content):
-    """The description as the dashboard shows it: its valid 'size: N'
-    annotation line removed, so the annotation never reads as the goal's
-    prose; every other line stays, including an annotation the goal must
-    still fix."""
-    if _size_annotation(content) is None:
-        return content
-    return "".join(
-        line
-        for line in content.splitlines(keepends=True)
-        if SIZE_ANNOTATION_LINE.match(line.strip()) is None
-    )
-
-
 def _size_annotation(content):
     """The size a goal's own description annotates with a standalone
     'size: N' line — N a positive base-10 integer, the line's sole
@@ -761,15 +753,18 @@ def _size_annotation(content):
     return value
 
 
-def _newest_lesson_heading(content):
-    """The heading of a lessons.md's newest lesson — its last '## '
-    section's heading text, because the ladder appends newest last — or
-    None when the file holds no lesson section yet."""
-    heading = None
-    for line in content.splitlines():
+def _newest_memory_section(content):
+    """The text of a memory ladder file's newest entry — its last '## '
+    section, the heading's own marker dropped, everything else verbatim
+    — or None when the file holds no such section yet."""
+    lines = content.splitlines(keepends=True)
+    section_start = None
+    for index, line in enumerate(lines):
         if line.startswith("## "):
-            heading = line[len("## "):].strip()
-    return heading
+            section_start = index
+    if section_start is None:
+        return None
+    return "".join(lines[section_start:]).replace("## ", "", 1)
 
 
 def _sessions_annotation(content):
@@ -791,21 +786,6 @@ def _sessions_annotation(content):
         if session_id.strip()
     ]
     return session_ids or None
-
-
-def _done_description_prose(content, annotated_sessions):
-    """The description a done item shows as its delivered work: its valid
-    'Sessions:' attribution line removed, because the sessions list
-    carries that line's meaning, not the goal's prose; every other line
-    stays, including a duplicate or empty attribution line the
-    description must still fix."""
-    if annotated_sessions is None:
-        return content
-    return "".join(
-        line
-        for line in content.splitlines(keepends=True)
-        if SESSIONS_ANNOTATION_LINE.match(line.strip()) is None
-    )
 
 
 def _newest_file_time(goal_dir):
@@ -1072,7 +1052,6 @@ def _mindmap_node(goal_dir, repo, details, completed=False):
         "name": node["name"],
         "state": node["state"],
         "descriptionPath": description_path,
-        "prose": _description_prose(content),
         "content": content,
     }
     child_dirs = _mindmap_child_dirs(goal_dir)
@@ -1562,7 +1541,9 @@ def _event_detail(payload):
     return _bounded_text(json.dumps(detail))
 
 
-def _bounded_text(text):
-    if len(text) > MESSAGE_TEXT_CHARS:
-        return text[:MESSAGE_TEXT_CHARS] + "…"
+def _bounded_text(text, limit=MESSAGE_TEXT_CHARS):
+    """The text bounded to its first limit characters, the cut marked so
+    a longer text is evident."""
+    if len(text) > limit:
+        return text[:limit] + "…"
     return text
