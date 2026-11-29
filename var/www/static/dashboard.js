@@ -385,6 +385,23 @@ if (mindmap) {
         editDisclosure.open = false;
         editForm.querySelector('input[name="path"]').value = detail.descriptionPath;
         editForm.querySelector('textarea[name="content"]').value = detail.content;
+        const sessionsBlock = goalDetail.querySelector('.dashboardGoalSessions');
+        const sessionsList = goalDetail.querySelector('.dashboardGoalSessionList');
+        sessionsList.textContent = '';
+        const sessions = detail.sessions || [];
+        sessionsBlock.hidden = sessions.length === 0;
+        for (const session of sessions) {
+            const item = document.createElement('li');
+            const link = document.createElement('a');
+            link.setAttribute('href', session.url);
+            link.textContent = session.title;
+            const time = document.createElement('span');
+            time.className = 'dashboardGoalSessionTime';
+            time.textContent = session.time;
+            item.appendChild(link);
+            item.appendChild(time);
+            sessionsList.appendChild(item);
+        }
         const selectedNode = nodeByPath.get(path);
         if (selectedNode !== undefined) {
             selectedNode.scrollIntoView({ block: 'center' });

@@ -34,6 +34,13 @@ def printLocalTime(dateTimeValue):
     return localtime(dateTimeValue).strftime("%d %B %Y %H:%M")
 
 
+def printClockTime(dateTimeValue):
+    """The short time a dashboard session's date field shows: the hour
+    and minute of its local time, the only date detail the concise
+    session rows carry."""
+    return localtime(dateTimeValue).strftime("%H:%M")
+
+
 def _rank_index(card):
     title = getattr(card, "title", "")
     if isinstance(title, str) and " of " in title:
@@ -80,6 +87,7 @@ def environment(**options):
         'static': static,
         'url': reverse,
         "printLocalTime": printLocalTime,
+        "printClockTime": printClockTime,
     })
     env.filters.update({
         "playing_card_rank_class": playing_card_rank_class,

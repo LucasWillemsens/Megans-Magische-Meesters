@@ -519,6 +519,39 @@ button.dashboardBreadcrumbJump {
     font-style: italic;
 }
 
+.dashboardGoalSessions {
+    margin-top: 0.7rem;
+    padding-top: 0.5rem;
+    border-top: 1px solid var(--dashboard-border);
+}
+
+.dashboardGoalSessions h4 {
+    margin: 0 0 0.3rem 0;
+    color: var(--dashboard-accent);
+    font-size: 0.85rem;
+}
+
+.dashboardGoalSessionList {
+    margin: 0;
+    padding-left: 1.1rem;
+}
+
+.dashboardGoalSessionList li {
+    margin-bottom: 0.3rem;
+    overflow-wrap: anywhere;
+}
+
+.dashboardGoalSessionList a {
+    color: var(--dashboard-accent);
+    font-weight: 600;
+}
+
+.dashboardGoalSessionTime {
+    margin-left: 0.4rem;
+    color: var(--dashboard-muted);
+    font-size: 0.75rem;
+}
+
 .dashboardTableWrap {
     background: var(--dashboard-panel);
     border: 1px solid var(--dashboard-border);
@@ -548,8 +581,13 @@ button.dashboardBreadcrumbJump {
     border-bottom: none;
 }
 
-.dashboardNumber {
-    text-align: right;
+.dashboardSessionsOlder {
+    margin: 0.6rem 0 0 0;
+}
+
+.dashboardSessionsOlder a {
+    color: var(--dashboard-accent);
+    font-weight: 600;
 }
 
 .dashboardSummary {

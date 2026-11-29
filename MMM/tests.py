@@ -6,11 +6,12 @@ import shutil
 import sqlite3
 import sys
 import tempfile
+import time
 from html.parser import HTMLParser
 from http.cookies import SimpleCookie
 from io import StringIO
 from types import SimpleNamespace
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone as clock_timezone
 from pathlib import Path
 from unittest import mock
 
@@ -15424,6 +15425,106 @@ class _DashboardPriorityForms(HTMLParser):
             self._section = None
 
 
+class _DashboardSessions(HTMLParser):
+    """Walks the rendered dashboard's sessions section and records the
+    listing table's column labels, every row's title with its created
+    and updated clock times, its summary, and the history link it
+    opens, the empty state's text when no session renders, and every
+    anchor of the section with the target it opens — so the listing's
+    concise shape is asserted as rendered structure: no session id, no
+    agent, no model, no message count among its columns, the date
+    fields nothing but the clock time, only the day's sessions listed
+    initially, and the older ones reachable through the control that
+    follows the table."""
+
+    ROW_FIELDS = ("title", "created", "updated", "summary")
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.headers = []
+        self.rows = []
+        self.emptyText = None
+        self.links = []
+        self._section = None
+        self._in_thead = False
+        self._header_chars = None
+        self._row = None
+        self._cell_chars = None
+        self._history_href = None
+        self._empty_chars = None
+        self._link_href = None
+        self._link_chars = None
+
+    def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        classes = (attributes.get('class') or '').split()
+        if tag == 'section':
+            self._section = attributes.get('id')
+            return
+        if self._section != 'sessions':
+            return
+        if tag == 'thead':
+            self._in_thead = True
+        elif tag == 'th':
+            self._header_chars = []
+        elif tag == 'tr' and not self._in_thead:
+            self._row = {'cells': [], 'history': ''}
+            self._history_href = None
+        elif tag == 'td' and self._row is not None:
+            self._cell_chars = []
+        elif tag == 'a':
+            self._link_href = attributes.get('href')
+            self._link_chars = []
+            if self._row is not None and 'dashboardSessionLink' in classes:
+                self._history_href = self._link_href
+        elif tag == 'p' and 'dashboardEmpty' in classes:
+            self._empty_chars = []
+
+    def handle_data(self, data):
+        if self._header_chars is not None:
+            self._header_chars.append(data)
+        elif self._cell_chars is not None:
+            self._cell_chars.append(data)
+        elif self._link_chars is not None:
+            self._link_chars.append(data)
+        elif self._empty_chars is not None:
+            self._empty_chars.append(data)
+
+    def handle_endtag(self, tag):
+        if tag == 'th' and self._header_chars is not None:
+            self.headers.append(''.join(self._header_chars).strip())
+            self._header_chars = None
+        elif tag == 'td' and self._cell_chars is not None:
+            self._row['cells'].append(''.join(self._cell_chars).strip())
+            self._cell_chars = None
+        elif tag == 'a' and self._link_chars is not None:
+            self.links.append((self._link_href, ''.join(self._link_chars).strip()))
+            self._link_chars = None
+        elif tag == 'tr' and self._row is not None:
+            cells = self._row.pop('cells')
+            for field, value in zip(self.ROW_FIELDS, cells):
+                self._row[field] = value
+            self._row['history'] = self._history_href or ''
+            self.rows.append(self._row)
+            self._row = None
+        elif tag == 'thead':
+            self._in_thead = False
+        elif tag == 'p' and self._empty_chars is not None:
+            self.emptyText = ''.join(self._empty_chars).strip()
+            self._empty_chars = None
+        elif tag == 'section':
+            self._section = None
+
+
+def _expected_clock_text(epoch_ms):
+    """The clock time the dashboard renders for one session epoch: the
+    hour and minute of that instant in the deployment's local time —
+    the only date detail the concise session rows show."""
+    return timezone.localtime(
+        datetime.fromtimestamp(epoch_ms / 1000, tz=clock_timezone.utc)
+    ).strftime("%H:%M")
+
+
 class _BrowserDom:
     """The rendered page as a browser builds it, not as Python's lenient
     html.parser tolerates it: a minimal tokenizer that follows the
@@ -15639,6 +15740,7 @@ _MINDMAP_DOM_STUB_JS = r"""
 // their order, and open a selected goal in the detail sidebar.
 const HARNESS_GOAL_ORDER_URL = '__GOAL_ORDER_URL__';
 const HARNESS_DELETE_URL = '__DELETE_GOALS_URL__';
+const HARNESS_SESSION_URL = '__SESSION_HISTORY_URL__';
 const DOM = __DOM_JSON__;
 
 const matchPart = (element, part) => {
@@ -16026,6 +16128,16 @@ assert(editForm.querySelector('textarea[name="content"]').value
 assert(allNodes.filter((node) => node.classList.contains('dashboardMindmapOpen')).length === 1,
     'exactly the re-opened goal is marked open');
 
+// The selected goal links the sessions of the last week whose titles name it.
+const sessionsBlock = document.querySelector('.dashboardGoalSessions');
+const sessionLinks = document.querySelectorAll('.dashboardGoalSessionList a');
+assert(!sessionsBlock.hidden, 'a goal a recent session names shows its recent sessions');
+assert(sessionLinks.length === 1, 'exactly the matching session renders for the selected goal');
+assert(sessionLinks[0].getAttribute('href') === HARNESS_SESSION_URL,
+    'the matching session links to its read-only history');
+assert(sessionLinks[0].textContent === 'Recolor the roadmap-done-mindmap priority pills',
+    'the link names the session it opens');
+
 // Selecting the completed subgoal of the work-in-progress area.
 const completedNode = allNodes.find(
     (node) => node.dataset.path === 'done/dashboard-usability/agent-session-history');
@@ -16045,6 +16157,7 @@ assert(editForm.querySelector('input[name="path"]').value
 const selectedAfterClick = allNodes.filter((node) => node.classList.contains('dashboardMindmapOpen'));
 assert(selectedAfterClick.length === 1 && selectedAfterClick[0] === completedNode,
     'the open node is visibly marked');
+assert(sessionsBlock.hidden, 'a goal no recent session names shows no sessions');
 const unrelatedDone = allNodes.find((node) => node.dataset.path.startsWith('done/unrelated'));
 assert(unrelatedDone === undefined, 'a done goal of an area the roadmap no longer tracks never renders');
 
@@ -16250,16 +16363,28 @@ class OrchestrationDashboardEndToEndTests(TestCase):
     name no existing displayed file — missing, undisplayed, or outside
     the repository — are rejected without creating or changing anything.
     OpenCode session data is local storage, never a repository file, and
-    stays read-only: the listing summarizes each session's agent-relevant
-    text — prompts and assistant replies, never the tool or internal
-    parts, bounded so long sessions preview briefly — and opening a
-    session from the listing shows its complete message history, every
-    message type and part in message order, with the session's and the
-    messages' agent identity. A session of another repository, an unknown
-    id, and a session with no messages cannot leak or break: the first
-    two answer not found, the third renders a clear empty history, and a
-    machine with no OpenCode database keeps the dashboard usable with an
-    empty session listing. A repository with no roadmap goal
+    stays read-only — the sessions leading the dashboard's operational
+    mode as a concise listing: no session id, agent, model, or message
+    count among its columns, the created and updated fields nothing but
+    the clock time, and each row's bounded summary of the session's
+    agent-relevant text — prompts and assistant replies, never the tool
+    or internal parts, bounded so long sessions preview briefly. The
+    initial listing carries only the sessions updated within the last
+    day, newest first, and the control beneath it — present exactly
+    when the repository holds older sessions — widens the listing to
+    every recorded session, carrying its own control back to the
+    day-fresh one. Every goal's view links the sessions of the last
+    week whose titles name that goal, newest first and each opening its
+    read-only history: a session older than the listing's day but
+    inside that week still links from its goal, a week-stale one links
+    from nowhere, and opening a session from the listing or from its
+    goal shows its complete message history, every message type and
+    part in message order, with the session's and the messages' agent
+    identity. A session of another repository, an unknown id, and a
+    session with no messages cannot leak or break: the first two answer
+    not found, the third renders a clear empty history, and a machine
+    with no OpenCode database keeps the dashboard usable with an empty
+    session listing. A repository with no roadmap goal
     descriptions renders the mindmap empty with a message that says so,
     its landing card too, and a repository whose roadmap goals all lost
     their done counterparts keeps rendering them as planned. The mindmap
@@ -16392,9 +16517,25 @@ class OrchestrationDashboardEndToEndTests(TestCase):
 
     def _fake_opencode_db(self, db_path, directory):
         """A copy of the storage shape the dashboard reads from OpenCode's
-        local database, holding one message-filled session for the given
-        working repository, one session of the same repository with no
-        messages, and one session of an unrelated directory."""
+        local database, holding for the given working repository one
+        message-filled session, one recent session whose title names a
+        mindmap goal, one session with no messages, one session older
+        than the listing's day but inside the goal links' week, and one
+        older than that week — every age counted from the moment the
+        fixture runs — beside one session of an unrelated directory.
+        Returns the created and updated epochs it planted, so the times
+        the dashboard renders for a session can be checked against what
+        that session's row actually says."""
+        now_ms = int(time.time() * 1000)
+        minute_ms = 60 * 1000
+        day_ms = 24 * 60 * minute_ms
+        session_times = {
+            "ses_goalprobe": (now_ms - 70 * minute_ms, now_ms - 10 * minute_ms),
+            "ses_dashboardprobe": (now_ms - 120 * minute_ms, now_ms - 40 * minute_ms),
+            "ses_emptyprobe": (now_ms - 65 * minute_ms, now_ms - 50 * minute_ms),
+            "ses_oldprobe": (now_ms - 3 * day_ms, now_ms - 3 * day_ms),
+            "ses_staleprobe": (now_ms - 9 * day_ms, now_ms - 9 * day_ms),
+        }
         long_prompt = (
             "Fix the hover zoom so trusted cards zoom too. The board's trusted "
             "cards keep their size while every other card scales — trace the zoom "
@@ -16426,19 +16567,33 @@ class OrchestrationDashboardEndToEndTests(TestCase):
             );
             """
         )
+        for session_id, (created_ms, updated_ms) in session_times.items():
+            connection.execute(
+                "INSERT INTO session_v2 VALUES (?, 'probe', ?, ?, '1', 'coder', ?, ?, ?)",
+                (
+                    session_id,
+                    str(directory),
+                    {
+                        "ses_goalprobe": "Recolor the roadmap-done-mindmap priority pills",
+                        "ses_dashboardprobe": "Fix the trusted card hover zoom",
+                        "ses_emptyprobe": "Empty probe session",
+                        "ses_oldprobe": "Implement the unified-project-tree goal",
+                        "ses_staleprobe": "unified-project-tree follow-up",
+                    }[session_id],
+                    '{"id": "glm-5.3"}',
+                    created_ms,
+                    updated_ms,
+                ),
+            )
         connection.execute(
-            "INSERT INTO session_v2 VALUES (?, 'probe', ?, ?, '1', 'coder', ?, 1795889000000, 1795889100000)",
-            ("ses_dashboardprobe", str(directory),
-             "Fix the trusted card hover zoom", '{"id": "glm-5.3"}'),
-        )
-        connection.execute(
-            "INSERT INTO session_v2 VALUES (?, 'probe', ?, ?, '1', 'coder', ?, 1795889500000, 1795889600000)",
-            ("ses_emptyprobe", str(directory),
-             "Empty probe session", '{"id": "glm-5.3"}'),
-        )
-        connection.execute(
-            "INSERT INTO session_v2 VALUES (?, 'probe', '/home/lucas/other-repo', ?, '1', 'coder', ?, 1795888000000, 1795888100000)",
-            ("ses_otherrepoprobe", "Unrelated other repo session", '{"id": "glm-5.3"}'),
+            "INSERT INTO session_v2 VALUES (?, 'probe', '/home/lucas/other-repo', ?, '1', 'coder', ?, ?, ?)",
+            (
+                "ses_otherrepoprobe",
+                "Unrelated other repo session",
+                '{"id": "glm-5.3"}',
+                now_ms - 30 * minute_ms,
+                now_ms - 20 * minute_ms,
+            ),
         )
         connection.executemany(
             "INSERT INTO session_message (id, session_id, type, seq, data) VALUES (?, ?, ?, ?, ?)",
@@ -16488,11 +16643,42 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                     }
                 )),
                 ("msg_probe_idle", "ses_dashboardprobe", "idle", 6, json.dumps({"outcome": "succeeded"})),
+                ("msg_goal_user", "ses_goalprobe", "user", 1, json.dumps(
+                    {"text": "Recolor the priority pills so the first goal stands out."}
+                )),
+                ("msg_goal_reply", "ses_goalprobe", "assistant", 2, json.dumps(
+                    {
+                        "agent": "coder",
+                        "content": [
+                            {
+                                "type": "text",
+                                "text": "The first goal's pill carries the hottest hue now.",
+                            }
+                        ],
+                    }
+                )),
+                ("msg_old_user", "ses_oldprobe", "user", 1, json.dumps(
+                    {"text": "Implement the unified project tree."}
+                )),
+                ("msg_old_reply", "ses_oldprobe", "assistant", 2, json.dumps(
+                    {
+                        "agent": "coder",
+                        "content": [
+                            {
+                                "type": "text",
+                                "text": "The tree is unified; every goal hangs beneath its area.",
+                            }
+                        ],
+                    }
+                )),
+                ("msg_stale_user", "ses_staleprobe", "user", 1, json.dumps(
+                    {"text": "Follow up on the unified project tree."}
+                )),
             ],
         )
         connection.commit()
         connection.close()
-        return db_path
+        return session_times
 
     def test_the_admin_reads_every_section_and_saves_a_steering_note(self):
         dashboard_url = reverse("MMM:dashboard")
@@ -16596,7 +16782,8 @@ class OrchestrationDashboardEndToEndTests(TestCase):
             self.assertIn(f'href="{dashboard_url}"', admin_landing)
             with tempfile.TemporaryDirectory() as scratch:
                 working_repo = self._scratch_working_repo(Path(scratch) / "working-repo")
-                db_path = self._fake_opencode_db(Path(scratch) / "opencode.db", working_repo)
+                db_path = Path(scratch) / "opencode.db"
+                session_times = self._fake_opencode_db(db_path, working_repo)
                 with mock.patch.object(dashboard_data, "opencode_db_path", return_value=db_path):
                     with override_settings(WORKING_REPO=working_repo):
                         page = self.client.get(dashboard_url).content.decode()
@@ -16692,6 +16879,50 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             ],
                             "done/dashboard-usability/agent-session-history/description.txt",
                         )
+                        self.assertEqual(
+                            goal_details.details["roadmap/dashboard-usability/roadmap-done-mindmap"][
+                                "sessions"
+                            ],
+                            [
+                                {
+                                    "id": "ses_goalprobe",
+                                    "title": "Recolor the roadmap-done-mindmap priority pills",
+                                    "time": _expected_clock_text(
+                                        session_times["ses_goalprobe"][1]
+                                    ),
+                                    "url": reverse(
+                                        "MMM:sessionHistory", args=["ses_goalprobe"]
+                                    ),
+                                }
+                            ],
+                            "A goal's view links the sessions of the last week whose titles"
+                            " name it, each opening its read-only history.",
+                        )
+                        self.assertEqual(
+                            [
+                                session["id"]
+                                for session in goal_details.details[
+                                    "roadmap/dashboard-usability/unified-project-tree"
+                                ]["sessions"]
+                            ],
+                            ["ses_oldprobe"],
+                            "A session older than the listing's day still links from its goal"
+                            " inside the goal links' week.",
+                        )
+                        for quiet_goal in (
+                            "roadmap/dashboard-usability",
+                            "roadmap/dashboard-usability/unified-project-tree/description-paths",
+                            "roadmap/dashboard-usability/memory-and-candidate-priorities/candidate-evidence",
+                            "done/dashboard-usability/agent-session-history",
+                            "roadmap/second-area",
+                            "roadmap/second-area/second-leaf",
+                            "roadmap/second-area/another-leaf",
+                        ):
+                            self.assertEqual(
+                                goal_details.details[quiet_goal]["sessions"],
+                                [],
+                                f"No recent session names this goal: {quiet_goal}",
+                            )
                         self.assertIn("Probe: version log of the rules.", page)
                         self.assertIn("Probe: rule from the rules directory.", page)
                         self.assertIn("Probe: repository guidance.", page)
@@ -16776,9 +17007,59 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             "Probe: agent definition.",
                         )
 
-                        self.assertIn(f'href="{session_history_url}"', page)
-                        self.assertIn("user: Fix the hover zoom so trusted cards zoom too.", page)
-                        self.assertIn("assistant: Trusted cards zoom too now", page)
+                        sessions_view = _DashboardSessions()
+                        sessions_view.feed(page)
+                        self.assertEqual(
+                            sessions_view.headers,
+                            ["Title", "Created", "Updated", "Summary", "History"],
+                            "The session listing keeps only concise columns — no session id,"
+                            " agent, model, or message count among them.",
+                        )
+                        self.assertEqual(
+                            [row["title"] for row in sessions_view.rows],
+                            [
+                                "Recolor the roadmap-done-mindmap priority pills",
+                                "Fix the trusted card hover zoom",
+                                "Empty probe session",
+                            ],
+                            "The initial listing holds exactly the repository's sessions of"
+                            " the last 24 hours, newest first — nothing older loads.",
+                        )
+                        self.assertEqual(
+                            [row["created"] for row in sessions_view.rows],
+                            [
+                                _expected_clock_text(session_times["ses_goalprobe"][0]),
+                                _expected_clock_text(session_times["ses_dashboardprobe"][0]),
+                                _expected_clock_text(session_times["ses_emptyprobe"][0]),
+                            ],
+                            "A row's created field shows only the session's clock time.",
+                        )
+                        self.assertEqual(
+                            [row["updated"] for row in sessions_view.rows],
+                            [
+                                _expected_clock_text(session_times["ses_goalprobe"][1]),
+                                _expected_clock_text(session_times["ses_dashboardprobe"][1]),
+                                _expected_clock_text(session_times["ses_emptyprobe"][1]),
+                            ],
+                            "A row's updated field shows only the session's clock time.",
+                        )
+                        self.assertEqual(
+                            [row["history"] for row in sessions_view.rows],
+                            [
+                                reverse("MMM:sessionHistory", args=["ses_goalprobe"]),
+                                session_history_url,
+                                reverse("MMM:sessionHistory", args=["ses_emptyprobe"]),
+                            ],
+                            "Every row opens its own session's read-only history.",
+                        )
+                        self.assertIn(
+                            "user: Fix the hover zoom so trusted cards zoom too.",
+                            sessions_view.rows[1]["summary"],
+                        )
+                        self.assertIn(
+                            "assistant: Trusted cards zoom too now",
+                            sessions_view.rows[1]["summary"],
+                        )
                         for internal_text in (
                             "Weigh the zoom fix options",
                             "cd repo; grep -R zoom var/www/static",
@@ -16788,7 +17069,49 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             "SUMMARY-TAIL-MARKER",
                         ):
                             self.assertNotIn(internal_text, page)
-                        self.assertIn("Empty probe session", page)
+                        self.assertIn(
+                            (
+                                dashboard_url + "?sessions=all#sessions",
+                                "Show sessions older than 24 hours",
+                            ),
+                            sessions_view.links,
+                            "The listing carries the control that widens it beyond its day,"
+                            " because the repository holds older sessions.",
+                        )
+
+                        all_sessions = self.client.get(
+                            dashboard_url + "?sessions=all#sessions"
+                        )
+                        self.assertEqual(all_sessions.status_code, 200)
+                        all_sessions_view = _DashboardSessions()
+                        all_sessions_view.feed(all_sessions.content.decode())
+                        self.assertEqual(
+                            [row["title"] for row in all_sessions_view.rows],
+                            [
+                                "Recolor the roadmap-done-mindmap priority pills",
+                                "Fix the trusted card hover zoom",
+                                "Empty probe session",
+                                "Implement the unified-project-tree goal",
+                                "unified-project-tree follow-up",
+                            ],
+                            "The control widens the listing to every recorded session of the"
+                            " repository, newest first.",
+                        )
+                        self.assertIn(
+                            (dashboard_url + "#sessions", "Show only the last 24 hours"),
+                            all_sessions_view.links,
+                            "The widened listing carries the control back to the day-fresh one.",
+                        )
+                        old_history = self.client.get(
+                            reverse("MMM:sessionHistory", args=["ses_oldprobe"])
+                        )
+                        self.assertEqual(old_history.status_code, 200)
+                        self.assertIn(
+                            "The tree is unified; every goal hangs beneath its area.",
+                            old_history.content.decode(),
+                            "A session older than the listing's day keeps its complete history"
+                            " once the listing is widened.",
+                        )
 
                         history = self.client.get(session_history_url)
                         self.assertEqual(history.status_code, 200)
@@ -16797,6 +17120,20 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         self.assertIn("coder", history_page)
                         self.assertIn("glm-5.3", history_page)
                         self.assertIn("SUMMARY-TAIL-MARKER", history_page)
+                        history_meta = _BrowserDom(history_page).parse()
+                        history_meta_text = history_meta.text_of(
+                            history_meta.first_element("dashboardHistoryMeta")
+                        )
+                        self.assertIn(
+                            _expected_clock_text(session_times["ses_dashboardprobe"][1]),
+                            history_meta_text,
+                            "The history view's date fields show only the clock time.",
+                        )
+                        self.assertNotRegex(
+                            history_meta_text,
+                            r"\d{4}",
+                            "No full date renders where the user reads it — only the time.",
+                        )
                         message_positions = [
                             history_page.find(text)
                             for text in (
@@ -17826,13 +18163,27 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             self.assertEqual(no_database.status_code, 200)
                             no_database_page = no_database.content.decode()
                             self.assertIn(
-                                "No OpenCode sessions were found for this repository on this machine.",
+                                "No OpenCode sessions from the last 24 hours were found for"
+                                " this repository on this machine.",
                                 no_database_page,
+                            )
+                            no_database_view = _DashboardSessions()
+                            no_database_view.feed(no_database_page)
+                            self.assertEqual(
+                                no_database_view.rows,
+                                [],
+                                "A machine with no OpenCode database lists no sessions.",
+                            )
+                            self.assertEqual(
+                                no_database_view.links,
+                                [],
+                                "With no session storage there is no control to older sessions.",
                             )
                             no_database_overview = _DashboardSections()
                             no_database_overview.feed(no_database_page)
                             self.assertIn(
-                                "No OpenCode sessions were found for this repository on this machine.",
+                                "No OpenCode sessions from the last day were found for this"
+                                " repository on this machine.",
                                 "".join(no_database_overview.sections["overview"]["text"]),
                                 "A landing card whose source has no data must say so.",
                             )
@@ -17910,7 +18261,10 @@ class OrchestrationDashboardEndToEndTests(TestCase):
         and that posted order round-trips: the area's description keeps
         every line but names its subgoals in the dragged order,
         STEERING.md stays untouched, and the reloaded mindmap paints the
-        dragged goal with the first priority color. Marking a roadmap
+        dragged goal with the first priority color. A goal a recent
+        session names shows, in its sidebar, the link that opens that
+        session's read-only history; a goal no recent session names
+        shows no sessions there. Marking a roadmap
         goal's checkbox visibly selects it, unmarking clears the mark,
         and the delete control stays blocked with an explanation until a
         goal is marked — a delivered subgoal carries no checkbox at all.
@@ -17925,6 +18279,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
         dashboard_url = reverse("MMM:dashboard")
         goal_order_url = reverse("MMM:saveGoalOrder")
         delete_goals_url = reverse("MMM:deleteGoals")
+        session_history_url = reverse("MMM:sessionHistory", args=["ses_goalprobe"])
         saved_description_path = (
             "roadmap/dashboard-usability/roadmap-done-mindmap/description.txt"
         )
@@ -17932,11 +18287,13 @@ class OrchestrationDashboardEndToEndTests(TestCase):
         self.client.force_login(admin)
         with tempfile.TemporaryDirectory() as scratch:
             working_repo = self._scratch_working_repo(Path(scratch) / "working-repo")
+            db_path = Path(scratch) / "opencode.db"
+            self._fake_opencode_db(db_path, working_repo)
             with override_settings(DASHBOARD_ENABLED=True, WORKING_REPO=working_repo):
                 with mock.patch.object(
                     dashboard_data,
                     "opencode_db_path",
-                    return_value=Path(scratch) / "absent.db",
+                    return_value=db_path,
                 ):
                     page = self.client.get(dashboard_url).content.decode()
 
@@ -17994,6 +18351,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         _MINDMAP_DOM_STUB_JS
                         .replace("__GOAL_ORDER_URL__", goal_order_url)
                         .replace("__DELETE_GOALS_URL__", delete_goals_url)
+                        .replace("__SESSION_HISTORY_URL__", session_history_url)
                         .replace("__SAVED_DESCRIPTION_PATH__", saved_description_path)
                         .replace("__DOM_JSON__", json.dumps(browser.as_json()))
                         + "\n"

@@ -1,7 +1,11 @@
 """Gathers every artefact the orchestration dashboard shows: the planning
 mindmap of roadmap goals and the completed subgoals of work-in-progress
 goals, the rules, the repo's context files, the agent definitions, and
-the OpenCode sessions this machine has recorded for the repository.
+the OpenCode sessions this machine has recorded for the repository —
+the listing carrying only the day-fresh ones, with the older recorded
+sessions reachable through the control beside it, and every goal's
+detail view linking the sessions of the last week whose titles name
+that goal.
 
 Every read and every write resolve against the working repository that
 settings.WORKING_REPO names, so a deployment can report on the canonical
@@ -29,10 +33,16 @@ import json
 import re
 import shutil
 import sqlite3
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
 from django.conf import settings
+from django.utils.timezone import localtime
+
+SESSION_LISTING_HOURS = 24
+
+SESSION_LINK_DAYS = 7
 
 SESSION_SUMMARY_EXCERPTS = 8
 
@@ -380,41 +390,70 @@ def agent_definitions():
     )
 
 
-def opencode_sessions():
+def opencode_sessions(max_age_hours=SESSION_LISTING_HOURS):
     """Read the sessions OpenCode stored on disk for the working
-    repository, newest first, straight from its local database file; each
-    one carries a bounded summary of its agent-relevant text — the user
-    prompts and the assistant's text replies, never the tool or internal
-    parts between them."""
-    db_path = opencode_db_path()
-    if not db_path.exists():
-        return []
-    connection = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
-    try:
-        session_rows = connection.execute(
-            """
-            SELECT id, title, agent, model, time_created, time_updated
-            FROM session_v2
-            WHERE directory = ?
-            ORDER BY time_updated DESC
-            """,
-            (str(working_repo()),),
-        ).fetchall()
-        message_counts = dict(
-            connection.execute(
-                "SELECT session_id, COUNT(*) FROM session_message GROUP BY session_id"
-            )
-        )
-        summary_excerpts = _summary_excerpts(connection)
-    finally:
-        connection.close()
-    sessions = []
-    for session_row in session_rows:
-        session_id = session_row[0]
-        session = _session_brief(session_row, message_counts.get(session_id, 0))
-        session["summary"] = _session_summary(summary_excerpts.get(session_id, []))
-        sessions.append(session)
+    repository, newest first, straight from its local database file —
+    only the sessions updated within the given age, so the dashboard's
+    initial listing loads nothing older than a day, and passing no age
+    at all reads every recorded session the control beside the listing
+    widens it to. Each one carries a bounded summary of its
+    agent-relevant text — the user prompts and the assistant's text
+    replies, never the tool or internal parts between them."""
+    with _session_db() as connection:
+        if connection is None:
+            return []
+        cutoff_ms = _session_age_cutoff_ms(max_age_hours)
+        sessions = _session_briefs(connection, cutoff_ms)
+        summary_excerpts = _summary_excerpts(connection, cutoff_ms)
+    for session in sessions:
+        session["summary"] = _session_summary(summary_excerpts.get(session["id"], []))
     return sessions
+
+
+def has_older_sessions(max_age_hours=SESSION_LISTING_HOURS):
+    """Whether the working repository holds any session older than the
+    given age — the listing's control to the older sessions shows only
+    when it has older sessions to show."""
+    with _session_db() as connection:
+        if connection is None:
+            return False
+        row = connection.execute(
+            "SELECT 1 FROM session_v2 WHERE directory = ? AND time_updated < ? LIMIT 1",
+            (str(working_repo()), _session_age_cutoff_ms(max_age_hours)),
+        ).fetchone()
+    return row is not None
+
+
+def details_with_recent_sessions(details):
+    """The mindmap's goal details, each gaining the sessions that goal's
+    view links to: every session of roughly the last week whose title
+    contains the goal's slug — the directory name the goal's node shows
+    — newest first, each as the link entry the sidebar renders: its id,
+    its title, and the clock time it was last updated. A goal no recent
+    session names keeps an empty list, so its view links nothing."""
+    with _session_db() as connection:
+        if connection is None:
+            sessions = []
+        else:
+            sessions = _session_briefs(
+                connection, _session_age_cutoff_ms(SESSION_LINK_DAYS * 24)
+            )
+    enriched_details = {}
+    for path, detail in details.items():
+        slug = detail["name"].lower()
+        enriched_details[path] = {
+            **detail,
+            "sessions": [
+                {
+                    "id": session["id"],
+                    "title": session["title"],
+                    "time": _clock_time(session["timeUpdated"]),
+                }
+                for session in sessions
+                if slug in session["title"].lower()
+            ],
+        }
+    return enriched_details
 
 
 def session_history(session_id):
@@ -423,11 +462,9 @@ def session_history(session_id):
     the id names no session of that repository, so another repository's
     session cannot be opened. Read from the same local storage the
     listing reads; nothing here writes."""
-    db_path = opencode_db_path()
-    if not db_path.exists():
-        return None
-    connection = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
-    try:
+    with _session_db() as connection:
+        if connection is None:
+            return None
         session_row = connection.execute(
             """
             SELECT id, title, agent, model, time_created, time_updated
@@ -446,8 +483,6 @@ def session_history(session_id):
             """,
             (session_id,),
         ).fetchall()
-    finally:
-        connection.close()
     return {
         "session": _session_brief(session_row, len(message_rows)),
         "messages": [_history_message(mtype, data) for mtype, data in message_rows],
@@ -897,6 +932,73 @@ def _model_name(model_json):
         return model_json
 
 
+@contextmanager
+def _session_db():
+    """OpenCode's local session database opened read-only — the one way
+    every session read reaches it, so no read can ever write — or no
+    connection at all when this machine holds no database."""
+    db_path = opencode_db_path()
+    connection = None
+    if db_path.exists():
+        connection = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    try:
+        yield connection
+    finally:
+        if connection is not None:
+            connection.close()
+
+
+def _session_age_cutoff_ms(max_age_hours):
+    """The epoch milliseconds before which a session counts as older
+    than the given age, or None when every age is allowed."""
+    if max_age_hours is None:
+        return None
+    return int(datetime.now(timezone.utc).timestamp() * 1000) - int(
+        max_age_hours * 3600 * 1000
+    )
+
+
+def _session_age_filter(cutoff_ms):
+    """The SQL fragment and its parameter that restrict a session query
+    to the sessions updated after the cutoff epoch, or nothing at all
+    when the cutoff allows every session."""
+    if cutoff_ms is None:
+        return "", ()
+    return " AND time_updated >= ?", (cutoff_ms,)
+
+
+def _session_briefs(connection, cutoff_ms):
+    """The working repository's sessions as briefs, newest first, each
+    with how many messages it holds — every session updated after the
+    cutoff epoch, or every session of the repository when the cutoff
+    allows all of them."""
+    age_filter, age_parameters = _session_age_filter(cutoff_ms)
+    session_rows = connection.execute(
+        f"""
+        SELECT id, title, agent, model, time_created, time_updated
+        FROM session_v2
+        WHERE directory = ?{age_filter}
+        ORDER BY time_updated DESC
+        """,
+        (str(working_repo()), *age_parameters),
+    ).fetchall()
+    message_counts = dict(
+        connection.execute(
+            "SELECT session_id, COUNT(*) FROM session_message GROUP BY session_id"
+        )
+    )
+    return [
+        _session_brief(session_row, message_counts.get(session_row[0], 0))
+        for session_row in session_rows
+    ]
+
+
+def _clock_time(moment):
+    """The short clock time a linked session shows — the hour and minute
+    of its local time, the only date detail the session views carry."""
+    return localtime(moment).strftime("%H:%M")
+
+
 def _session_brief(session_row, message_count):
     """One session's identity as the dashboard shows it, from its stored
     row: id, title, agent, model, times, and how many messages it holds."""
@@ -913,12 +1015,14 @@ def _session_brief(session_row, message_count):
     }
 
 
-def _summary_excerpts(connection):
-    """Per session of the working repository, its first agent-relevant
-    text pieces in message order — each user prompt and each text reply of
-    the assistant, none of the tool or internal parts — each piece already
-    bounded, at most a handful per session, so however large the stored
-    histories are, the listing ships little data."""
+def _summary_excerpts(connection, cutoff_ms):
+    """Per session of the working repository updated after the cutoff
+    epoch, its first agent-relevant text pieces in message order — each
+    user prompt and each text reply of the assistant, none of the tool
+    or internal parts — each piece already bounded, at most a handful
+    per session, so however large the stored histories are, the listing
+    ships little data."""
+    age_filter, age_parameters = _session_age_filter(cutoff_ms)
     rows = connection.execute(
         f"""
         WITH pieces AS (
@@ -927,14 +1031,14 @@ def _summary_excerpts(connection):
             FROM session_message AS m
             WHERE m.type = 'user'
               AND json_extract(m.data, '$.text') IS NOT NULL
-              AND m.session_id IN (SELECT id FROM session_v2 WHERE directory = ?)
+              AND m.session_id IN (SELECT id FROM session_v2 WHERE directory = ?{age_filter})
             UNION ALL
             SELECT m.session_id, m.seq, je.key, 'assistant',
                    substr(json_extract(je.value, '$.text'), 1, {SESSION_SUMMARY_EXCERPT_CHARS})
             FROM session_message AS m, json_each(m.data, '$.content') AS je
             WHERE m.type = 'assistant'
               AND json_extract(je.value, '$.type') = 'text'
-              AND m.session_id IN (SELECT id FROM session_v2 WHERE directory = ?)
+              AND m.session_id IN (SELECT id FROM session_v2 WHERE directory = ?{age_filter})
         )
         SELECT sid, kind, excerpt FROM (
             SELECT sid, kind, excerpt,
@@ -942,7 +1046,12 @@ def _summary_excerpts(connection):
             FROM pieces
         ) WHERE rn <= {SESSION_SUMMARY_EXCERPTS}
         """,
-        (str(working_repo()), str(working_repo())),
+        (
+            str(working_repo()),
+            *age_parameters,
+            str(working_repo()),
+            *age_parameters,
+        ),
     ).fetchall()
     excerpts = {}
     for session_id, kind, excerpt in rows:

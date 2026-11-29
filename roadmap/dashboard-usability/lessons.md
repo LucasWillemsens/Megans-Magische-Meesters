@@ -28,3 +28,10 @@
 - Derive drag order from one source of truth: a dragover handler that moves nodes in the DOM must also rebuild the layout's sibling order from DOM order, or the map keeps rendering the stale order and the drag looks dead until reload.
 - The mindmap's drag posts goal names (last path segments) validated against one area's own children, so same-named goals under different areas stay safe: the parent path gates which siblings can be reordered together.
 
+## 2026-11-29 — agent-session-history
+
+- Enforce the session listing's age window in the SQL (`time_updated >= cutoff`) and thread the same cutoff into the summary-excerpts query, so sessions older than the window are never read at all rather than read and hidden.
+- Give session fixtures ages relative to the test run's moment — fixed epoch timestamps silently age out of a 24-hour listing window as real time passes.
+- A goal links a session when the goal's directory name (its slug) appears in the session's title, case-insensitively, within roughly the last week; ship the matches inside the mindmap's per-goal JSON payload with the history URL built in the view, where URL routing lives.
+- One read-only connection helper (`_session_db` in `MMM/dashboard_data.py`) owns every session read; each caller answers the no-database case with its own empty state, and the older-sessions control renders only when a cheap existence query says older sessions exist.
+

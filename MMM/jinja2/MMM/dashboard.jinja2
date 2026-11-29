@@ -116,6 +116,12 @@
                 {{ overview_card('priorities', 'Top priorities', hasPlanningPriorities,
                     'The rules and rule candidates marked as needing extra attention for the current planning.',
                     'No rules or candidates are marked as current-planning priorities yet.') }}
+                {{ overview_card('sessions', 'Sessions', sessions,
+                    'The OpenCode sessions recorded for this repository on this machine within the last day, each row summarized and opening its read-only history.',
+                    'No OpenCode sessions from the last day were found for this repository on this machine.') }}
+                {{ overview_card('steering', 'Steering', steeringExists,
+                    'The STEERING.md agents read before their next request.',
+                    'No STEERING.md yet; saving from the steering section creates it.') }}
                 {{ overview_card('candidates', 'Candidate priorities', hasCandidates,
                     'The rule candidates from every candidates.md beneath roadmap/ and done/, as draggable priority lists.',
                     'No rule candidates were found beneath roadmap/ or done/.') }}
@@ -131,12 +137,6 @@
                 {{ overview_card('agents', 'Agents', agents,
                     'The agent definitions from .opencode/agents/.',
                     'No agent definitions were found.') }}
-                {{ overview_card('sessions', 'Sessions', sessions,
-                    'OpenCode sessions recorded for this repository on this machine.',
-                    'No OpenCode sessions were found for this repository on this machine.') }}
-                {{ overview_card('steering', 'Steering', steeringExists,
-                    'The STEERING.md agents read before their next request.',
-                    'No STEERING.md yet; saving from the steering section creates it.') }}
             </div>
         </section>
 
@@ -155,7 +155,9 @@
             and delete the selection to remove those goals from the plan
             — the confirmation lists everything that goes, and a goal
             that also exists under done/ keeps its delivered record
-            there.</p>
+            there. The sidebar also links the sessions of the last
+            week whose titles name the selected goal, each opening its
+            read-only history.</p>
             <form method="post" class="dashboardMindmapForm" action="{{ saveGoalOrderUrl }}">
                 {{ csrf_input }}
                 <input type="hidden" name="path" value="">
@@ -207,6 +209,10 @@
                             </details>
                         </form>
                         <p class="dashboardGoalDetailMissing" hidden>This goal has no description.txt yet.</p>
+                        <div class="dashboardGoalSessions" hidden>
+                            <h4>Recent sessions</h4>
+                            <ul class="dashboardGoalSessionList"></ul>
+                        </div>
                     </div>
                 </aside>
             </div>
@@ -251,6 +257,76 @@
             {% else %}
             <p class="dashboardEmpty">No rules or candidates are marked as current-planning priorities yet; mark one with its checkbox in the Rules or Candidate priorities sections.</p>
             {% endif %}
+        </section>
+
+        <section class="dashboardSection" id="sessions">
+            <h2> Sessions </h2>
+            <p>OpenCode sessions this machine recorded for this repository,
+            newest first, read from its local storage: the last 24 hours
+            by default, so the operational view stays on the work at
+            hand, with the control beneath the listing widening it to
+            every recorded session. Each row summarizes the session's
+            agent-relevant text — the prompts and the assistant's
+            replies, never the tool or internal parts; opening a
+            session shows its complete message history, every message
+            type and part. Session data is not a repository file and
+            stays read-only.</p>
+            {% if sessions %}
+            <div class="dashboardTableWrap">
+                <table class="dashboardSessions">
+                    <thead>
+                        <tr>
+                            <th>Title</th>
+                            <th>Created</th>
+                            <th>Updated</th>
+                            <th>Summary</th>
+                            <th>History</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                    {% for session in sessions %}
+                        <tr>
+                            <td>{{ session.title }}</td>
+                            <td>{{ printClockTime(session.timeCreated) }}</td>
+                            <td>{{ printClockTime(session.timeUpdated) }}</td>
+                            <td class="dashboardSummary">{{ session.summary }}</td>
+                            <td><a class="dashboardSessionLink" href="{{ url('MMM:sessionHistory', args=[session.id]) }}">Open history</a></td>
+                        </tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% else %}
+            <p class="dashboardEmpty">
+                {% if sessionsShowAll %}
+                No OpenCode sessions were found for this repository on this machine.
+                {% else %}
+                No OpenCode sessions from the last 24 hours were found for this repository on this machine.
+                {% endif %}
+            </p>
+            {% endif %}
+            {% if olderSessionsExist %}
+            <p class="dashboardSessionsOlder"><a href="{{ allSessionsUrl }}">Show sessions older than 24 hours</a></p>
+            {% elif sessionsShowAll %}
+            <p class="dashboardSessionsOlder">Showing every recorded session. <a href="{{ recentSessionsUrl }}">Show only the last 24 hours</a></p>
+            {% endif %}
+        </section>
+
+        <section class="dashboardSection" id="steering">
+            <h2> Steering </h2>
+            <p>Edits the STEERING.md at the repository root, which agents
+            working in this workspace read before their next request.</p>
+            {% if not steeringExists %}
+            <p class="dashboardHint">
+                STEERING.md does not exist yet; saving creates it.
+            </p>
+            {% endif %}
+            <form method="post" class="dashboardSteeringForm" action="{{ saveSteeringUrl }}">
+                {{ csrf_input }}
+                <label for="steeringText">STEERING.md</label>
+                <textarea id="steeringText" name="steering" rows="18">{{ steeringContent }}</textarea>
+                <button type="submit">Save STEERING.md</button>
+            </form>
         </section>
 
         <section class="dashboardSection" id="candidates">
@@ -327,72 +403,6 @@
             <p>The agent definitions from .opencode/agents/; each file's
             edit form saves changes to it.</p>
             {{ artefact_list(agents, "No agent definitions were found.", saveFileUrl, csrf_input) }}
-        </section>
-
-        <section class="dashboardSection" id="sessions">
-            <h2> Sessions </h2>
-            <p>OpenCode sessions this machine recorded for this repository,
-            newest first, read from its local storage. Each row summarizes
-            the session's agent-relevant text — the prompts and the
-            assistant's replies, never the tool or internal parts; opening
-            a session shows its complete message history, every message
-            type and part. Session data is not a repository file and stays
-            read-only.</p>
-            {% if sessions %}
-            <div class="dashboardTableWrap">
-                <table class="dashboardSessions">
-                    <thead>
-                        <tr>
-                            <th>Session</th>
-                            <th>Title</th>
-                            <th>Agent</th>
-                            <th>Model</th>
-                            <th>Messages</th>
-                            <th>Created</th>
-                            <th>Updated</th>
-                            <th>Summary</th>
-                            <th>History</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                    {% for session in sessions %}
-                        <tr>
-                            <td title="{{ session.id }}">{{ session.shortId }}</td>
-                            <td>{{ session.title }}</td>
-                            <td>{{ session.agent }}</td>
-                            <td>{{ session.model }}</td>
-                            <td class="dashboardNumber">{{ session.messageCount }}</td>
-                            <td>{{ printLocalTime(session.timeCreated) }}</td>
-                            <td>{{ printLocalTime(session.timeUpdated) }}</td>
-                            <td class="dashboardSummary">{{ session.summary }}</td>
-                            <td><a class="dashboardSessionLink" href="{{ url('MMM:sessionHistory', args=[session.id]) }}">Open history</a></td>
-                        </tr>
-                    {% endfor %}
-                    </tbody>
-                </table>
-            </div>
-            {% else %}
-            <p class="dashboardEmpty">
-                No OpenCode sessions were found for this repository on this machine.
-            </p>
-            {% endif %}
-        </section>
-
-        <section class="dashboardSection" id="steering">
-            <h2> Steering </h2>
-            <p>Edits the STEERING.md at the repository root, which agents
-            working in this workspace read before their next request.</p>
-            {% if not steeringExists %}
-            <p class="dashboardHint">
-                STEERING.md does not exist yet; saving creates it.
-            </p>
-            {% endif %}
-            <form method="post" class="dashboardSteeringForm" action="{{ saveSteeringUrl }}">
-                {{ csrf_input }}
-                <label for="steeringText">STEERING.md</label>
-                <textarea id="steeringText" name="steering" rows="18">{{ steeringContent }}</textarea>
-                <button type="submit">Save STEERING.md</button>
-            </form>
         </section>
     </div>
 </div>

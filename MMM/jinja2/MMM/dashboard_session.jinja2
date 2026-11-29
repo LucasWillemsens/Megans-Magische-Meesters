@@ -20,8 +20,8 @@
         <p class="dashboardHistoryMeta">
             Agent {{ session.agent }} · Model {{ session.model }} ·
             {{ session.messageCount }} messages ·
-            created {{ printLocalTime(session.timeCreated) }} ·
-            updated {{ printLocalTime(session.timeUpdated) }}
+            created <span title="{{ printLocalTime(session.timeCreated) }}">{{ printClockTime(session.timeCreated) }}</span> ·
+            updated <span title="{{ printLocalTime(session.timeUpdated) }}">{{ printClockTime(session.timeUpdated) }}</span>
         </p>
     </div>
     {% for message in sessionMessages %}
@@ -29,7 +29,7 @@
         <p class="dashboardMessageHead">
             <span class="dashboardMessageType">{{ message.type }}</span>
             {% if message.agent %}<span class="dashboardMessageAgent">{{ message.agent }}</span>{% endif %}
-            {% if message.timeCreated %}<span class="dashboardMessageTime">{{ printLocalTime(message.timeCreated) }}</span>{% endif %}
+            {% if message.timeCreated %}<span class="dashboardMessageTime" title="{{ printLocalTime(message.timeCreated) }}">{{ printClockTime(message.timeCreated) }}</span>{% endif %}
             {% if message.description %}<span class="dashboardMessageDescription">{{ message.description }}</span>{% endif %}
         </p>
         {% if message.text %}

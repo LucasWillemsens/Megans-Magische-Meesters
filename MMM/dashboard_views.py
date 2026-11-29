@@ -1,13 +1,18 @@
 """The orchestration dashboard: one page aggregating the repo's planning
 artefacts and the OpenCode sessions recorded on this machine, served only
 where the deployment enables it and only to the designated admin account.
-The dashboard's writes edit the root STEERING.md, reorder the candidates
-in a candidates.md file, reorder the subgoal lines of a level-1 goal
-description, delete the selected roadmap goals from the plan, write and
-clear the current-planning priority marks of rules and candidates, and
-save the edited content of any displayed file; the session history view
-beside them is a read, because session data is this machine's local
-storage, never a repository artefact.
+Sessions lead the operational mode: the listing carries the repository's
+day-fresh sessions, newest first and concise — title, clock times,
+summary, and the read-only history each row opens — with the control
+beneath it widening the listing to every recorded session, and every
+goal's detail view linking the sessions of the last week whose titles
+name that goal. The dashboard's writes edit the root STEERING.md,
+reorder the candidates in a candidates.md file, reorder the subgoal
+lines of a level-1 goal description, delete the selected roadmap goals
+from the plan, write and clear the current-planning priority marks of
+rules and candidates, and save the edited content of any displayed
+file; the session history view beside them is a read, because session
+data is this machine's local storage, never a repository artefact.
 
 The mindmap's own detail view — the selected goal's description with
 breadcrumbs and its edit form — renders client-side from the goal
@@ -42,10 +47,15 @@ def dashboard(request):
     candidate_files = dashboard_data.candidate_files()
     mindmap = dashboard_data.mindmap()
     planning_priorities = dashboard_data.planning_priorities()
+    show_all_sessions = request.GET.get("sessions", "") == "all"
+    goal_details = dashboard_data.details_with_recent_sessions(mindmap["details"])
+    for detail in goal_details.values():
+        for session in detail["sessions"]:
+            session["url"] = reverse("MMM:sessionHistory", args=[session["id"]])
     saved_path = request.GET.get("saved", "")
     context = {
         "mindmap": mindmap,
-        "mindmapDetailsJson": _json_script_payload(mindmap["details"]),
+        "mindmapDetailsJson": _json_script_payload(goal_details),
         "memoryFiles": dashboard_data.memory_files(),
         "candidateFiles": candidate_files,
         "hasCandidates": any(file["candidates"] for file in candidate_files),
@@ -56,7 +66,15 @@ def dashboard(request):
         "rules": dashboard_data.rules_files(),
         "contextFiles": dashboard_data.context_files(),
         "agents": dashboard_data.agent_definitions(),
-        "sessions": dashboard_data.opencode_sessions(),
+        "sessions": dashboard_data.opencode_sessions(
+            max_age_hours=None if show_all_sessions else dashboard_data.SESSION_LISTING_HOURS
+        ),
+        "sessionsShowAll": show_all_sessions,
+        "olderSessionsExist": (
+            not show_all_sessions and dashboard_data.has_older_sessions()
+        ),
+        "allSessionsUrl": reverse("MMM:dashboard") + "?sessions=all#sessions",
+        "recentSessionsUrl": reverse("MMM:dashboard") + "#sessions",
         "steeringContent": dashboard_data.steering_content(),
         "steeringExists": dashboard_data.steering_path().exists(),
         "savedFile": saved_path if saved_path in displayed else "",
