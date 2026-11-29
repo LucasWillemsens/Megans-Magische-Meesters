@@ -17,14 +17,16 @@ views and template keep working unchanged.
 
 The dashboard's writes — editing the root STEERING.md, reordering a
 candidates.md file's list, reordering the subgoal lines of a level-1
-goal description, and saving the edited content of any displayed file
-— live here too, next to the reads, so every access to those files goes
-through steering_path(), _candidate_file_path(), _goal_order_file_path(),
-and displayed_files().
+goal description, deleting the selected roadmap goals from the plan,
+and saving the edited content of any displayed file — live here too,
+next to the reads, so every access to those files goes through
+steering_path(), _candidate_file_path(), _goal_order_file_path(),
+delete_goals(), and displayed_files().
 """
 
 import json
 import re
+import shutil
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
@@ -113,6 +115,39 @@ def save_goal_order(relative_path, order_text):
     file_path.write_text("".join(reordered_lines))
 
 
+def delete_goals(paths_text):
+    """Removes the roadmap goal directories the posted selection names —
+    each with every file beneath it, subgoals included — and with them
+    every subgoal-list line that names one of them in the description
+    that lists it, so a deleted goal leaves the roadmap entirely: a goal
+    that also exists under done/ loses only its roadmap copy and keeps
+    its delivered record. Raises ValueError with a clear message when
+    the selection names no goal or a path that is not an existing
+    directory beneath roadmap/, and refuses the whole selection then —
+    nothing is deleted unless every posted path is deletable."""
+    repo = working_repo().resolve()
+    paths = _posted_goal_paths(paths_text)
+    if not paths:
+        raise ValueError("The deletion names no goals.")
+    goal_dirs = []
+    for relative in paths:
+        goal_dir = (repo / relative).resolve()
+        if not goal_dir.is_relative_to(repo):
+            raise ValueError("Only goals inside the working repository can be deleted.")
+        parts = goal_dir.relative_to(repo).parts
+        if len(parts) < 2 or parts[0] != "roadmap" or not goal_dir.is_dir():
+            raise ValueError(f"{relative} is not a roadmap goal directory.")
+        goal_dirs.append(goal_dir)
+    unique_goal_dirs = set(goal_dirs)
+    for goal_dir in sorted(unique_goal_dirs, key=lambda directory: len(directory.parts)):
+        if goal_dir.exists():
+            shutil.rmtree(goal_dir)
+    for goal_dir in unique_goal_dirs:
+        listing = _listing_description(goal_dir, repo)
+        if listing is not None and listing.is_file():
+            _remove_goal_entry_lines(listing, goal_dir.name)
+
+
 def displayed_files():
     """Every repository file the dashboard displays as an editable
     artefact, each mapped to the section that shows it: the mindmap
@@ -177,10 +212,12 @@ def mindmap():
     carries its repository-relative path, the description the mindmap's
     sidebar shows, its state, and its descendant count; its size, that
     count unless the description's valid standalone 'size: N' line
-    overrides it; the color its priority position paints it; and whether
+    overrides it; the color its priority position paints it; whether
     the user can drag it into a new saved order, which a level-1 goal
-    description's own list makes possible. One edge joins every parent
-    and child."""
+    description's own list makes possible; and whether the user can
+    mark it for deletion, which only a roadmap goal is — a delivered
+    subgoal is history the plan cannot delete. One edge joins every
+    parent and child."""
     repo = working_repo()
     edges = []
     roots = []
@@ -428,6 +465,35 @@ def _posted_goal_order(order_text):
     return [name.strip() for name in order_text.split(",") if name.strip()]
 
 
+def _posted_goal_paths(paths_text):
+    """The posted goal paths, in the order they name."""
+    return [path.strip() for path in paths_text.split(",") if path.strip()]
+
+
+def _listing_description(goal_dir, repo):
+    """The description.txt that lists one goal — the one its nearest
+    ancestor directory beneath roadmap/ carries — or None when no
+    ancestor carries one, because a level-1 area nothing lists is
+    deleted without a list line to lose."""
+    for ancestor in goal_dir.parents:
+        if ancestor == repo / "roadmap":
+            return None
+        description = ancestor / "description.txt"
+        if description.is_file():
+            return description
+    return None
+
+
+def _remove_goal_entry_lines(description_file, goal_name):
+    """Rewrites one description without the subgoal-list lines that name
+    the given goal — the plan text losing the deleted goal with its
+    directory — every other line preserved exactly."""
+    lines = description_file.read_text().splitlines(keepends=True)
+    description_file.write_text(
+        "".join(line for line in lines if _goal_entry_name(line) != goal_name)
+    )
+
+
 def _mindmap_child_dirs(goal_dir):
     """The goal directories hanging directly beneath one mindmap node:
     the subdirectories that carry a description of their own, plus —
@@ -492,6 +558,7 @@ def _mindmap_node(goal_dir, repo, edges, details, completed=False):
         "color": None,
         "orderable": False,
         "orderPath": None,
+        "deletable": goal_dir.is_relative_to(repo / "roadmap"),
         "state": "done" if completed else _goal_state(goal_dir, repo),
         "descriptionPath": description_path,
     }

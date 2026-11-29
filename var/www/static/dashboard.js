@@ -274,6 +274,76 @@ if (mindmap) {
         form.submit();
     }
 
+    const selectedGoalPaths = new Set();
+    const deleteForm = document.querySelector('.dashboardMindmapDeleteForm');
+    const deleteButton = document.querySelector('.dashboardMindmapDelete');
+    const confirmPanel = document.querySelector('.dashboardMindmapConfirm');
+    const confirmSummary = document.querySelector('.dashboardMindmapConfirmSummary');
+    const confirmList = document.querySelector('.dashboardMindmapConfirmList');
+
+    function syncGoalSelection() {
+        for (const node of mindmapNodes) {
+            const select = node.querySelector('.dashboardMindmapSelect');
+            if (select === null) {
+                continue;
+            }
+            const selected = selectedGoalPaths.has(node.dataset.path);
+            select.checked = selected;
+            node.classList.toggle('dashboardMindmapSelected', selected);
+        }
+        const count = selectedGoalPaths.size;
+        deleteButton.disabled = count === 0;
+        deleteButton.textContent = count === 0 ? 'Delete selected' : `Delete selected (${count})`;
+        if (count === 0) {
+            deleteButton.setAttribute('title', 'Select at least one goal to delete.');
+        } else {
+            deleteButton.removeAttribute('title');
+        }
+        confirmPanel.hidden = true;
+    }
+
+    for (const select of document.querySelectorAll('.dashboardMindmapSelect')) {
+        select.addEventListener('click', (event) => {
+            event.stopPropagation();
+            if (selectedGoalPaths.has(select.dataset.path)) {
+                selectedGoalPaths.delete(select.dataset.path);
+            } else {
+                selectedGoalPaths.add(select.dataset.path);
+            }
+            syncGoalSelection();
+        });
+    }
+
+    deleteButton.addEventListener('click', () => {
+        if (selectedGoalPaths.size === 0) {
+            return;
+        }
+        const count = selectedGoalPaths.size;
+        confirmSummary.textContent =
+            `Delete ${count} ${count === 1 ? 'goal' : 'goals'} and every file beneath`
+            + ` ${count === 1 ? 'it' : 'them'}, subgoals included. A goal that also`
+            + ` exists under done/ keeps its delivered record there.`;
+        confirmList.textContent = '';
+        for (const path of Array.from(selectedGoalPaths).sort()) {
+            const item = document.createElement('li');
+            item.textContent = path;
+            confirmList.appendChild(item);
+        }
+        confirmPanel.hidden = false;
+    });
+
+    confirmPanel.querySelector('.dashboardMindmapConfirmCancel').addEventListener('click', () => {
+        confirmPanel.hidden = true;
+    });
+
+    confirmPanel.querySelector('.dashboardMindmapConfirmDelete').addEventListener('click', () => {
+        deleteForm.querySelector('input[name="paths"]').value =
+            Array.from(selectedGoalPaths).sort().join(',');
+        deleteForm.submit();
+    });
+
+    syncGoalSelection();
+
     const goalDetailsScript = document.getElementById('dashboardMindmapDetails');
     const goalDetails = goalDetailsScript !== null
         ? JSON.parse(goalDetailsScript.textContent)
@@ -286,7 +356,7 @@ if (mindmap) {
             return;
         }
         for (const node of mindmapNodes) {
-            node.classList.toggle('dashboardMindmapSelected', node.dataset.path === path);
+            node.classList.toggle('dashboardMindmapOpen', node.dataset.path === path);
         }
         goalDetail.querySelector('.dashboardGoalDetailPlaceholder').hidden = true;
         const body = goalDetail.querySelector('.dashboardGoalDetailBody');

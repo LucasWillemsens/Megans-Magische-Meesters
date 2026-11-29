@@ -3,9 +3,10 @@ artefacts and the OpenCode sessions recorded on this machine, served only
 where the deployment enables it and only to the designated admin account.
 The dashboard's writes edit the root STEERING.md, reorder the candidates
 in a candidates.md file, reorder the subgoal lines of a level-1 goal
-description, and save the edited content of any displayed file; the
-session history view beside them is a read, because session data is
-this machine's local storage, never a repository artefact.
+description, delete the selected roadmap goals from the plan, and save
+the edited content of any displayed file; the session history view
+beside them is a read, because session data is this machine's local
+storage, never a repository artefact.
 
 The mindmap's own detail view — the selected goal's description with
 breadcrumbs and its edit form — renders client-side from the goal
@@ -56,6 +57,7 @@ def dashboard(request):
         "saveSteeringUrl": reverse("MMM:saveSteering"),
         "saveCandidateOrderUrl": reverse("MMM:saveCandidateOrder"),
         "saveGoalOrderUrl": reverse("MMM:saveGoalOrder"),
+        "deleteGoalsUrl": reverse("MMM:deleteGoals"),
         "saveFileUrl": reverse("MMM:saveFile"),
     }
     return render(request, "MMM/dashboard.jinja2", context)
@@ -108,6 +110,25 @@ def saveGoalOrder(request):
             request.POST.get("path", ""),
             request.POST.get("order", ""),
         )
+    except ValueError as error:
+        return HttpResponseBadRequest(str(error))
+    return redirect(reverse("MMM:dashboard") + "#mindmap")
+
+
+def deleteGoals(request):
+    """Removes the roadmap goal directories the mindmap's selection
+    posted — the delete action behind the map's checkboxes — after the
+    shared gate; a selection that names no goal or a path that is not
+    an existing roadmap goal directory is answered with the validation
+    message rather than deleted, and the redirect lands back on the
+    mindmap without the deleted goals."""
+    blocked = _dashboard_gate(request)
+    if blocked:
+        return blocked
+    if request.method != "POST":
+        return redirect(reverse("MMM:dashboard"))
+    try:
+        dashboard_data.delete_goals(request.POST.get("paths", ""))
     except ValueError as error:
         return HttpResponseBadRequest(str(error))
     return redirect(reverse("MMM:dashboard") + "#mindmap")

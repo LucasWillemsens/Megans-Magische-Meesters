@@ -15209,13 +15209,16 @@ class _DashboardMindmap(HTMLParser):
     """Walks the rendered dashboard and records, for every mindmap node,
     its path with the parent node's path, its document position among
     the map's nodes, its planning state, the size and descendant count
-    it carries, the priority color and node scale in its style, and the
-    description file a drag of it saves — so the mindmap's structure is
+    it carries, the priority color and node scale in its style, the
+    description file a drag of it saves, and whether it carries the
+    selection control deletion needs — so the mindmap's structure is
     asserted as rendered structure: every goal a node beneath its
     parent, joined by a matching edge element, the roadmap areas the
     top-level nodes, completed subgoals hanging beneath the goal being
     worked on, sized by its goal's descendant count or its description's
-    annotation, and colored by its priority position."""
+    annotation, colored by its priority position, and deletable exactly
+    where the roadmap, not the delivered history, is. The delete form's
+    action is recorded beside the drag form's."""
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
@@ -15223,6 +15226,7 @@ class _DashboardMindmap(HTMLParser):
         self.roots = set()
         self.edges = set()
         self.formAction = None
+        self.deleteFormAction = None
         self._section = None
         self._node_stack = []
         self._counter = 0
@@ -15234,6 +15238,8 @@ class _DashboardMindmap(HTMLParser):
             self._section = attributes.get("id")
         elif tag == "form" and "dashboardMindmapForm" in classes:
             self.formAction = attributes.get("action")
+        elif tag == "form" and "dashboardMindmapDeleteForm" in classes:
+            self.deleteFormAction = attributes.get("action")
         elif tag == "div":
             if "dashboardMindmapNode" in classes:
                 path = attributes.get("data-path")
@@ -15250,6 +15256,7 @@ class _DashboardMindmap(HTMLParser):
                     "descendants": attributes.get("data-descendants"),
                     "orderPath": attributes.get("data-order-path"),
                     "draggable": attributes.get("draggable") == "true",
+                    "selectable": False,
                     "color": _mindmap_style_value(attributes.get("style") or "", "--node-color"),
                     "scale": _mindmap_style_value(attributes.get("style") or "", "--node-scale"),
                 }
@@ -15258,6 +15265,13 @@ class _DashboardMindmap(HTMLParser):
                 self._node_stack.append(path)
             else:
                 self._node_stack.append(None)
+        elif (
+            tag == "input"
+            and "dashboardMindmapSelect" in classes
+            and self._node_stack
+            and self._node_stack[-1] is not None
+        ):
+            self.nodes[self._node_stack[-1]]["selectable"] = True
         elif tag == "path" and "dashboardMindmapEdge" in classes:
             self.edges.add((attributes.get("data-parent"), attributes.get("data-child")))
 
@@ -15545,6 +15559,7 @@ _MINDMAP_DOM_STUB_JS = r"""
 // dashboard.js to collect the mindmap, lay it out, drag its goals, save
 // their order, and open a selected goal in the detail sidebar.
 const HARNESS_GOAL_ORDER_URL = '__GOAL_ORDER_URL__';
+const HARNESS_DELETE_URL = '__DELETE_GOALS_URL__';
 const DOM = __DOM_JSON__;
 
 const matchPart = (element, part) => {
@@ -15726,6 +15741,10 @@ class FakeElement {
 
     setAttribute(name, value) {
         this.attributes.set(name, value);
+    }
+
+    removeAttribute(name) {
+        this.attributes.delete(name);
     }
 
     appendChild(child) {
@@ -15925,8 +15944,8 @@ assert(editForm.querySelector('input[name="path"]').value
 assert(editForm.querySelector('textarea[name="content"]').value
         === 'Probe: planned mindmap goal.\n\nsize: 3\nsize: 5\n',
     'the edit form saves the raw description, annotations included');
-assert(allNodes.filter((node) => node.classList.contains('dashboardMindmapSelected')).length === 1,
-    'exactly the re-opened goal is marked selected');
+assert(allNodes.filter((node) => node.classList.contains('dashboardMindmapOpen')).length === 1,
+    'exactly the re-opened goal is marked open');
 
 // Selecting the completed subgoal of the work-in-progress area.
 const completedNode = allNodes.find(
@@ -15944,9 +15963,9 @@ assert(detailProse.textContent === 'Probe: delivered session history.',
 assert(editForm.querySelector('input[name="path"]').value
         === 'done/dashboard-usability/agent-session-history/description.txt',
     'the completed subgoal\'s description stays editable');
-const selectedAfterClick = allNodes.filter((node) => node.classList.contains('dashboardMindmapSelected'));
+const selectedAfterClick = allNodes.filter((node) => node.classList.contains('dashboardMindmapOpen'));
 assert(selectedAfterClick.length === 1 && selectedAfterClick[0] === completedNode,
-    'the selected node is visibly marked');
+    'the open node is visibly marked');
 const unrelatedDone = allNodes.find((node) => node.dataset.path.startsWith('done/unrelated'));
 assert(unrelatedDone === undefined, 'a done goal of an area the roadmap no longer tracks never renders');
 
@@ -15962,10 +15981,10 @@ fireElement(ancestorJump, 'click');
 assert(detailName.textContent === 'unified-project-tree', 'a breadcrumb jump opens the ancestor goal');
 assert(!detailState.hidden && detailState.textContent === 'In progress',
     'a goal delivered but not yet accepted is marked in progress');
-const selectedAfterJump = allNodes.filter((node) => node.classList.contains('dashboardMindmapSelected'));
+const selectedAfterJump = allNodes.filter((node) => node.classList.contains('dashboardMindmapOpen'));
 assert(selectedAfterJump.length === 1
         && selectedAfterJump[0].dataset.path === 'roadmap/dashboard-usability/unified-project-tree',
-    'the jump moves the selection to the ancestor goal');
+    'the jump moves the open marker to the ancestor goal');
 
 const draggable = allNodes.filter((node) => node.draggable);
 assert(draggable.length >= 3, 'the goals an area lists are draggable');
@@ -15994,11 +16013,70 @@ assert(capture.values.path === second.dataset.orderPath,
 const expectedNames = [second, first, ...orderedGroup.slice(2)]
     .map((node) => node.dataset.path.split('/').pop());
 assert(capture.values.order === expectedNames.join(','), 'the posted order is the dragged order');
+
+// Marking goals for deletion: a checkbox on every roadmap goal, none on
+// the delivered subgoal's node, and a delete control that stays blocked
+// until the confirmation agrees.
+const deleteButton = document.querySelector('.dashboardMindmapDelete');
+const confirmPanel = document.querySelector('.dashboardMindmapConfirm');
+const selectInputs = document.querySelectorAll('.dashboardMindmapSelect');
+assert(selectInputs.length === 8, 'every roadmap goal renders a selection control');
+const selectOf = (path) => selectInputs.find((input) => input.dataset.path === path);
+assert(selectOf('done/dashboard-usability/agent-session-history') === undefined,
+    'a delivered subgoal carries no selection control');
+assert(deleteButton.disabled === true, 'with nothing marked the delete control is blocked');
+assert(deleteButton.getAttribute('title') === 'Select at least one goal to delete.',
+    'the blocked delete control explains itself');
+const unifiedSelect = selectOf('roadmap/dashboard-usability/unified-project-tree');
+const roadmapDoneSelect = selectOf('roadmap/dashboard-usability/roadmap-done-mindmap');
+const clickSelect = (input) => fireElement(input, 'click', { stopPropagation() {} });
+clickSelect(unifiedSelect);
+assert(unifiedSelect.checked === true
+        && nodesByPath.get('roadmap/dashboard-usability/unified-project-tree')
+            .classList.contains('dashboardMindmapSelected'),
+    'a marked goal is visibly selected');
+assert(deleteButton.disabled === false && deleteButton.textContent.includes('(1)'),
+    'the delete control is available once a goal is marked');
+clickSelect(unifiedSelect);
+assert(unifiedSelect.checked === false
+        && !nodesByPath.get('roadmap/dashboard-usability/unified-project-tree')
+            .classList.contains('dashboardMindmapSelected'),
+    'unmarking clears the selection');
+assert(deleteButton.disabled === true, 'the delete control blocks again with nothing marked');
+clickSelect(unifiedSelect);
+clickSelect(roadmapDoneSelect);
+const submissionsBeforeDelete = window.__formSubmissions.length;
+fireElement(deleteButton, 'click');
+assert(!confirmPanel.hidden, 'the delete control opens a confirmation');
+const confirmSummary = document.querySelector('.dashboardMindmapConfirmSummary');
+assert(confirmSummary.textContent.startsWith('Delete 2 goals')
+        && confirmSummary.textContent.includes('subgoals included'),
+    'the confirmation says subgoals go with the goals');
+const confirmItems = document.querySelectorAll('.dashboardMindmapConfirmList li');
+assert(confirmItems.map((item) => item.textContent).join('|')
+        === 'roadmap/dashboard-usability/roadmap-done-mindmap|roadmap/dashboard-usability/unified-project-tree',
+    'the confirmation lists exactly the marked goals');
+assert(window.__formSubmissions.length === submissionsBeforeDelete,
+    'nothing is deleted without the confirmation');
+fireElement(document.querySelector('.dashboardMindmapConfirmCancel'), 'click');
+assert(confirmPanel.hidden, 'cancel closes the confirmation');
+assert(deleteButton.disabled === false, 'cancel keeps the goals marked');
+fireElement(deleteButton, 'click');
+assert(!confirmPanel.hidden, 'the delete control re-opens the confirmation');
+fireElement(document.querySelector('.dashboardMindmapConfirmDelete'), 'click');
+assert(window.__formSubmissions.length === submissionsBeforeDelete + 1,
+    'the confirmed deletion posts once');
+const deleteCapture = window.__formSubmissions[window.__formSubmissions.length - 1];
+assert(deleteCapture.action === HARNESS_DELETE_URL, 'the deletion posts to the delete-goals endpoint');
+assert(deleteCapture.values.paths
+        === 'roadmap/dashboard-usability/roadmap-done-mindmap,roadmap/dashboard-usability/unified-project-tree',
+    'the posted deletion names exactly the marked goals');
 console.log(JSON.stringify({
     path: capture.values.path,
     order: capture.values.order,
     dragged: second.dataset.path,
     reference: first.dataset.path,
+    deletePaths: deleteCapture.values.paths,
 }));
 """
 
@@ -16038,7 +16116,23 @@ class OrchestrationDashboardEndToEndTests(TestCase):
     every other file untouched — and the saved order drives the node
     colors after reload; a path outside the displayed level-1
     descriptions, or an order that does not match the goals it lists, is
-    rejected without writing anything. Every displayed file — memory
+    rejected without writing anything. Every roadmap goal carries the
+    selection control deletion needs and marking goals visibly
+    distinguishes them — a delivered subgoal carries none, because the
+    plan cannot delete its own history — and with at least one goal
+    marked the delete control wakes, its confirmation listing exactly
+    the goals that will go, subgoals included, before anything is
+    posted. Deleting the confirmed selection removes each selected
+    goal's directory from the roadmap, subgoals and every file beneath
+    it included — a goal also under done/ losing only its roadmap copy,
+    its delivered record kept — and the subgoal-list lines that name
+    them leave the listing description's plan text, so the deleted goals
+    leave the plan — a deleted work-in-progress goal's delivered record
+    surfacing under its area as a completed subgoal, the history the
+    map keeps; a selection that names no goal,
+    a delivered record, a file, or anything outside the roadmap's goal
+    directories is rejected without deleting anything. Every displayed
+    file — memory
     files, rules, context files, agent definitions — carries an edit
     form; the steering tab's save edits that repository's STEERING.md.
     The memory tab shows the scratchpad, lessons, and candidates files
@@ -16081,7 +16175,16 @@ class OrchestrationDashboardEndToEndTests(TestCase):
     dragging a listed goal visibly moves it, posts its order, and that
     order round-trips into the area description's subgoal lines,
     driving the node colors after reload while every other line and
-    STEERING.md stay untouched."""
+    STEERING.md stay untouched. Marking a roadmap goal's checkbox
+    visibly selects it and wakes the blocked delete control — a
+    delivered subgoal carries no checkbox — the delete control's
+    confirmation lists exactly the marked goals, subgoals included,
+    and nothing is posted until it is confirmed, and the confirmed
+    deletion round-trips: the marked goals' directories and their
+    subgoals vanish from the roadmap, the area's plan text loses their
+    entries, their done records stay — a deleted work-in-progress
+    goal's delivered record surfacing as a completed subgoal — and the
+    reloaded map renders the plan without them."""
 
     def _scratch_working_repo(self, repo_root):
         """A miniature working repository with one recognizable artefact per
@@ -16297,6 +16400,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
         save_url = reverse("MMM:saveSteering")
         candidate_order_url = reverse("MMM:saveCandidateOrder")
         goal_order_url = reverse("MMM:saveGoalOrder")
+        delete_goals_url = reverse("MMM:deleteGoals")
         file_save_url = reverse("MMM:saveFile")
         session_history_url = reverse("MMM:sessionHistory", args=["ses_dashboardprobe"])
         admin = _verified_account("paintedpillars", ADMIN_ACCOUNT_EMAIL)
@@ -16311,6 +16415,10 @@ class OrchestrationDashboardEndToEndTests(TestCase):
             )
             self.assertEqual(
                 self.client.post(goal_order_url, {"path": "x", "order": "y"}).status_code,
+                404,
+            )
+            self.assertEqual(
+                self.client.post(delete_goals_url, {"paths": "x"}).status_code,
                 404,
             )
             self.assertEqual(
@@ -16336,6 +16444,10 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                 f"{reverse('account_login')}?next={dashboard_url}",
             )
             self.assertRedirects(
+                self.client.post(delete_goals_url, {"paths": "x"}),
+                f"{reverse('account_login')}?next={dashboard_url}",
+            )
+            self.assertRedirects(
                 self.client.get(session_history_url),
                 f"{reverse('account_login')}?next={dashboard_url}",
             )
@@ -16349,6 +16461,10 @@ class OrchestrationDashboardEndToEndTests(TestCase):
             )
             self.assertEqual(
                 self.client.post(goal_order_url, {"path": "x", "order": "y"}).status_code,
+                403,
+            )
+            self.assertEqual(
+                self.client.post(delete_goals_url, {"paths": "x"}).status_code,
                 403,
             )
             self.assertEqual(
@@ -16650,6 +16766,31 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             mindmap_view.formAction,
                             goal_order_url,
                             "The mindmap's drag must post to the goal-order endpoint.",
+                        )
+                        self.assertEqual(
+                            mindmap_view.deleteFormAction,
+                            delete_goals_url,
+                            "The mindmap's delete must post to the delete-goals endpoint.",
+                        )
+                        for roadmap_goal in (
+                            "roadmap/dashboard-usability",
+                            "roadmap/dashboard-usability/unified-project-tree",
+                            "roadmap/dashboard-usability/unified-project-tree/description-paths",
+                            "roadmap/dashboard-usability/roadmap-done-mindmap",
+                            "roadmap/dashboard-usability/memory-and-candidate-priorities/candidate-evidence",
+                            "roadmap/second-area",
+                            "roadmap/second-area/second-leaf",
+                            "roadmap/second-area/another-leaf",
+                        ):
+                            self.assertTrue(
+                                mindmap_view.nodes[roadmap_goal]["selectable"],
+                                "Every roadmap goal carries the selection control deletion needs.",
+                            )
+                        self.assertFalse(
+                            mindmap_view.nodes["done/dashboard-usability/agent-session-history"][
+                                "selectable"
+                            ],
+                            "A delivered subgoal is history the plan cannot delete.",
                         )
                         self.assertEqual(
                             set(mindmap_view.nodes),
@@ -17095,6 +17236,96 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             self.client.get(dashboard_url).content.decode(),
                         )
 
+                        for rejected_deletion in (
+                            "",
+                            "done/dashboard-usability/agent-session-history",
+                            "roadmap/dashboard-usability/description.txt",
+                            "roadmap/not-a-goal",
+                            "../outside",
+                        ):
+                            self.assertEqual(
+                                self.client.post(
+                                    delete_goals_url, {"paths": rejected_deletion}
+                                ).status_code,
+                                400,
+                                "A selection outside the roadmap's goal directories is rejected:"
+                                f" {rejected_deletion!r}",
+                            )
+                        self.assertTrue(
+                            (working_repo / "roadmap" / "dashboard-usability" / "unified-project-tree").is_dir(),
+                            "A rejected deletion writes nothing.",
+                        )
+                        self.assertFalse((Path(scratch) / "outside").exists())
+
+                        deleted = self.client.post(
+                            delete_goals_url,
+                            {
+                                "paths": (
+                                    "roadmap/dashboard-usability/unified-project-tree,"
+                                    "roadmap/second-area,"
+                                    "roadmap/second-area/second-leaf"
+                                )
+                            },
+                        )
+                        self.assertEqual(deleted.status_code, 302)
+                        self.assertEqual(deleted["Location"], dashboard_url + "#mindmap")
+                        self.assertFalse(
+                            (working_repo / "roadmap" / "dashboard-usability" / "unified-project-tree").exists()
+                        )
+                        self.assertFalse((working_repo / "roadmap" / "second-area").exists())
+                        self.assertEqual(
+                            (
+                                working_repo
+                                / "done"
+                                / "dashboard-usability"
+                                / "unified-project-tree"
+                                / "description.txt"
+                            ).read_text(),
+                            "Probe: delivered unified tree.",
+                            "A deleted roadmap goal keeps its delivered record under done/.",
+                        )
+                        self.assertEqual(
+                            (
+                                working_repo / "roadmap" / "dashboard-usability" / "description.txt"
+                            ).read_text(),
+                            "Probe: freshly designed untracked roadmap area with drag-ordered subgoals.\n\n"
+                            "Subgoals:\n"
+                            "- [ ] roadmap-done-mindmap\n"
+                            "\n"
+                            "size: 9\n",
+                            "The deleted goals leave the area's plan text; every other line stays.",
+                        )
+                        self.assertEqual(
+                            (working_repo / "STEERING.md").read_text(),
+                            "Ship the dashboard polish first.",
+                        )
+                        deleted_view = _DashboardMindmap()
+                        deleted_view.feed(self.client.get(dashboard_url).content.decode())
+                        self.assertEqual(
+                            set(deleted_view.nodes),
+                            {
+                                "roadmap/dashboard-usability",
+                                "roadmap/dashboard-usability/roadmap-done-mindmap",
+                                "roadmap/dashboard-usability/memory-and-candidate-priorities/candidate-evidence",
+                                "done/dashboard-usability/agent-session-history",
+                                "done/dashboard-usability/unified-project-tree",
+                            },
+                            "The deleted goals leave the plan; a deleted work-in-progress goal's"
+                            " delivered record surfaces as a completed subgoal of its area.",
+                        )
+                        self.assertEqual(
+                            deleted_view.nodes["done/dashboard-usability/unified-project-tree"][
+                                "state"
+                            ],
+                            "done",
+                            "The surfaced record renders completed, not planned.",
+                        )
+                        self.assertNotIn(
+                            "roadmap/dashboard-usability/unified-project-tree/description-paths",
+                            deleted_view.nodes,
+                            "A deleted goal's roadmap subgoals go with it.",
+                        )
+
                         shutil.rmtree(working_repo / "done")
                         one_source = self.client.get(dashboard_url)
                         self.assertEqual(one_source.status_code, 200)
@@ -17111,8 +17342,13 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             one_source_mindmap.nodes,
                             "A goal loses its completed subgoals when their done counterpart disappears.",
                         )
+                        self.assertNotIn(
+                            "roadmap/dashboard-usability/unified-project-tree",
+                            one_source_mindmap.nodes,
+                            "A goal deleted from the roadmap never renders again.",
+                        )
                         self.assertEqual(
-                            one_source_mindmap.nodes["roadmap/dashboard-usability/unified-project-tree"]["state"],
+                            one_source_mindmap.nodes["roadmap/dashboard-usability"]["state"],
                             "planned",
                             "A goal that lost its done counterpart is planned again.",
                         )
@@ -17122,7 +17358,6 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         )
 
                         (working_repo / "roadmap" / "dashboard-usability" / "memory-and-candidate-priorities" / "candidates.md").unlink()
-                        (working_repo / "roadmap" / "dashboard-usability" / "unified-project-tree" / "candidates.md").unlink()
                         no_candidates = self.client.get(dashboard_url)
                         self.assertEqual(no_candidates.status_code, 200)
                         no_candidates_page = no_candidates.content.decode()
@@ -17226,14 +17461,26 @@ class OrchestrationDashboardEndToEndTests(TestCase):
         selecting the completed subgoal of a work-in-progress goal shows
         its delivered description marked completed, its breadcrumbs
         naming its repository-relative path; a breadcrumb jump selects
-        the ancestor goal; and exactly the selected node is marked.
+        the ancestor goal; and exactly the open node is marked.
         Dragging a listed goal visibly moves it and posts the new order,
         and that posted order round-trips: the area's description keeps
         every line but names its subgoals in the dragged order,
         STEERING.md stays untouched, and the reloaded mindmap paints the
-        dragged goal with the first priority color."""
+        dragged goal with the first priority color. Marking a roadmap
+        goal's checkbox visibly selects it, unmarking clears the mark,
+        and the delete control stays blocked with an explanation until a
+        goal is marked — a delivered subgoal carries no checkbox at all.
+        The delete control's confirmation lists exactly the marked
+        goals and says subgoals go with them, nothing is posted while it
+        is cancelled, and the confirmed deletion round-trips: the marked
+        goals' directories and their subgoals vanish from the roadmap,
+        the area's plan text loses their entries, and the reloaded
+        mindmap renders the plan without them while a deleted
+        work-in-progress goal's delivered record surfaces as a
+        completed subgoal."""
         dashboard_url = reverse("MMM:dashboard")
         goal_order_url = reverse("MMM:saveGoalOrder")
+        delete_goals_url = reverse("MMM:deleteGoals")
         saved_description_path = (
             "roadmap/dashboard-usability/roadmap-done-mindmap/description.txt"
         )
@@ -17302,6 +17549,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                     harness = (
                         _MINDMAP_DOM_STUB_JS
                         .replace("__GOAL_ORDER_URL__", goal_order_url)
+                        .replace("__DELETE_GOALS_URL__", delete_goals_url)
                         .replace("__SAVED_DESCRIPTION_PATH__", saved_description_path)
                         .replace("__DOM_JSON__", json.dumps(browser.as_json()))
                         + "\n"
@@ -17310,7 +17558,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         + _MINDMAP_DOM_DRIVER_JS
                     )
                     output = _run_node_harness(
-                        harness, "dashboard mindmap layout sidebar and drag DOM test"
+                        harness, "dashboard mindmap layout sidebar selection and drag DOM test"
                     )
                     captured = json.loads(output.strip().splitlines()[-1])
 
@@ -17369,5 +17617,67 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         reloaded.nodes[captured["reference"]]["color"],
                         intended.nodes[captured["dragged"]]["color"],
                         "The goal the drag passed takes the next priority color after the save.",
+                    )
+
+                    self.client.post(delete_goals_url, {"paths": captured["deletePaths"]})
+                    for deleted_goal in captured["deletePaths"].split(","):
+                        self.assertFalse(
+                            working_repo.joinpath(*deleted_goal.split("/")).exists(),
+                            "The confirmed deletion removes each selected goal's directory.",
+                        )
+                    self.assertFalse(
+                        (
+                            working_repo
+                            / "roadmap"
+                            / "dashboard-usability"
+                            / "unified-project-tree"
+                            / "description-paths"
+                        ).exists(),
+                        "A deleted goal's subgoals go with it.",
+                    )
+                    self.assertEqual(
+                        (
+                            working_repo
+                            / "done"
+                            / "dashboard-usability"
+                            / "unified-project-tree"
+                            / "description.txt"
+                        ).read_text(),
+                        "Probe: delivered unified tree.",
+                        "The roadmap copy's deletion keeps the goal's delivered record.",
+                    )
+                    self.assertEqual(
+                        (
+                            working_repo / "roadmap" / "dashboard-usability" / "description.txt"
+                        ).read_text(),
+                        "Probe: freshly designed untracked roadmap area with drag-ordered subgoals.\n\n"
+                        "Subgoals:\n"
+                        "\n"
+                        "size: 9\n",
+                        "The deleted goals leave the area's plan text; every other line stays.",
+                    )
+                    deleted_view = _DashboardMindmap()
+                    deleted_view.feed(self.client.get(dashboard_url).content.decode())
+                    self.assertEqual(
+                        set(deleted_view.nodes),
+                        {
+                            "roadmap/dashboard-usability",
+                            "roadmap/dashboard-usability/memory-and-candidate-priorities/candidate-evidence",
+                            "done/dashboard-usability/agent-session-history",
+                            "done/dashboard-usability/unified-project-tree",
+                            "roadmap/second-area",
+                            "roadmap/second-area/second-leaf",
+                            "roadmap/second-area/another-leaf",
+                        },
+                        "The confirmed deletion leaves the plan without the marked goals and"
+                        " their subgoals, the delivered record of a deleted work-in-progress"
+                        " goal surfacing as a completed subgoal of its area.",
+                    )
+                    self.assertEqual(
+                        deleted_view.nodes["done/dashboard-usability/unified-project-tree"][
+                            "state"
+                        ],
+                        "done",
+                        "The surfaced record renders completed, not planned.",
                     )
 

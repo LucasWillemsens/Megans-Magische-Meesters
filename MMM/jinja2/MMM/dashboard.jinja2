@@ -34,6 +34,7 @@
 
 {% macro mindmap_node(node, root_class='') %}
 <div class="dashboardMindmapNode{% if root_class %} {{ root_class }}{% endif %}" data-path="{{ node.path }}" data-state="{{ node.state }}"{% if node.orderable %} draggable="true" data-order-path="{{ node.orderPath }}"{% endif %}{% if node.scale %} data-size="{{ node.size }}" data-descendants="{{ node.descendantCount }}" style="--node-scale: {{ node.scale }};{% if node.color %} --node-color: {{ node.color }};{% endif %}"{% endif %}>
+    {% if node.deletable %}<input type="checkbox" class="dashboardMindmapSelect" data-path="{{ node.path }}" title="Select {{ node.name }} for deletion">{% endif %}
     <span class="dashboardMindmapLabel">{{ node.name }}</span>
     {% if node.children %}
     <div class="dashboardMindmapChildren">
@@ -78,7 +79,7 @@
             <p>Open a section to read and edit its details.</p>
             <div class="dashboardOverviewGrid">
                 {{ overview_card('mindmap', 'Mindmap', mindmap.goalCount,
-                    'The roadmap areas as one mindmap with the completed subgoals of the goals being worked on; drag a listed goal to set its priority, select a node to read its description in the sidebar.',
+                    'The roadmap areas as one mindmap with the completed subgoals of the goals being worked on; drag a listed goal to set its priority, open a node to read its description in the sidebar, mark roadmap goals to delete them from the plan.',
                     'No roadmap goal descriptions yet.') }}
                 {{ overview_card('candidates', 'Candidate priorities', hasCandidates,
                     'The rule candidates from every candidates.md beneath roadmap/ and done/, as draggable priority lists.',
@@ -114,13 +115,32 @@
             the goal's description overrides; its color is its priority,
             the order of the subgoal lines in its area's level-1
             description.txt. Drag a listed goal to a new position to save
-            that order; select any node to read its description and its
-            path in the sidebar.</p>
+            that order; open any node to read its description and its
+            path in the sidebar. Mark roadmap goals with their checkboxes
+            and delete the selection to remove those goals from the plan
+            — the confirmation lists everything that goes, and a goal
+            that also exists under done/ keeps its delivered record
+            there.</p>
             <form method="post" class="dashboardMindmapForm" action="{{ saveGoalOrderUrl }}">
                 {{ csrf_input }}
                 <input type="hidden" name="path" value="">
                 <input type="hidden" name="order" value="">
             </form>
+            <form method="post" class="dashboardMindmapDeleteForm" action="{{ deleteGoalsUrl }}">
+                {{ csrf_input }}
+                <input type="hidden" name="paths" value="">
+            </form>
+            <div class="dashboardMindmapActions">
+                <button type="button" class="dashboardMindmapDelete" disabled title="Select at least one goal to delete.">Delete selected</button>
+                <div class="dashboardMindmapConfirm" hidden>
+                    <p class="dashboardMindmapConfirmSummary"></p>
+                    <ul class="dashboardMindmapConfirmList"></ul>
+                    <div class="dashboardMindmapConfirmActions">
+                        <button type="button" class="dashboardMindmapConfirmCancel">Cancel</button>
+                        <button type="button" class="dashboardMindmapConfirmDelete">Delete these goals</button>
+                    </div>
+                </div>
+            </div>
             <div class="dashboardMindmapLayout">
                 <div class="dashboardMindmap" id="dashboardMindmap">
                     <svg class="dashboardMindmapEdges" aria-hidden="true">

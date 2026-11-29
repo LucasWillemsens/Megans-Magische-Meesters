@@ -1,0 +1,10 @@
+Let users select one or more planning mindmap items and delete the selected items. The end-to-end check verifies selection state and the user-visible result of deletion.
+
+Implementation:
+1. Add selection controls and visible selected-state treatment to the mindmap in `MMM/jinja2/MMM/dashboard.jinja2`, `var/www/static/dashboard.js`, and `var/www/static/dashboard.css`.
+2. Add a delete action for selected items.
+
+Acceptance criteria:
+- [ ] The user can select and deselect mindmap items, and selected items are visibly distinguishable.
+- [ ] A delete control is available when at least one item is selected.
+- [ ] Deletion removes the selected items' goal directories/files (including subgoals) from the roadmap, per user decision "Any goal file". A confirmation step guards against accidental deletion.
