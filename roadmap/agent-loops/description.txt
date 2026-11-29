@@ -70,11 +70,11 @@ Known issues to fix along the way
 - scripts/pick_pr_comment.py stays as it is. Resolving the thread as soon as it is picked up is intended.
 
 Subgoals (independent deliverables; build one at a time):
-- [ ] per-pr-test-environment — first; deployment and capacity requirements are in its description.
-- [ ] continuous-loop
-- [ ] decisions-and-critic
-- [ ] dashboard
 - [ ] priority-ordering
+- [ ] dashboard
+- [ ] per-pr-test-environment — first; deployment and capacity requirements are in its description.
+- [ ] decisions-and-critic
+- [ ] continuous-loop
 - [ ] integrations
 
 Calendar free/busy scopes remain deferred; do not block other subgoals on them.

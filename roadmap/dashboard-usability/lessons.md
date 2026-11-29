@@ -28,6 +28,16 @@
 - Derive drag order from one source of truth: a dragover handler that moves nodes in the DOM must also rebuild the layout's sibling order from DOM order, or the map keeps rendering the stale order and the drag looks dead until reload.
 - The mindmap's drag posts goal names (last path segments) validated against one area's own children, so same-named goals under different areas stay safe: the parent path gates which siblings can be reordered together.
 
+## 2026-11-29 — dashboard mindmap and workflows
+
+- Resolve roadmap/done identity by relative path, not goal name: duplicate names in separate areas can otherwise attach the wrong children or disappear; description-less container directories should splice their listed children under the nearest goal ancestor.
+- Keep roadmap and delivered history semantics distinct in the mindmap: selectable/deletable plan nodes are roadmap-backed, while completed records remain visible; removing a roadmap copy can therefore surface its done counterpart as history.
+- Keep deletion effects explicit and bounded: strip deleted-goal entries from the nearest ancestor description, preserve the delivered record, list the exact selected paths in an inline confirmation, and only submit after confirmation.
+- For per-file candidate priorities, store the marker in the candidate's own file and return edits to the section that displays the file; do not conflate candidate ordering, mindmap ordering, or shared `STEERING.md` guidance.
+- Session attribution and history remain read-only and repository-scoped: constrain lookups by session ID plus working-repository directory, and treat unresolved attribution as absent rather than exposing another repository's session.
+- Make overview summaries intentionally bounded and momentum-oriented; test the real repository's rendered shape before trusting a small fixture to reveal overlong output or navigation conflicts.
+- When consolidating dashboard sections, preserve data seams and change only their presentation mapping; edit forms should redirect to the section where the files are now shown.
+
 ## 2026-11-29 — agent-session-history
 
 - Enforce the session listing's age window in the SQL (`time_updated >= cutoff`) and thread the same cutoff into the summary-excerpts query, so sessions older than the window are never read at all rather than read and hidden.
@@ -52,4 +62,3 @@
 - Summarize work in progress as top-level streams with descendant counts — "N subgoals underway, M delivered", momentum-first, bounded with an explicit "… and N more" line: walking every wip mindmap node floods the summary on the real repository (23 rows), and a scratch fixture holding two wip goals hides that, so render the real repository read-only before trusting a summary's shape.
 - A summary row can open deeper than its section: the planning summary's goal rows call the mindmap block's `openGoalDetail` through a module-level `mindmapOpenGoal`, and every inner link button stops propagation, or the summary's own click handler navigates last and wins.
 - An overview block reuses its section's empty-state copy verbatim, so the empty-state assertions the sections already make keep holding for the landing view; the journeys' landing assertions move from hint text to a mode-summary parser that records each summary's title, the section it opens, its block links, and its rows.
-
