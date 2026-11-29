@@ -35,3 +35,10 @@
 - A goal links a session when the goal's directory name (its slug) appears in the session's title, case-insensitively, within roughly the last week; ship the matches inside the mindmap's per-goal JSON payload with the history URL built in the view, where URL routing lives.
 - One read-only connection helper (`_session_db` in `MMM/dashboard_data.py`) owns every session read; each caller answers the no-database case with its own empty state, and the older-sessions control renders only when a cheap existence query says older sessions exist.
 
+## 2026-11-29 — memory-and-candidate-priorities
+
+- A done root's 'Sessions:' attribution follows the `size: N` annotation convention: exactly one standalone line is honored and stripped from shown prose while the edit form's textarea keeps the raw text; a duplicate or empty line is invalid and stays visible as prose the description must fix.
+- Resolve attributed session ids against the working repository's recorded sessions (directory-constrained, like every other session read) and let unresolvable ids silently drop — then the item simply orders by its files' newest modification time, the same fallback a description without any line uses.
+- A done item's session stamp carries month, day, and clock (`%b %d %H:%M`): delivered work reaches back beyond the day-fresh windows that clock-only times serve.
+- Files ordered by last modification need fixture-controlled times (`os.utime` from the run's moment) — a freshly created fixture file always outranks an explicitly back-dated one deterministically.
+

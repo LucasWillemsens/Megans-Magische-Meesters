@@ -251,6 +251,22 @@ body.dashboardTabsEnabled .dashboardSection.active {
     overflow-wrap: anywhere;
 }
 
+.dashboardDoneSessions {
+    margin: 0;
+    padding: 0.5rem 0.75rem 0 1.35rem;
+    border-top: 1px solid var(--dashboard-border);
+}
+
+.dashboardDoneSessions li {
+    margin-bottom: 0.3rem;
+    overflow-wrap: anywhere;
+}
+
+.dashboardDoneSessionTime {
+    color: var(--dashboard-muted);
+    font-size: 0.75rem;
+}
+
 .dashboardMindmapLayout {
     display: flex;
     flex-wrap: wrap;

@@ -125,9 +125,9 @@
                 {{ overview_card('candidates', 'Candidate priorities', hasCandidates,
                     'The rule candidates from every candidates.md beneath roadmap/ and done/, as draggable priority lists.',
                     'No rule candidates were found beneath roadmap/ or done/.') }}
-                {{ overview_card('memory', 'Memory', memoryFiles,
-                    'The scratchpads, lessons, and candidates beneath roadmap/ and done/.',
-                    'No scratchpads, lessons, or candidates were found.') }}
+                {{ overview_card('memory', 'Memory', memoryFiles or doneItems,
+                    'The scratchpads, lessons, and candidates beneath roadmap/ and done/, beside the delivered root goals of done/ with the sessions their own descriptions attribute them to, the most recent first.',
+                    'No scratchpads, lessons, candidates, or done root goals were found.') }}
                 {{ overview_card('rules', 'Rules', rules,
                     'The rules.md version log and every rule in rules/.',
                     'No rules were found.') }}
@@ -370,14 +370,41 @@
 
         <section class="dashboardSection" id="memory">
             <h2> Memory </h2>
-            <p>The memory ladder beneath roadmap/ and done/: each goal's
-            scratchpad.md, its area's lessons.md, and its candidates.md,
-            every file with its repository path, its contents, and an
-            edit form that saves the whole file. Each candidates.md's
-            rule-candidate priority list lives in the Candidate
-            priorities section; its file order is its priority order.
-            The roadmap-goal order in STEERING.md is a separate contract
-            and is not touched.</p>
+            <p>The memory view of the work beneath roadmap/ and done/.
+            The delivered root goals of done/ lead: each with the
+            description of its delivered work, the sessions its
+            standalone 'Sessions:' line names — each opening its
+            read-only history — and an edit form that saves the
+            description whole, attribution line included; the items
+            whose sessions are the most recent come first, and the ones
+            naming no recorded session follow by their files' last
+            modification time. The memory ladder files follow: each
+            goal's scratchpad.md, its area's lessons.md, and its
+            candidates.md, every file with its repository path, its
+            contents, and an edit form that saves the whole file. Each
+            candidates.md's rule-candidate priority list lives in the
+            Candidate priorities section; its file order is its
+            priority order. The roadmap-goal order in STEERING.md is a
+            separate contract and is not touched.</p>
+            <h3>Done work</h3>
+            {% for item in doneItems %}
+            <details class="dashboardItem dashboardDoneItem" data-path="{{ item.path }}">
+                <summary>{{ item.name }}{% if item.sessions %} — <span class="dashboardDoneSessionTime">{{ item.sessions[0].time }}</span>{% endif %}</summary>
+                <p class="dashboardTreePath">{{ item.path }}</p>
+                {% if item.sessions %}
+                <ul class="dashboardDoneSessions">
+                    {% for session in item.sessions %}
+                    <li><a class="dashboardSessionLink" href="{{ session.url }}">{{ session.title }}</a> — <span class="dashboardDoneSessionTime">{{ session.time }}</span></li>
+                    {% endfor %}
+                </ul>
+                {% endif %}
+                <pre class="dashboardItemContent">{{ item.prose }}</pre>
+                {{ file_edit_form(item.descriptionPath, item.content, saveFileUrl, csrf_input) }}
+            </details>
+            {% else %}
+            <p class="dashboardEmpty">No done root goals were found beneath done/.</p>
+            {% endfor %}
+            <h3>Memory ladder files</h3>
             {{ artefact_list(memoryFiles, "No scratchpads, lessons, or candidates were found.", saveFileUrl, csrf_input) }}
         </section>
 

@@ -15516,6 +15516,93 @@ class _DashboardSessions(HTMLParser):
             self._section = None
 
 
+class _DashboardDoneItems(HTMLParser):
+    """Walks the rendered dashboard's memory section and records every
+    done item in document order: its name, the sessions it links with
+    their history targets and stamps, the prose it shows, and whether it
+    carries the description edit form — so the done work's
+    newest-session-first presentation and its session attribution are
+    asserted as rendered structure."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.items = []
+        self._section = None
+        self._item = None
+        self._item_depth = 0
+        self._summary_chars = None
+        self._prose_chars = None
+        self._in_sessions = False
+        self._session_href = None
+        self._session_chars = None
+
+    def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        classes = (attributes.get('class') or '').split()
+        if tag == 'section':
+            self._section = attributes.get('id')
+            return
+        if self._section != 'memory':
+            return
+        if tag == 'details':
+            if self._item is None:
+                if 'dashboardDoneItem' in classes:
+                    self._item = {
+                        'summary': None,
+                        'path': attributes.get('data-path'),
+                        'sessions': [],
+                        'prose': None,
+                        'hasForm': False,
+                    }
+                    self._item_depth = 1
+            else:
+                self._item_depth += 1
+        elif self._item is not None:
+            if tag == 'summary' and self._item['summary'] is None:
+                self._summary_chars = []
+            elif tag == 'ul' and 'dashboardDoneSessions' in classes:
+                self._in_sessions = True
+            elif tag == 'li' and self._in_sessions:
+                self._session_href = None
+                self._session_chars = []
+            elif tag == 'a' and self._session_chars is not None:
+                self._session_href = attributes.get('href')
+            elif tag == 'pre' and 'dashboardItemContent' in classes and self._item['prose'] is None:
+                self._prose_chars = []
+            elif tag == 'form' and 'dashboardFileForm' in classes:
+                self._item['hasForm'] = True
+
+    def handle_data(self, data):
+        if self._summary_chars is not None:
+            self._summary_chars.append(data)
+        elif self._session_chars is not None:
+            self._session_chars.append(data)
+        elif self._prose_chars is not None:
+            self._prose_chars.append(data)
+
+    def handle_endtag(self, tag):
+        if tag == 'summary' and self._summary_chars is not None:
+            self._item['summary'] = ''.join(self._summary_chars).strip()
+            self._summary_chars = None
+        elif tag == 'pre' and self._prose_chars is not None:
+            self._item['prose'] = ''.join(self._prose_chars)
+            self._prose_chars = None
+        elif tag == 'li' and self._session_chars is not None:
+            self._item['sessions'].append(
+                (self._session_href, ''.join(self._session_chars).strip())
+            )
+            self._session_chars = None
+        elif tag == 'ul' and self._in_sessions:
+            self._in_sessions = False
+        elif tag == 'details' and self._item is not None:
+            self._item_depth -= 1
+            if self._item_depth == 0:
+                self.items.append(self._item)
+                self._item = None
+        elif tag == 'section':
+            self._section = None
+
+
 def _expected_clock_text(epoch_ms):
     """The clock time the dashboard renders for one session epoch: the
     hour and minute of that instant in the deployment's local time —
@@ -15523,6 +15610,16 @@ def _expected_clock_text(epoch_ms):
     return timezone.localtime(
         datetime.fromtimestamp(epoch_ms / 1000, tz=clock_timezone.utc)
     ).strftime("%H:%M")
+
+
+def _expected_session_stamp(epoch_ms):
+    """The month-day-and-clock stamp the memory view renders for one
+    recorded session epoch: that instant's local time, the detail a
+    delivered goal's session carries because it reaches back beyond
+    the day."""
+    return timezone.localtime(
+        datetime.fromtimestamp(epoch_ms / 1000, tz=clock_timezone.utc)
+    ).strftime("%b %d %H:%M")
 
 
 class _BrowserDom:
@@ -16328,7 +16425,16 @@ class OrchestrationDashboardEndToEndTests(TestCase):
     files, rules, context files, agent definitions — carries an edit
     form; the steering tab's save edits that repository's STEERING.md.
     The memory tab shows the scratchpad, lessons, and candidates files
-    beneath roadmap/ and done/ with their repository paths; the candidate
+    beneath roadmap/ and done/ with their repository paths, and leads
+    with the delivered root goals of done/: each with the description
+    of its delivered work, the read-only histories of the sessions its
+    standalone 'Sessions:' line names — an id this machine holds no
+    recorded session of quietly absent — and the description edit form
+    that saves the line's own edits; the items whose attributed
+    sessions are the most recent come first, and the ones naming no
+    recorded session follow by their files' last modification time, so
+    editing a description's attribution line moves its item in that
+    order; the candidate
     priorities section promotes every candidates.md's rule candidates
     into its own always-visible draggable list, each carrying the path
     of the file whose order it edits, so reordering needs no memory
@@ -16422,9 +16528,13 @@ class OrchestrationDashboardEndToEndTests(TestCase):
         spliced goal beneath a container without its own description,
         a second area with its own drag-ordered pair, a done area the
         roadmap no longer tracks, and every size annotation the mindmap
-        honors, ignores, or strips from prose — standing in for the
-        canonical working repository a production deployment reports
-        on."""
+        honors, ignores, or strips from prose. Its done/ root carries
+        the deliveries the memory view orders: one attributing recent
+        sessions through its 'Sessions:' line, one attributing older
+        sessions beside an id this machine never recorded, and two
+        naming no sessions whose files the fixture dates apart —
+        standing in for the canonical working repository a production
+        deployment reports on."""
         (repo_root / "roadmap" / "dashboard-usability").mkdir(parents=True)
         (repo_root / "roadmap" / "dashboard-usability" / "description.txt").write_text(
             "Probe: freshly designed untracked roadmap area with drag-ordered subgoals.\n\n"
@@ -16477,6 +16587,30 @@ class OrchestrationDashboardEndToEndTests(TestCase):
         (
             repo_root / "done" / "unrelated-done-area" / "stray-delivered" / "description.txt"
         ).write_text("Probe: delivered goal of an area the roadmap no longer tracks.")
+        (repo_root / "done" / "recent-delivery").mkdir()
+        (repo_root / "done" / "recent-delivery" / "description.txt").write_text(
+            "Probe: delivered with attributed sessions.\n\n"
+            "Sessions: ses_emptyprobe, ses_goalprobe\n"
+        )
+        (repo_root / "done" / "older-delivery").mkdir()
+        (repo_root / "done" / "older-delivery" / "description.txt").write_text(
+            "Probe: delivered with one recorded and one unknown session.\n\n"
+            "Sessions: ses_nosuchsession, ses_oldprobe\n"
+        )
+        (repo_root / "done" / "no-sessions-recent").mkdir()
+        (repo_root / "done" / "no-sessions-recent" / "description.txt").write_text(
+            "Probe: delivered work whose files changed recently.\n"
+        )
+        (repo_root / "done" / "no-sessions-older").mkdir()
+        (repo_root / "done" / "no-sessions-older" / "description.txt").write_text(
+            "Probe: delivered work whose files changed longer ago.\n"
+        )
+        unattributed_file_times = {
+            repo_root / "done" / "no-sessions-recent" / "description.txt": time.time() - 3 * 3600,
+            repo_root / "done" / "no-sessions-older" / "description.txt": time.time() - 2 * 86400,
+        }
+        for unattributed_file, file_time in unattributed_file_times.items():
+            os.utime(unattributed_file, (file_time, file_time))
         (repo_root / "roadmap" / "dashboard-usability" / "unified-project-tree" / "scratchpad.md").write_text(
             "Probe: scratchpad of the planned goal."
         )
@@ -16989,14 +17123,20 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                                 "roadmap/dashboard-usability/memory-and-candidate-priorities/candidates.md",
                                 "roadmap/dashboard-usability/unified-project-tree/candidates.md",
                                 "done/dashboard-usability/candidates.md",
+                                "done/dashboard-usability/description.txt",
+                                "done/recent-delivery/description.txt",
+                                "done/older-delivery/description.txt",
+                                "done/no-sessions-recent/description.txt",
+                                "done/no-sessions-older/description.txt",
                                 "rules.md",
                                 "rules/probe-rule.md",
                                 "AGENTS.md",
                                 "STEERING.md",
                                 ".opencode/agents/probe-agent.md",
                             },
-                            "The description files render no server-side edit forms — the mindmap's"
-                            " sidebar owns their editing — and every other displayed file keeps one.",
+                            "The mindmap's own description files render no server-side edit"
+                            " forms — its sidebar owns their editing — and every other displayed"
+                            " file keeps one, the done root goals' descriptions included.",
                         )
                         self.assertEqual(
                             file_forms.forms["rules/probe-rule.md"]["content"],
@@ -17005,6 +17145,148 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         self.assertEqual(
                             file_forms.forms[".opencode/agents/probe-agent.md"]["content"],
                             "Probe: agent definition.",
+                        )
+
+                        done_view = _DashboardDoneItems()
+                        done_view.feed(page)
+                        self.assertEqual(
+                            [item["summary"] for item in done_view.items],
+                            [
+                                "recent-delivery — "
+                                + _expected_session_stamp(session_times["ses_goalprobe"][1]),
+                                "older-delivery — "
+                                + _expected_session_stamp(session_times["ses_oldprobe"][1]),
+                                "dashboard-usability",
+                                "no-sessions-recent",
+                                "no-sessions-older",
+                            ],
+                            "The memory view leads with the done items whose attributed sessions"
+                            " are the most recent, and the ones naming no recorded session follow"
+                            " by their files' last modification time.",
+                        )
+                        self.assertEqual(
+                            done_view.items[0]["sessions"],
+                            [
+                                (
+                                    reverse("MMM:sessionHistory", args=["ses_goalprobe"]),
+                                    "Recolor the roadmap-done-mindmap priority pills — "
+                                    + _expected_session_stamp(session_times["ses_goalprobe"][1]),
+                                ),
+                                (
+                                    reverse("MMM:sessionHistory", args=["ses_emptyprobe"]),
+                                    "Empty probe session — "
+                                    + _expected_session_stamp(session_times["ses_emptyprobe"][1]),
+                                ),
+                            ],
+                            "A done item links the histories of the sessions its own 'Sessions:'"
+                            " line names, newest first.",
+                        )
+                        self.assertEqual(
+                            done_view.items[1]["sessions"],
+                            [
+                                (
+                                    reverse("MMM:sessionHistory", args=["ses_oldprobe"]),
+                                    "Implement the unified-project-tree goal — "
+                                    + _expected_session_stamp(session_times["ses_oldprobe"][1]),
+                                )
+                            ],
+                            "An id this machine holds no recorded session of the repository for"
+                            " renders nothing; the recorded one beside it still links.",
+                        )
+                        self.assertEqual(
+                            done_view.items[0]["prose"],
+                            "Probe: delivered with attributed sessions.\n\n",
+                            "The attribution line never reads as the item's prose.",
+                        )
+                        self.assertEqual(
+                            file_forms.forms["done/recent-delivery/description.txt"]["content"],
+                            "Probe: delivered with attributed sessions.\n\n"
+                            "Sessions: ses_emptyprobe, ses_goalprobe\n",
+                            "The item's edit form saves the raw description, attribution line"
+                            " included, so the line stays editable through the ordinary file save.",
+                        )
+                        for quiet_item in (2, 3, 4):
+                            self.assertEqual(
+                                done_view.items[quiet_item]["sessions"],
+                                [],
+                                "A done item naming no recorded sessions links none.",
+                            )
+                        self.assertTrue(
+                            all(item["hasForm"] for item in done_view.items),
+                            "Every done item carries the description edit form.",
+                        )
+
+                        edited_recent = self.client.post(
+                            file_save_url,
+                            {
+                                "path": "done/recent-delivery/description.txt",
+                                "content": "Probe: delivered work edited to drop its attribution.\n",
+                            },
+                        )
+                        self.assertEqual(edited_recent.status_code, 302)
+                        self.assertEqual(
+                            edited_recent["Location"],
+                            dashboard_url + "?saved=done/recent-delivery/description.txt#memory",
+                            "A done root goal's description save lands back on the memory view"
+                            " that shows it.",
+                        )
+                        self.assertEqual(
+                            (
+                                working_repo / "done" / "recent-delivery" / "description.txt"
+                            ).read_text(),
+                            "Probe: delivered work edited to drop its attribution.\n",
+                        )
+                        edited_page = self.client.get(edited_recent["Location"]).content.decode()
+                        self.assertIn("Saved done/recent-delivery/description.txt", edited_page)
+                        edited_items = _DashboardDoneItems()
+                        edited_items.feed(edited_page)
+                        self.assertEqual(
+                            [item["summary"] for item in edited_items.items],
+                            [
+                                "older-delivery — "
+                                + _expected_session_stamp(session_times["ses_oldprobe"][1]),
+                                "recent-delivery",
+                                "dashboard-usability",
+                                "no-sessions-recent",
+                                "no-sessions-older",
+                            ],
+                            "Removing the attribution line drops the item among the unattributed"
+                            " ones, ordered by its just-saved file's modification time.",
+                        )
+                        self.assertEqual(
+                            edited_items.items[1]["sessions"],
+                            [],
+                            "An item whose description names no sessions links none.",
+                        )
+                        restored_recent = self.client.post(
+                            file_save_url,
+                            {
+                                "path": "done/recent-delivery/description.txt",
+                                "content": "Probe: delivered with attributed sessions.\n\n"
+                                "Sessions: ses_emptyprobe, ses_goalprobe\n",
+                            },
+                        )
+                        self.assertEqual(restored_recent.status_code, 302)
+                        restored_items = _DashboardDoneItems()
+                        restored_items.feed(self.client.get(dashboard_url).content.decode())
+                        self.assertEqual(
+                            [item["summary"] for item in restored_items.items],
+                            [
+                                "recent-delivery — "
+                                + _expected_session_stamp(session_times["ses_goalprobe"][1]),
+                                "older-delivery — "
+                                + _expected_session_stamp(session_times["ses_oldprobe"][1]),
+                                "dashboard-usability",
+                                "no-sessions-recent",
+                                "no-sessions-older",
+                            ],
+                            "Re-adding the attribution line through the same edit form puts the"
+                            " item back among the session-ordered ones, its newest session first.",
+                        )
+                        self.assertEqual(
+                            restored_items.items[0]["sessions"],
+                            done_view.items[0]["sessions"],
+                            "The restored attribution links the same session histories again.",
                         )
 
                         sessions_view = _DashboardSessions()
@@ -17632,7 +17914,6 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         )
 
                         for undisplayed_description in (
-                            "done/dashboard-usability/description.txt",
                             "done/unrelated-done-area/stray-delivered/description.txt",
                         ):
                             rejected_mindmap_file = self.client.post(
@@ -17642,16 +17923,9 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             self.assertEqual(
                                 rejected_mindmap_file.status_code,
                                 400,
-                                "A description the mindmap does not display cannot be saved:"
+                                "A description no dashboard section displays cannot be saved:"
                                 + undisplayed_description,
                             )
-                        self.assertEqual(
-                            (working_repo / "done" / "dashboard-usability" / "description.txt").read_text(),
-                            "Probe: delivered dashboard usability groundwork.\n\n"
-                            "Subgoals:\n"
-                            "- [x] unified-project-tree\n"
-                            "- [x] agent-session-history\n",
-                        )
                         self.assertEqual(
                             (
                                 working_repo
@@ -17661,6 +17935,8 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                                 / "description.txt"
                             ).read_text(),
                             "Probe: delivered goal of an area the roadmap no longer tracks.",
+                            "A delivered subgoal's description, displayed by no section, stays"
+                            " unwritable.",
                         )
 
                         (working_repo / "undisplayed-notes.md").write_text("Probe: never displayed.")
@@ -18220,6 +18496,24 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                                     "".join(done_only_overview.sections["overview"]["text"]),
                                     "A landing card whose source has no data must say so.",
                                 )
+                                done_only_items = _DashboardDoneItems()
+                                done_only_items.feed(done_only_page)
+                                self.assertEqual(
+                                    [
+                                        (item["summary"], item["sessions"], item["hasForm"])
+                                        for item in done_only_items.items
+                                    ],
+                                    [("delivered-goal", [], True)],
+                                    "A done root goal renders in the memory view even when no"
+                                    " recorded session of its repository exists, its description"
+                                    " editable and no session linked.",
+                                )
+                                self.assertIn(
+                                    "delivered root goals of done/",
+                                    "".join(done_only_overview.sections["overview"]["text"]),
+                                    "The memory landing card reflects done work even when no"
+                                    " memory ladder file exists.",
+                                )
 
                         shutil.rmtree(working_repo / "roadmap")
                         empty_sources = self.client.get(dashboard_url)
@@ -18238,6 +18532,11 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             "No roadmap goal descriptions yet.",
                             "".join(empty_sources_overview.sections["overview"]["text"]),
                             "A landing card whose source has no data must say so.",
+                        )
+                        self.assertIn(
+                            "No done root goals were found beneath done/.",
+                            empty_sources_page,
+                            "A repository without done root goals says so in the memory view.",
                         )
 
     def test_the_mindmap_renders_laid_out_and_drag_saved_through_a_browser_dom(self):

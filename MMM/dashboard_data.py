@@ -3,9 +3,12 @@ mindmap of roadmap goals and the completed subgoals of work-in-progress
 goals, the rules, the repo's context files, the agent definitions, and
 the OpenCode sessions this machine has recorded for the repository —
 the listing carrying only the day-fresh ones, with the older recorded
-sessions reachable through the control beside it, and every goal's
-detail view linking the sessions of the last week whose titles name
-that goal.
+sessions reachable through the control beside it, every goal's detail
+view linking the sessions of the last week whose titles name that goal,
+and the delivered root goals beneath done/ — the improving mode's
+memory view — each carrying the sessions its own description's
+'Sessions:' line attributes its delivery to, its items ordered by
+those sessions' recency.
 
 Every read and every write resolve against the working repository that
 settings.WORKING_REPO names, so a deployment can report on the canonical
@@ -65,6 +68,8 @@ PLANNING_PRIORITY_MARKER = re.compile(r"^priority:\s*current\s*$")
 GOAL_ENTRY_LINE = re.compile(r"^- \[([ xX~])\]\s*(.+)$")
 
 SIZE_ANNOTATION_LINE = re.compile(r"^size:\s*(\S+)\s*$")
+
+SESSIONS_ANNOTATION_LINE = re.compile(r"^Sessions:\s*(.*)$")
 
 BASE10_DIGITS = re.compile(r"^[0-9]+$")
 
@@ -218,10 +223,11 @@ def delete_goals(paths_text):
 def displayed_files():
     """Every repository file the dashboard displays as an editable
     artefact, each mapped to the section that shows it: the mindmap
-    goals' description files, the memory-ladder files, the rules, the
-    context files, and the agent definitions. OpenCode session data is
-    this machine's local storage, not a repository file, so it stays out
-    and read-only. This mapping is the save flow's allowlist: only its
+    goals' description files, the memory-ladder files, the delivered
+    done root goals' description files, the rules, the context files,
+    and the agent definitions. OpenCode session data is this machine's
+    local storage, not a repository file, so it stays out and
+    read-only. This mapping is the save flow's allowlist: only its
     keys can be written."""
     files = {}
     for detail in mindmap()["details"].values():
@@ -229,6 +235,8 @@ def displayed_files():
             files[detail["descriptionPath"]] = "mindmap"
     for entry in memory_files():
         files[entry["path"]] = "memory"
+    for item in done_items():
+        files[item["descriptionPath"]] = "memory"
     for entry in rules_files():
         files[entry["path"]] = "rules"
     for entry in context_files():
@@ -318,6 +326,66 @@ def memory_files():
             if path.name in MEMORY_FILE_NAMES:
                 files.append(_memory_entry(path, repo))
     return files
+
+
+def done_items():
+    """The delivered root goals the improving mode's memory view lists:
+    every level-1 directory beneath done/ that carries a description.txt,
+    each with its description — the prose the view shows and the raw
+    text its edit form saves, so the 'Sessions:' attribution line stays
+    editable through the same file save every displayed file uses — and
+    the sessions that line attributes the delivery to, comma-separated
+    ids resolved from the working repository's recorded sessions,
+    newest first, each opening its read-only history. An id this
+    machine holds no recorded session of resolves to nothing. The items
+    whose attributed sessions resolved come first, the most recent
+    session first among them; the items without recorded sessions
+    follow by their files' last modification time, newest first."""
+    repo = working_repo()
+    done_root = repo / "done"
+    items = []
+    if not done_root.is_dir():
+        return items
+    for goal_dir in sorted(done_root.iterdir()):
+        description_file = goal_dir / "description.txt"
+        if not goal_dir.is_dir() or not description_file.is_file():
+            continue
+        content = description_file.read_text()
+        annotated_sessions = _sessions_annotation(content)
+        items.append(
+            {
+                "name": goal_dir.name,
+                "path": goal_dir.relative_to(repo).as_posix(),
+                "descriptionPath": description_file.relative_to(repo).as_posix(),
+                "prose": _done_description_prose(content, annotated_sessions),
+                "content": content,
+                "annotatedSessions": annotated_sessions or [],
+                "newestFileTime": _newest_file_time(goal_dir),
+            }
+        )
+    annotated_ids = {session_id for item in items for session_id in item["annotatedSessions"]}
+    with _session_db() as connection:
+        if connection is None or not annotated_ids:
+            recorded = {}
+        else:
+            recorded = _recorded_sessions_by_id(connection, annotated_ids)
+    for item in items:
+        item_sessions = sorted(
+            (recorded[session_id] for session_id in item["annotatedSessions"] if session_id in recorded),
+            key=lambda brief: brief["updatedMs"],
+            reverse=True,
+        )
+        item["sessions"] = [
+            {
+                "id": brief["id"],
+                "title": brief["title"],
+                "time": _done_session_stamp(brief["updatedMs"]),
+            }
+            for brief in item_sessions
+        ]
+        item["newestSessionMs"] = item_sessions[0]["updatedMs"] if item_sessions else 0
+    items.sort(key=_done_item_order_key)
+    return items
 
 
 def candidate_files():
@@ -530,6 +598,60 @@ def _size_annotation(content):
     if value < 1:
         return None
     return value
+
+
+def _sessions_annotation(content):
+    """The session ids a done root's description attributes its delivery
+    to — the comma-separated ids of its one standalone 'Sessions:' line,
+    each id whitespace-trimmed — or None when the description carries no
+    such line, carries more than one, or names no id: those are no valid
+    attribution, and the lines stay part of the description's prose."""
+    annotation_lines = [
+        line
+        for line in content.splitlines()
+        if SESSIONS_ANNOTATION_LINE.match(line.strip()) is not None
+    ]
+    if len(annotation_lines) != 1:
+        return None
+    session_ids = [
+        session_id.strip()
+        for session_id in SESSIONS_ANNOTATION_LINE.match(annotation_lines[0].strip()).group(1).split(",")
+        if session_id.strip()
+    ]
+    return session_ids or None
+
+
+def _done_description_prose(content, annotated_sessions):
+    """The description a done item shows as its delivered work: its valid
+    'Sessions:' attribution line removed, because the sessions list
+    carries that line's meaning, not the goal's prose; every other line
+    stays, including a duplicate or empty attribution line the
+    description must still fix."""
+    if annotated_sessions is None:
+        return content
+    return "".join(
+        line
+        for line in content.splitlines(keepends=True)
+        if SESSIONS_ANNOTATION_LINE.match(line.strip()) is None
+    )
+
+
+def _newest_file_time(goal_dir):
+    """When a goal's files were last modified: the newest modification
+    time among them — the measure the memory view orders its done items
+    without recorded sessions by."""
+    return max(path.stat().st_mtime for path in goal_dir.rglob("*") if path.is_file())
+
+
+def _done_item_order_key(item):
+    """Where one done item sits in the memory view's order: the items
+    whose attributed sessions this machine recorded come first, their
+    newest recorded session first, and the items without recorded
+    sessions follow by their files' last modification time, newest
+    first, the name breaking the last tie so the order stays whole."""
+    if item["sessions"]:
+        return (0, -item["newestSessionMs"], -item["newestFileTime"], item["name"])
+    return (1, 0, -item["newestFileTime"], item["name"])
 
 
 def _goal_order_file_path(relative_path):
@@ -993,10 +1115,40 @@ def _session_briefs(connection, cutoff_ms):
     ]
 
 
+def _recorded_sessions_by_id(connection, session_ids):
+    """The working repository's recorded sessions the given ids name, by
+    id: each with its title and the epoch it was last updated. An id
+    this machine holds no recorded session of this repository for — an
+    unknown id, another repository's session — resolves to nothing."""
+    ordered_ids = sorted(session_ids)
+    rows = connection.execute(
+        f"""
+        SELECT id, title, time_updated FROM session_v2
+        WHERE directory = ? AND id IN ({",".join("?" for _ in ordered_ids)})
+        """,
+        (str(working_repo()), *ordered_ids),
+    ).fetchall()
+    return {
+        session_id: {
+            "id": session_id,
+            "title": title or "(untitled)",
+            "updatedMs": updated_ms,
+        }
+        for session_id, title, updated_ms in rows
+    }
+
+
 def _clock_time(moment):
     """The short clock time a linked session shows — the hour and minute
     of its local time, the only date detail the session views carry."""
     return localtime(moment).strftime("%H:%M")
+
+
+def _done_session_stamp(epoch_ms):
+    """The stamp a done item's session shows — month, day, and clock time
+    of its local time — because a delivered goal's sessions reach back
+    beyond the day, so the clock alone would not say when one ran."""
+    return localtime(_epoch_datetime(epoch_ms)).strftime("%b %d %H:%M")
 
 
 def _session_brief(session_row, message_count):

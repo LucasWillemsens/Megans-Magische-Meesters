@@ -20,6 +20,12 @@ details the page ships as one JSON script payload, so selecting a goal
 opens instantly without a reload, while every save still round-trips
 through the server views below.
 
+The improving mode's memory view lists the delivered root goals of
+done/ newest-session-first: each carries the description of its
+delivered work, the read-only histories of the sessions its own
+'Sessions:' line names, and the description edit form that saves the
+line's edits through the same file save every displayed file uses.
+
 The planned agent-loops controls (starting sessions, sending prompts to
 running agents) belong beside the save views here, reusing _dashboard_gate,
 once the loop integration exists. All shown data comes from
@@ -52,11 +58,16 @@ def dashboard(request):
     for detail in goal_details.values():
         for session in detail["sessions"]:
             session["url"] = reverse("MMM:sessionHistory", args=[session["id"]])
+    done_items = dashboard_data.done_items()
+    for item in done_items:
+        for session in item["sessions"]:
+            session["url"] = reverse("MMM:sessionHistory", args=[session["id"]])
     saved_path = request.GET.get("saved", "")
     context = {
         "mindmap": mindmap,
         "mindmapDetailsJson": _json_script_payload(goal_details),
         "memoryFiles": dashboard_data.memory_files(),
+        "doneItems": done_items,
         "candidateFiles": candidate_files,
         "hasCandidates": any(file["candidates"] for file in candidate_files),
         "planningPriorities": planning_priorities,
