@@ -19,3 +19,12 @@
 - A DOM-stub run can exercise dashboard JavaScript collection, layout, and drag-order logic without a browser, supplementing rendered end-to-end coverage.
 - Keep the dashboard overview information-light and link only to sections that exist; add a card as a sibling section lands, and use that section's empty-state copy when its data source is empty.
 - Put candidate priority reordering in its own top-level section while keeping candidate files editable in Memory; reuse the existing drag form and redirect the save back to the section where the interaction lives.
+
+## 2026-11-29 — mindmap browser-DOM fix
+
+- Close every attribute a Jinja conditional opens: a `{% if %}` that renders the opening quote of an attribute value must render the closing quote inside the same conditional — an unclosed quote makes a browser tokenizer swallow following markup into the value, while Python's lenient html.parser silently tolerates it, so rendered-markup walker tests alone cannot catch it.
+- Assert browser-facing markup with a quote-faithful tokenizer (`_BrowserDom` in `MMM/tests.py`): it follows the browser rule that an attribute value runs to its closing quote, so swallowed labels and mis-nested subtrees show up as the broken tree the browser builds; a DOM-stub harness fed from that parse then exercises the real JavaScript on the browser-visible structure.
+- Dashboard tab navigation runs before the mindmap block assigns its lazy layout hook, so an initial load on `#mindmap` — the redirect target of every drag save — skips the layout; a section that defers work to first show must re-check at initialization whether it is already the visible one.
+- Derive drag order from one source of truth: a dragover handler that moves nodes in the DOM must also rebuild the layout's sibling order from DOM order, or the map keeps rendering the stale order and the drag looks dead until reload.
+- The mindmap's drag posts goal names (last path segments) validated against one area's own children, so same-named goals under different areas stay safe: the parent path gates which siblings can be reordered together.
+

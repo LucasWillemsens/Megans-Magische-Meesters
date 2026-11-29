@@ -57,6 +57,45 @@ for (const button of treeToggles) {
     });
 }
 
+const treeFilter = document.querySelector('.dashboardTreeFilter');
+const treeFilterNote = document.querySelector('.dashboardTreeFilterNote');
+
+if (treeFilter) {
+    treeFilter.addEventListener('input', () => applyTreeFilter(treeFilter.value));
+}
+
+function applyTreeFilter(query) {
+    const needle = query.trim().toLowerCase();
+    const leaves = Array.from(document.querySelectorAll('.dashboardTree details.dashboardTreeLeaf'));
+    const directories = Array.from(document.querySelectorAll('.dashboardTree details.dashboardTreeDir'));
+    const visibleLeaves = new Set();
+    for (const leaf of leaves) {
+        const matches = needle === '' || leaf.textContent.toLowerCase().includes(needle);
+        leaf.hidden = !matches;
+        if (matches) {
+            visibleLeaves.add(leaf);
+            if (needle !== '') {
+                leaf.open = true;
+            }
+        }
+    }
+    for (const directory of directories) {
+        const holdsVisibleLeaf = Array.from(visibleLeaves).some((leaf) => directory.contains(leaf));
+        directory.hidden = !holdsVisibleLeaf;
+        if (holdsVisibleLeaf && needle !== '') {
+            directory.open = true;
+        }
+    }
+    if (treeFilterNote) {
+        treeFilterNote.hidden = needle === '';
+        if (needle !== '') {
+            treeFilterNote.textContent = visibleLeaves.size > 0
+                ? `${visibleLeaves.size} of ${leaves.length} descriptions match.`
+                : 'No descriptions match.';
+        }
+    }
+}
+
 const fileEdits = Array.from(document.querySelectorAll('.dashboardFileEdit'));
 
 for (const edit of fileEdits) {
@@ -147,6 +186,12 @@ if (mindmap) {
         mindmapLaidOut = true;
         layoutMindmap();
     };
+
+    function nodesUnderParent(parentPath) {
+        return Array.from(mindmap.children).filter((element) =>
+            element.classList.contains('dashboardMindmapNode')
+            && nodeParents.get(element.dataset.path) === parentPath);
+    }
 
     function layoutMindmap() {
         const leftByDepth = new Map();
@@ -240,7 +285,9 @@ if (mindmap) {
             if (reference === draggedGoal || reference.previousElementSibling === draggedGoal) {
                 return;
             }
+            const parentPath = nodeParents.get(draggedGoal.dataset.path);
             mindmap.insertBefore(draggedGoal, reference);
+            nodeChildren.set(parentPath, nodesUnderParent(parentPath));
             layoutMindmap();
         });
         node.addEventListener('dragend', () => {
@@ -264,10 +311,8 @@ if (mindmap) {
         const loadedOrder = mindmapNodes
             .filter((node) => node.draggable && nodeParents.get(node.dataset.path) === parentPath)
             .map((node) => node.dataset.path);
-        const draggedOrder = Array.from(mindmap.children)
-            .filter((element) => element.classList.contains('dashboardMindmapNode')
-                && element.draggable
-                && nodeParents.get(element.dataset.path) === parentPath)
+        const draggedOrder = nodesUnderParent(parentPath)
+            .filter((element) => element.draggable)
             .map((element) => element.dataset.path);
         if (draggedOrder.join('|') === loadedOrder.join('|')) {
             return;
@@ -281,6 +326,10 @@ if (mindmap) {
     }
 
     function openGoalInProjectTree(path) {
+        if (treeFilter) {
+            treeFilter.value = '';
+            applyTreeFilter('');
+        }
         navigateTo('project');
         const segments = path.split('/');
         for (let depth = 1; depth <= segments.length; depth += 1) {
@@ -304,5 +353,9 @@ if (mindmap) {
 
     function treeElement(elementPath) {
         return document.querySelector(`.dashboardTree details[data-path="${CSS.escape(elementPath)}"]`);
+    }
+
+    if (sections.some((section) => section.id === 'mindmap' && section.classList.contains('active'))) {
+        ensureMindmapLayout();
     }
 }

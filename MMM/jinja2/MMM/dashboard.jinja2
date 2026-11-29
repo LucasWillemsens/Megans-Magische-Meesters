@@ -33,7 +33,7 @@
 {% endmacro %}
 
 {% macro mindmap_node(node, root_class='') %}
-<div class="dashboardMindmapNode{% if root_class %} {{ root_class }}{% endif %}" data-path="{{ node.path }}"{% if node.orderable %} draggable="true" data-order-path="{{ node.orderPath }}"{% endif %}{% if node.scale %} data-size="{{ node.size }}" data-descendants="{{ node.descendantCount }}" style="--node-scale: {{ node.scale }};{% if node.color %} --node-color: {{ node.color }};{% endif %}{% endif %}>
+<div class="dashboardMindmapNode{% if root_class %} {{ root_class }}{% endif %}" data-path="{{ node.path }}"{% if node.orderable %} draggable="true" data-order-path="{{ node.orderPath }}"{% endif %}{% if node.scale %} data-size="{{ node.size }}" data-descendants="{{ node.descendantCount }}" style="--node-scale: {{ node.scale }};{% if node.color %} --node-color: {{ node.color }};{% endif %}"{% endif %}>
     <span class="dashboardMindmapLabel">{{ node.name }}</span>
     {% if node.children %}
     <div class="dashboardMindmapChildren">
@@ -49,7 +49,7 @@
 
 {% macro project_tree_dir(node, save_url, csrf, root_class='') %}
 <details class="dashboardTreeDir{% if root_class %} {{ root_class }}{% endif %}" data-path="{{ node.path }}">
-    <summary>{% if root_class %}{{ node.name }}/<span class="dashboardTreeCount">{{ node.entryCount }} entries</span>{% else %}{{ node.name }}{% endif %}</summary>
+    <summary>{{ node.name }}{% if root_class %}/{% endif %}<span class="dashboardTreeCount">{{ node.entryCount }} entries</span></summary>
     <div class="dashboardTreeChildren">
         {% for entry in node.entries %}
         <details class="dashboardItem dashboardTreeLeaf" data-path="{{ entry.path }}">
@@ -159,14 +159,19 @@
         <section class="dashboardSection" id="project">
             <h2> Project tree </h2>
             <p>Every goal description under roadmap/ and done/ in one tree,
-            grouped by its source root; opening a description shows its
-            content with its repository-relative path, and its edit form
-            saves changes to that file.</p>
+            grouped by its source root. Type into the filter to keep only
+            the descriptions whose name, path, or text match, with their
+            areas opened; opening a description shows its content with its
+            repository-relative path, and its edit form saves changes to
+            that file.</p>
             {% if projectTree.entryCount %}
             <div class="dashboardTreeControls">
                 <button type="button" class="dashboardTreeToggle" data-tree-action="expand">Expand all</button>
                 <button type="button" class="dashboardTreeToggle" data-tree-action="collapse">Collapse all</button>
+                <input type="search" class="dashboardTreeFilter" placeholder="Filter by name, path, or text"
+                       aria-label="Filter the tree's descriptions">
             </div>
+            <p class="dashboardTreeFilterNote" hidden></p>
             {% endif %}
             <div class="dashboardTree">
                 {% for root in projectTree.roots %}

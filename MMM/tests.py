@@ -15341,6 +15341,632 @@ class _DashboardSections(HTMLParser):
             self._section_id = None
 
 
+class _BrowserDom:
+    """The rendered page as a browser builds it, not as Python's lenient
+    html.parser tolerates it: a minimal tokenizer that follows the
+    browser's rule an attribute value runs to its closing quote — a
+    '>' inside a quoted value is value text, not the tag's end — so
+    markup whose quotes never close shows up as the swallowed labels
+    and mis-nested subtree the browser would actually build. Produces
+    a plain element tree {tag, attributes, children} with text pieces
+    as {'text': ...} children."""
+
+    VOID_TAGS = frozenset(
+        ("area", "base", "br", "col", "embed", "hr", "img", "input",
+         "link", "meta", "param", "source", "track", "wbr")
+    )
+    RAW_TEXT_TAGS = frozenset(("script", "style", "textarea", "title"))
+    ATTRIBUTE_NAME = re.compile(r"[^\s/>=]+")
+    UNQUOTED_VALUE = re.compile(r"[^\s>]*")
+    TAG_NAME = re.compile(r"[a-zA-Z][a-zA-Z0-9-]*")
+
+    def __init__(self, page_html):
+        self._html = page_html
+        self.root = {"tag": "#document", "attributes": {}, "children": []}
+
+    def parse(self):
+        html = self._html
+        length = len(html)
+        stack = [self.root]
+        pending_text = []
+        position = 0
+        while position < length:
+            next_tag = html.find("<", position)
+            if next_tag == -1:
+                pending_text.append(html[position:])
+                break
+            if next_tag > position:
+                pending_text.append(html[position:next_tag])
+            position = next_tag
+            if html.startswith("<!--", position):
+                end = html.find("-->", position)
+                position = length if end == -1 else end + 3
+                continue
+            if html.startswith("<!", position) or html.startswith("<?", position):
+                end = html.find(">", position)
+                position = length if end == -1 else end + 1
+                continue
+            if html.startswith("</", position):
+                if pending_text:
+                    stack[-1]["children"].append({"text": "".join(pending_text)})
+                    pending_text.clear()
+                end = html.find(">", position)
+                name = html[position + 2:end].strip().lower() if end != -1 else ""
+                for depth in range(len(stack) - 1, 0, -1):
+                    if stack[depth]["tag"] == name:
+                        del stack[depth:]
+                        break
+                position = length if end == -1 else end + 1
+                continue
+            name_match = self.TAG_NAME.match(html, position + 1)
+            if name_match is None:
+                pending_text.append("<")
+                position += 1
+                continue
+            tag = name_match.group(0).lower()
+            attributes, position = self._scan_attributes(name_match.end())
+            element = {"tag": tag, "attributes": attributes, "children": []}
+            if pending_text:
+                stack[-1]["children"].append({"text": "".join(pending_text)})
+                pending_text.clear()
+            stack[-1]["children"].append(element)
+            if tag in self.RAW_TEXT_TAGS:
+                close = html.lower().find(f"</{tag}", position)
+                if close == -1:
+                    element["children"].append({"text": html[position:]})
+                    position = length
+                else:
+                    element["children"].append({"text": html[position:close]})
+                    end = html.find(">", close)
+                    position = length if end == -1 else end + 1
+            elif tag not in self.VOID_TAGS:
+                stack.append(element)
+        if pending_text:
+            stack[-1]["children"].append({"text": "".join(pending_text)})
+        return self
+
+    def _scan_attributes(self, position):
+        html = self._html
+        length = len(html)
+        attributes = {}
+        while position < length:
+            while position < length and html[position] in " \t\n\r\f":
+                position += 1
+            if position >= length:
+                break
+            char = html[position]
+            if char == ">":
+                return attributes, position + 1
+            if char == "/":
+                position += 1
+                continue
+            name_match = self.ATTRIBUTE_NAME.match(html, position)
+            if name_match is None:
+                position += 1
+                continue
+            name = name_match.group(0).lower()
+            position = name_match.end()
+            while position < length and html[position] in " \t\n\r\f":
+                position += 1
+            value = ""
+            if position < length and html[position] == "=":
+                position += 1
+                while position < length and html[position] in " \t\n\r\f":
+                    position += 1
+                if position < length and html[position] in "\"'":
+                    quote = html[position]
+                    end_quote = html.find(quote, position + 1)
+                    if end_quote == -1:
+                        value = html[position + 1:]
+                        position = length
+                    else:
+                        value = html[position + 1:end_quote]
+                        position = end_quote + 1
+                else:
+                    value_match = self.UNQUOTED_VALUE.match(html, position)
+                    value = value_match.group(0)
+                    position = value_match.end()
+            attributes.setdefault(name, value)
+        return attributes, position
+
+    def elements(self, root=None):
+        """Every element in the tree, document order, as (element, parent)."""
+        found = []
+
+        def walk(element, parent):
+            for child in element["children"]:
+                if "tag" in child:
+                    found.append((child, element))
+                    walk(child, element)
+
+        walk(root or self.root, None)
+        return found
+
+    def element_by_id(self, element_id, root=None):
+        for element, _ in self.elements(root):
+            if element["attributes"].get("id") == element_id:
+                return element
+        return None
+
+    def first_element(self, class_name, root=None):
+        for element, _ in self.elements(root):
+            if class_name in (element["attributes"].get("class") or "").split():
+                return element
+        return None
+
+    def text_of(self, element):
+        pieces = []
+
+        def gather(node):
+            for child in node["children"]:
+                if "text" in child:
+                    pieces.append(child["text"])
+                else:
+                    gather(child)
+
+        gather(element)
+        return "".join(pieces)
+
+    def mindmap_nodes(self, container):
+        """The mindmap as the browser nests it: one entry per node div with
+        its label's text, its parent node's path, and its child nodes."""
+        nodes = {}
+
+        def walk(element, parent_path):
+            for child in element["children"]:
+                if "tag" not in child:
+                    continue
+                classes = (child["attributes"].get("class") or "").split()
+                if "dashboardMindmapNode" not in classes:
+                    continue
+                path = child["attributes"].get("data-path")
+                label = ""
+                children_container = None
+                for grandchild in child["children"]:
+                    if "tag" not in grandchild:
+                        continue
+                    grandchild_classes = (grandchild["attributes"].get("class") or "").split()
+                    if "dashboardMindmapLabel" in grandchild_classes:
+                        label = self.text_of(grandchild)
+                    elif "dashboardMindmapChildren" in grandchild_classes:
+                        children_container = grandchild
+                nodes[path] = {
+                    "label": label,
+                    "parent": parent_path,
+                    "draggable": child["attributes"].get("draggable") == "true",
+                    "orderPath": child["attributes"].get("data-order-path"),
+                    "root": "dashboardMindmapRoot" in classes,
+                    "children": [],
+                }
+                if parent_path is not None:
+                    nodes[parent_path]["children"].append(path)
+                if children_container is not None:
+                    walk(children_container, path)
+
+        walk(container, None)
+        return nodes
+
+    def as_json(self):
+        return self.root
+
+
+_MINDMAP_DOM_STUB_JS = r"""
+// A minimal DOM built from the browser-parsed page, enough for the real
+// dashboard.js to collect the mindmap, lay it out, drag its goals, save
+// their order, and filter the project tree.
+const HARNESS_GOAL_ORDER_URL = '__GOAL_ORDER_URL__';
+const DOM = __DOM_JSON__;
+
+const matchPart = (element, part) => {
+    let rest = part;
+    const tag = /^([a-zA-Z][a-zA-Z0-9-]*)/.exec(rest);
+    if (tag) {
+        if (element.tagName !== tag[1].toUpperCase()) return false;
+        rest = rest.slice(tag[1].length);
+    }
+    while (rest.length > 0) {
+        if (rest.startsWith(':not(')) {
+            const negation = /^:not\((\.[\w-]+)\)/.exec(rest);
+            if (!negation || element.classes.has(negation[1].slice(1))) return false;
+            rest = rest.slice(negation[0].length);
+        } else if (rest[0] === '.') {
+            const className = /^\.([\w-]+)/.exec(rest);
+            if (!className || !element.classes.has(className[1])) return false;
+            rest = rest.slice(className[0].length);
+        } else if (rest[0] === '[') {
+            const attribute = /^\[([\w-]+)(?:="([^"]*)")?\]/.exec(rest);
+            if (!attribute) return false;
+            const value = element.getAttribute(attribute[1]);
+            if (value === null || (attribute[2] !== undefined && value !== attribute[2])) {
+                return false;
+            }
+            rest = rest.slice(attribute[0].length);
+        } else {
+            return false;
+        }
+    }
+    return true;
+};
+
+const tokenizeChain = (chain) => {
+    const tokens = [];
+    const pattern = /(\s*>\s*|\s+)?([^>\s]+)/g;
+    let match;
+    while ((match = pattern.exec(chain)) !== null) {
+        tokens.push({ part: match[2], child: Boolean(match[1] && match[1].includes('>')) });
+    }
+    if (tokens.length > 1 && tokens[0].part === ':scope') {
+        tokens.splice(0, 1);
+        tokens[0].scopeChild = true;
+    }
+    return tokens;
+};
+
+const matchChainFrom = (element, tokens, context) => {
+    if (!matchPart(element, tokens[tokens.length - 1].part)) return false;
+    if (tokens.length === 1) {
+        return !tokens[0].scopeChild || element.parentNode === context;
+    }
+    const rest = tokens.slice(0, -1);
+    if (tokens[tokens.length - 1].child) {
+        return element.parentNode !== null && matchChainFrom(element.parentNode, rest, context);
+    }
+    let ancestor = element.parentNode;
+    while (ancestor !== null) {
+        if (matchChainFrom(ancestor, rest, context)) return true;
+        ancestor = ancestor.parentNode;
+    }
+    return false;
+};
+
+const descendantsInOrder = (root) => {
+    const result = [];
+    const stack = [...root.children];
+    while (stack.length) {
+        const element = stack.shift();
+        result.push(element);
+        stack.unshift(...element.children);
+    }
+    return result;
+};
+
+const scaleOf = (element) => {
+    const match = /--node-scale:\s*([\d.]+)/.exec(element.getAttribute('style') || '');
+    return match ? parseFloat(match[1]) : 1;
+};
+
+class FakeElement {
+    constructor(tag) {
+        this.tagName = String(tag).toUpperCase();
+        this.attributes = new Map();
+        this.classes = new Set();
+        this.dataset = {};
+        this.children = [];
+        this.texts = [];
+        this.parentNode = null;
+        this.handlers = {};
+        this.style = {};
+        this.id = '';
+        this.hidden = false;
+        this.open = false;
+        this.draggable = false;
+        this.value = '';
+        this.classList = {
+            add: (...names) => names.forEach((name) => this.classes.add(name)),
+            remove: (...names) => names.forEach((name) => this.classes.delete(name)),
+            contains: (name) => this.classes.has(name),
+            toggle: (name, force) => {
+                const open = force === undefined ? !this.classes.has(name) : force;
+                if (open) this.classes.add(name);
+                else this.classes.delete(name);
+                return open;
+            },
+        };
+    }
+
+    get textContent() {
+        const pieces = [];
+        const gather = (element) => {
+            pieces.push(...element.texts);
+            for (const child of element.children) gather(child);
+        };
+        gather(this);
+        return pieces.join('');
+    }
+
+    set textContent(value) {
+        this.texts = [String(value)];
+        this.children = [];
+    }
+
+    get offsetWidth() {
+        return Math.round((this.textContent.length * 7 + 24) * scaleOf(this));
+    }
+
+    get offsetHeight() {
+        return Math.round(30 * scaleOf(this));
+    }
+
+    get offsetLeft() {
+        return parseFloat(this.style.left) || 0;
+    }
+
+    getBoundingClientRect() {
+        const top = parseFloat(this.style.top) || 0;
+        return {
+            top,
+            left: this.offsetLeft,
+            width: this.offsetWidth,
+            height: this.offsetHeight,
+            bottom: top + this.offsetHeight,
+            right: this.offsetLeft + this.offsetWidth,
+        };
+    }
+
+    get nextSibling() {
+        if (this.parentNode === null) return null;
+        return this.parentNode.children[this.parentNode.children.indexOf(this) + 1] || null;
+    }
+
+    get nextElementSibling() {
+        return this.nextSibling;
+    }
+
+    get previousElementSibling() {
+        if (this.parentNode === null) return null;
+        return this.parentNode.children[this.parentNode.children.indexOf(this) - 1] || null;
+    }
+
+    contains(other) {
+        let node = other;
+        while (node !== null) {
+            if (node === this) return true;
+            node = node.parentNode;
+        }
+        return false;
+    }
+
+    addEventListener(type, handler) {
+        (this.handlers[type] = this.handlers[type] || []).push(handler);
+    }
+
+    getAttribute(name) {
+        return this.attributes.has(name) ? this.attributes.get(name) : null;
+    }
+
+    setAttribute(name, value) {
+        this.attributes.set(name, value);
+    }
+
+    appendChild(child) {
+        if (child.parentNode !== null) {
+            const index = child.parentNode.children.indexOf(child);
+            if (index !== -1) child.parentNode.children.splice(index, 1);
+        }
+        this.children.push(child);
+        child.parentNode = this;
+        return child;
+    }
+
+    insertBefore(newNode, reference) {
+        if (newNode.parentNode !== null) {
+            const index = newNode.parentNode.children.indexOf(newNode);
+            if (index !== -1) newNode.parentNode.children.splice(index, 1);
+        }
+        let position = reference ? this.children.indexOf(reference) : this.children.length;
+        if (position === -1) position = this.children.length;
+        this.children.splice(position, 0, newNode);
+        newNode.parentNode = this;
+        return newNode;
+    }
+
+    querySelectorAll(selector) {
+        const alternatives = String(selector).split(',').map((part) => tokenizeChain(part.trim()));
+        return descendantsInOrder(this).filter((candidate) =>
+            alternatives.some((tokens) => matchChainFrom(candidate, tokens, this)));
+    }
+
+    querySelector(selector) {
+        return this.querySelectorAll(selector)[0] || null;
+    }
+
+    focus() {}
+
+    scrollIntoView() {}
+
+    submit() {
+        const values = {};
+        for (const input of this.querySelectorAll('input')) {
+            values[input.getAttribute('name')] = input.value;
+        }
+        window.__formSubmissions.push({
+            action: this.getAttribute('action'),
+            values,
+        });
+    }
+}
+
+const buildElement = (data, parent) => {
+    const element = new FakeElement(data.tag);
+    for (const [name, value] of Object.entries(data.attributes || {})) {
+        element.attributes.set(name, value);
+        if (name.startsWith('data-')) {
+            const key = name.slice(5).replace(/-(.)/g, (match, letter) => letter.toUpperCase());
+            element.dataset[key] = value;
+        }
+        if (name === 'class') {
+            String(value).split(/\s+/).filter(Boolean).forEach((name2) => element.classes.add(name2));
+        }
+        if (name === 'id') element.id = value;
+        if (name === 'value') element.value = value;
+        if (name === 'hidden') element.hidden = true;
+        if (name === 'draggable') element.draggable = value === 'true';
+    }
+    element.parentNode = parent;
+    for (const child of data.children || []) {
+        if ('text' in child) element.texts.push(child.text);
+        else element.children.push(buildElement(child, element));
+    }
+    return element;
+};
+
+const documentRoot = buildElement(DOM, null);
+const document = {
+    body: null,
+    querySelectorAll: (selector) => documentRoot.querySelectorAll(selector),
+    querySelector: (selector) => documentRoot.querySelectorAll(selector)[0] || null,
+    getElementById: (elementId) =>
+        descendantsInOrder(documentRoot).find((element) => element.id === elementId) || null,
+};
+document.body = descendantsInOrder(documentRoot).find((element) => element.tagName === 'BODY');
+
+const window = {
+    addEventListener() {},
+    __formSubmissions: [],
+};
+const location = { hash: '#mindmap' };
+const history = { replaceState() {} };
+const CSS = { escape: (value) => value };
+const setTimeout = () => 0;
+
+const fireElement = (element, type, event) => {
+    for (const handler of element.handlers[type] || []) {
+        handler(event || {});
+    }
+};
+"""
+
+_MINDMAP_DOM_DRIVER_JS = r"""
+// ---- driver: what the user sees and does on the rendered dashboard ----
+const assert = (condition, message) => {
+    if (!condition) {
+        throw new Error('mindmap harness assertion failed: ' + message);
+    }
+};
+
+const allNodes = document.querySelectorAll('.dashboardMindmapNode');
+assert(allNodes.length >= 10, 'the mindmap renders its goals as nodes');
+for (const node of allNodes) {
+    assert(node.style.position === 'absolute',
+        'opening the page on #mindmap lays every node out: ' + node.dataset.path);
+    assert(!Number.isNaN(parseFloat(node.style.left)) && !Number.isNaN(parseFloat(node.style.top)),
+        'a laid-out node carries its coordinates: ' + node.dataset.path);
+}
+const mindmapContainer = document.getElementById('dashboardMindmap');
+const mindmapEdges = document.querySelector('.dashboardMindmapEdges');
+assert(parseFloat(mindmapEdges.getAttribute('width')) > 0, 'the laid-out map sizes its edge canvas');
+assert(parseFloat(mindmapContainer.style.height) > 0, 'the laid-out map sizes its container');
+for (const edge of mindmapEdges.querySelectorAll('.dashboardMindmapEdge')) {
+    assert((edge.getAttribute('d') || '').startsWith('M '), 'the laid-out map draws every edge');
+}
+
+const boxes = allNodes.map((node) => ({ path: node.dataset.path, box: node.getBoundingClientRect() }));
+for (let i = 0; i < boxes.length; i += 1) {
+    for (let j = i + 1; j < boxes.length; j += 1) {
+        const a = boxes[i].box;
+        const b = boxes[j].box;
+        const separated = a.left + a.width <= b.left + 0.5 || b.left + b.width <= a.left + 0.5
+            || a.top + a.height <= b.top + 0.5 || b.top + b.height <= a.top + 0.5;
+        assert(separated, 'no two mindmap nodes overlap: ' + boxes[i].path + ' vs ' + boxes[j].path);
+    }
+}
+
+const nodesByPath = new Map(allNodes.map((node) => [node.dataset.path, node]));
+const childrenByParent = new Map();
+for (const edge of mindmapEdges.querySelectorAll('.dashboardMindmapEdge')) {
+    const parent = nodesByPath.get(edge.dataset.parent);
+    const child = nodesByPath.get(edge.dataset.child);
+    assert(parent && child, 'an edge joins two rendered nodes');
+    if (!childrenByParent.has(edge.dataset.parent)) childrenByParent.set(edge.dataset.parent, []);
+    childrenByParent.get(edge.dataset.parent).push(child);
+}
+const centerY = (node) => {
+    const box = node.getBoundingClientRect();
+    return box.top + box.height / 2;
+};
+for (const [parentPath, children] of childrenByParent) {
+    const ordered = [...children].sort((a, b) => centerY(a) - centerY(b));
+    const parentCenter = centerY(nodesByPath.get(parentPath));
+    assert(parentCenter + 0.5 >= centerY(ordered[0]) && parentCenter - 0.5 <= centerY(ordered[ordered.length - 1]),
+        'a parent sits between its first and last child: ' + parentPath);
+}
+
+const filterBox = document.querySelector('.dashboardTreeFilter');
+assert(filterBox !== null, 'the project tree offers a filter');
+const leaves = document.querySelectorAll('.dashboardTree details.dashboardTreeLeaf');
+assert(leaves.length >= 5, 'the project tree renders its descriptions');
+filterBox.value = 'leaf goal';
+fireElement(filterBox, 'input');
+const matchingLeaves = leaves.filter((leaf) => !leaf.hidden);
+assert(matchingLeaves.length === 1, 'the filter keeps only the matching description');
+const note = document.querySelector('.dashboardTreeFilterNote');
+assert(note.textContent === `1 of ${leaves.length} descriptions match.`,
+    'the filter reports how many descriptions match');
+assert(matchingLeaves[0].open, 'the matching description is opened');
+const assertAncestorsRevealed = (leaf) => {
+    for (let ancestor = leaf.parentNode; ancestor !== null; ancestor = ancestor.parentNode) {
+        if (ancestor.classList.contains('dashboardTreeDir')) {
+            assert(!ancestor.hidden && ancestor.open, 'every area of a revealed goal stays visible and open');
+        }
+    }
+};
+assertAncestorsRevealed(matchingLeaves[0]);
+filterBox.value = 'no such description anywhere';
+fireElement(filterBox, 'input');
+assert(leaves.every((leaf) => leaf.hidden), 'a query without matches hides every description');
+assert(note.textContent === 'No descriptions match.', 'a query without matches says so');
+filterBox.value = '';
+fireElement(filterBox, 'input');
+assert(leaves.every((leaf) => !leaf.hidden), 'clearing the filter shows every description again');
+assert(note.hidden, 'clearing the filter hides the count note');
+
+filterBox.value = 'leaf goal';
+fireElement(filterBox, 'input');
+const goalPath = matchingLeaves[0].dataset.path.slice(0, -'/description.txt'.length);
+const goalNode = allNodes.find((node) => node.dataset.path === goalPath);
+assert(goalNode !== undefined, 'the matched goal has a mindmap node');
+fireElement(goalNode, 'click');
+assert(filterBox.value === '', 'selecting a mindmap node clears the filter');
+assert(!matchingLeaves[0].hidden, 'the selected goal is revealed');
+assert(matchingLeaves[0].classList.contains('dashboardTreeFlash'), 'the selected goal is highlighted');
+assertAncestorsRevealed(matchingLeaves[0]);
+
+const draggable = allNodes.filter((node) => node.draggable);
+assert(draggable.length >= 3, 'the goals an area lists are draggable');
+const groups = new Map();
+for (const node of draggable) {
+    if (!groups.has(node.dataset.orderPath)) groups.set(node.dataset.orderPath, []);
+    groups.get(node.dataset.orderPath).push(node);
+}
+const [, group] = [...groups.entries()].find(([, members]) => members.length >= 2);
+const orderedGroup = [...group].sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
+const [first, second] = orderedGroup;
+const dragEvent = () => ({
+    preventDefault() {},
+    dataTransfer: { setData() {}, dropEffect: null, effectAllowed: null },
+});
+fireElement(second, 'dragstart', dragEvent());
+fireElement(first, 'dragover', { ...dragEvent(), clientY: first.getBoundingClientRect().top });
+assert(second.getBoundingClientRect().top < first.getBoundingClientRect().top,
+    'the dragged goal visibly takes its new position');
+fireElement(second, 'dragend', dragEvent());
+const capture = window.__formSubmissions[window.__formSubmissions.length - 1];
+assert(capture !== undefined, 'the drag posts the new order');
+assert(capture.action === HARNESS_GOAL_ORDER_URL, 'the drag posts to the goal-order endpoint');
+assert(capture.values.path === second.dataset.orderPath,
+    'the save targets the area description the dragged goal lists');
+const expectedNames = [second, first, ...orderedGroup.slice(2)]
+    .map((node) => node.dataset.path.split('/').pop());
+assert(capture.values.order === expectedNames.join(','), 'the posted order is the dragged order');
+console.log(JSON.stringify({
+    path: capture.values.path,
+    order: capture.values.order,
+    dragged: second.dataset.path,
+    reference: first.dataset.path,
+}));
+"""
+
+
 class OrchestrationDashboardEndToEndTests(TestCase):
     """The orchestration dashboard aggregates the repo's planning artefacts
     and the OpenCode sessions recorded for the working repository, and
@@ -15404,7 +16030,20 @@ class OrchestrationDashboardEndToEndTests(TestCase):
     understandable — a repository with only roadmap or only done goals
     renders the other root as an empty node that says so, and a
     repository with no goal descriptions at all renders both empty
-    roots, with the landing card saying so too."""
+    roots, with the landing card saying so too. The mindmap also
+    works in a real browser's document: the served markup builds one
+    labeled, correctly nested node per goal, so nothing is swallowed
+    or misplaced; opening the page straight onto the mindmap — the
+    view every drag's save lands on — lays the map out with
+    positioned nodes, drawn edges, no overlaps, and every parent
+    between its children; the project tree carries a live filter that
+    keeps only matching descriptions opened, says how many match or
+    that none do, and clears when a mindmap node is selected so its
+    goal is revealed and highlighted; and dragging a listed goal
+    visibly moves it, posts its order, and that order round-trips
+    into the area description's subgoal lines, driving the node
+    colors after reload while every other line and STEERING.md stay
+    untouched."""
 
     def _scratch_working_repo(self, repo_root):
         """A miniature working repository with one recognizable artefact per
@@ -16390,4 +17029,214 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             "".join(empty_sources_overview.sections["overview"]["text"]),
                             "A landing card whose source has no data must say so.",
                         )
+
+    def test_the_mindmap_renders_laid_out_and_drag_saved_through_a_browser_dom(self):
+        """The dashboard's mindmap works in a real browser's document, not
+        only in Python's lenient parser: the served markup builds one
+        labeled, correctly nested node per goal — an attribute value that
+        never closes would swallow the labels and splice the browser's
+        tree, so the browser-built tree is compared with the tree the
+        server intends. Opening the page straight onto the mindmap — the
+        view every drag's save lands on — lays the map out: positioned
+        nodes, drawn edges, no two nodes overlapping, every parent
+        sitting between its first and last child. The project tree earns
+        navigation at this scale: every directory's summary shows how
+        many descriptions it holds, the filter keeps only the matching
+        descriptions opened with a live count that also says when
+        nothing matches, clearing it shows everything again, and
+        selecting a mindmap node clears the filter to reveal and
+        highlight its goal. Dragging a listed goal visibly moves it and
+        posts the new order, and that posted order round-trips: the
+        area's description keeps every line but names its subgoals in
+        the dragged order, STEERING.md stays untouched, and the reloaded
+        mindmap paints the dragged goal with the first priority color."""
+        dashboard_url = reverse("MMM:dashboard")
+        goal_order_url = reverse("MMM:saveGoalOrder")
+        admin = _verified_account("paintedpillars", ADMIN_ACCOUNT_EMAIL)
+        self.client.force_login(admin)
+        with tempfile.TemporaryDirectory() as scratch:
+            working_repo = self._scratch_working_repo(Path(scratch) / "working-repo")
+            with override_settings(DASHBOARD_ENABLED=True, WORKING_REPO=working_repo):
+                with mock.patch.object(
+                    dashboard_data,
+                    "opencode_db_path",
+                    return_value=Path(scratch) / "absent.db",
+                ):
+                    page = self.client.get(dashboard_url).content.decode()
+
+                    browser = _BrowserDom(page).parse()
+                    container = browser.element_by_id("dashboardMindmap")
+                    self.assertIsNotNone(container)
+                    dom_nodes = browser.mindmap_nodes(container)
+                    intended = _DashboardMindmap()
+                    intended.feed(page)
+                    self.assertEqual(
+                        set(dom_nodes),
+                        set(intended.nodes),
+                        "The browser builds a node for every goal the server intends, and only those.",
+                    )
+                    for node_path, node in dom_nodes.items():
+                        self.assertEqual(
+                            node["label"],
+                            node_path.split("/")[-1],
+                            f"Every node shows its goal's name in the browser: {node_path}",
+                        )
+                        self.assertEqual(
+                            node["parent"],
+                            intended.nodes[node_path]["parent"],
+                            f"Every node nests beneath the goal the server intends: {node_path}",
+                        )
+                        self.assertEqual(node["draggable"], intended.nodes[node_path]["draggable"])
+                        self.assertEqual(node["orderPath"], intended.nodes[node_path]["orderPath"])
+                        intended_children = sorted(
+                            (
+                                path
+                                for path, other in intended.nodes.items()
+                                if other["parent"] == node_path
+                            ),
+                            key=lambda path: intended.nodes[path]["index"],
+                        )
+                        self.assertEqual(
+                            node["children"],
+                            intended_children,
+                            f"A node's browser children render in the priority order: {node_path}",
+                        )
+                    self.assertEqual(
+                        browser.first_element("dashboardMindmapForm")["attributes"].get("action"),
+                        goal_order_url,
+                    )
+
+                    project_section = browser.element_by_id("project")
+                    section_elements = browser.elements(project_section)
+                    filter_inputs = [
+                        element
+                        for element, _ in section_elements
+                        if element["tag"] == "input"
+                        and "dashboardTreeFilter" in (element["attributes"].get("class") or "").split()
+                    ]
+                    self.assertEqual(len(filter_inputs), 1)
+                    self.assertEqual(filter_inputs[0]["attributes"].get("type"), "search")
+                    note_elements = [
+                        element
+                        for element, _ in section_elements
+                        if element["tag"] == "p"
+                        and "dashboardTreeFilterNote" in (element["attributes"].get("class") or "").split()
+                    ]
+                    self.assertEqual(len(note_elements), 1)
+                    self.assertIn("hidden", note_elements[0]["attributes"])
+
+                    tree_root = browser.first_element("dashboardTree")
+                    tree_elements = browser.elements(tree_root)
+                    parent_by_element = {id(element): parent for element, parent in tree_elements}
+                    directories = [
+                        element
+                        for element, _ in tree_elements
+                        if element["tag"] == "details"
+                        and "dashboardTreeDir" in (element["attributes"].get("class") or "").split()
+                    ]
+                    leaves = [
+                        element
+                        for element, _ in tree_elements
+                        if element["tag"] == "details"
+                        and "dashboardTreeLeaf" in (element["attributes"].get("class") or "").split()
+                    ]
+
+                    def element_is_within(element, ancestor):
+                        node = element
+                        while node is not None:
+                            if node is ancestor:
+                                return True
+                            node = parent_by_element.get(id(node))
+                        return False
+
+                    for directory in directories:
+                        summary = next(
+                            child for child in directory["children"] if child.get("tag") == "summary"
+                        )
+                        count_span = next(
+                            child
+                            for child in summary["children"]
+                            if child.get("tag") == "span"
+                            and "dashboardTreeCount" in (child["attributes"].get("class") or "").split()
+                        )
+                        shown_count = int(re.search(r"\d+", browser.text_of(count_span)).group())
+                        leaves_beneath = sum(
+                            1 for leaf in leaves if element_is_within(leaf, directory)
+                        )
+                        self.assertEqual(
+                            shown_count,
+                            leaves_beneath,
+                            "Every directory's summary shows how many descriptions it holds: "
+                            + str(directory["attributes"].get("data-path")),
+                        )
+
+                    harness = (
+                        _MINDMAP_DOM_STUB_JS.replace("__GOAL_ORDER_URL__", goal_order_url)
+                        .replace("__DOM_JSON__", json.dumps(browser.as_json()))
+                        + "\n"
+                        + _read_static_asset("dashboard.js")
+                        + "\n"
+                        + _MINDMAP_DOM_DRIVER_JS
+                    )
+                    output = _run_node_harness(
+                        harness, "dashboard mindmap layout drag and tree filter DOM test"
+                    )
+                    captured = json.loads(output.strip().splitlines()[-1])
+
+                    self.assertEqual(
+                        captured["path"],
+                        intended.nodes[captured["dragged"]]["orderPath"],
+                        "The drag saves into the level-1 description that lists the dragged goal.",
+                    )
+                    area_file = working_repo.joinpath(*captured["path"].split("/"))
+                    original_lines = area_file.read_text().splitlines()
+                    self.client.post(
+                        goal_order_url, {"path": captured["path"], "order": captured["order"]}
+                    )
+                    self.assertEqual(
+                        sorted(area_file.read_text().splitlines()),
+                        sorted(original_lines),
+                        "The drag's save keeps every line of the area description, only reordered.",
+                    )
+                    saved_line_names = []
+                    for line in area_file.read_text().splitlines():
+                        entry_match = re.match(r"^- \[([ xX~])\]\s*(.+)$", line.strip())
+                        if entry_match is not None:
+                            saved_line_names.append(entry_match.group(2).split(" —", 1)[0].strip())
+                    self.assertEqual(
+                        saved_line_names,
+                        captured["order"].split(","),
+                        "The area description names its subgoals in the dragged order.",
+                    )
+                    self.assertEqual(
+                        (working_repo / "STEERING.md").read_text(),
+                        "Probe: steering note from before.",
+                        "A mindmap drag never writes shared STEERING guidance.",
+                    )
+
+                    reloaded = _DashboardMindmap()
+                    reloaded.feed(self.client.get(dashboard_url).content.decode())
+                    area_children = sorted(
+                        (
+                            path
+                            for path in reloaded.nodes
+                            if reloaded.nodes[path]["parent"] == "roadmap/dashboard-usability"
+                        ),
+                        key=lambda path: reloaded.nodes[path]["index"],
+                    )
+                    self.assertEqual(
+                        area_children[0],
+                        captured["dragged"],
+                        "The dragged goal renders first among its siblings after the save.",
+                    )
+                    self.assertEqual(
+                        reloaded.nodes[captured["dragged"]]["color"],
+                        intended.nodes[captured["reference"]]["color"],
+                        "The dragged goal takes the first priority color after the save.",
+                    )
+                    self.assertEqual(
+                        reloaded.nodes[captured["reference"]]["color"],
+                        intended.nodes[captured["dragged"]]["color"],
+                        "The goal the drag passed takes the next priority color after the save.",
+                    )
 
