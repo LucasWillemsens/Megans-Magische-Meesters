@@ -7,12 +7,19 @@ description, and save the edited content of any displayed file; the
 session history view beside them is a read, because session data is
 this machine's local storage, never a repository artefact.
 
+The mindmap's own detail view — the selected goal's description with
+breadcrumbs and its edit form — renders client-side from the goal
+details the page ships as one JSON script payload, so selecting a goal
+opens instantly without a reload, while every save still round-trips
+through the server views below.
+
 The planned agent-loops controls (starting sessions, sending prompts to
 running agents) belong beside the save views here, reusing _dashboard_gate,
 once the loop integration exists. All shown data comes from
 dashboard_data, the single seam a future OpenCode server API can plug into.
 """
 
+import json
 from urllib.parse import quote
 
 from django.conf import settings
@@ -31,10 +38,11 @@ def dashboard(request):
         return blocked
     displayed = dashboard_data.displayed_files()
     candidate_files = dashboard_data.candidate_files()
+    mindmap = dashboard_data.mindmap()
     saved_path = request.GET.get("saved", "")
     context = {
-        "projectTree": dashboard_data.project_tree(),
-        "mindmap": dashboard_data.mindmap(),
+        "mindmap": mindmap,
+        "mindmapDetailsJson": _json_script_payload(mindmap["details"]),
         "memoryFiles": dashboard_data.memory_files(),
         "candidateFiles": candidate_files,
         "hasCandidates": any(file["candidates"] for file in candidate_files),
@@ -161,3 +169,16 @@ def _dashboard_gate(request):
             "The dashboard is accessible only to the designated admin account."
         )
     return None
+
+
+def _json_script_payload(data):
+    """The goal details serialized for the mindmap section's JSON script
+    tag: <, >, and & escaped to their JSON unicode forms, so no file
+    content can close the script tag, and the template can mark the
+    payload safe without opening an escape."""
+    return (
+        json.dumps(data)
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("&", "\\u0026")
+    )

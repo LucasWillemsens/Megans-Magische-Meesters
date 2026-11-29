@@ -33,7 +33,7 @@
 {% endmacro %}
 
 {% macro mindmap_node(node, root_class='') %}
-<div class="dashboardMindmapNode{% if root_class %} {{ root_class }}{% endif %}" data-path="{{ node.path }}"{% if node.orderable %} draggable="true" data-order-path="{{ node.orderPath }}"{% endif %}{% if node.scale %} data-size="{{ node.size }}" data-descendants="{{ node.descendantCount }}" style="--node-scale: {{ node.scale }};{% if node.color %} --node-color: {{ node.color }};{% endif %}"{% endif %}>
+<div class="dashboardMindmapNode{% if root_class %} {{ root_class }}{% endif %}" data-path="{{ node.path }}" data-state="{{ node.state }}"{% if node.orderable %} draggable="true" data-order-path="{{ node.orderPath }}"{% endif %}{% if node.scale %} data-size="{{ node.size }}" data-descendants="{{ node.descendantCount }}" style="--node-scale: {{ node.scale }};{% if node.color %} --node-color: {{ node.color }};{% endif %}"{% endif %}>
     <span class="dashboardMindmapLabel">{{ node.name }}</span>
     {% if node.children %}
     <div class="dashboardMindmapChildren">
@@ -42,31 +42,9 @@
         {% endfor %}
     </div>
     {% elif root_class %}
-    <p class="dashboardMindmapEmpty">No goals under this root yet.</p>
+    <p class="dashboardMindmapEmpty">No goals under this area yet.</p>
     {% endif %}
 </div>
-{% endmacro %}
-
-{% macro project_tree_dir(node, save_url, csrf, root_class='') %}
-<details class="dashboardTreeDir{% if root_class %} {{ root_class }}{% endif %}" data-path="{{ node.path }}">
-    <summary>{{ node.name }}{% if root_class %}/{% endif %}<span class="dashboardTreeCount">{{ node.entryCount }} entries</span></summary>
-    <div class="dashboardTreeChildren">
-        {% for entry in node.entries %}
-        <details class="dashboardItem dashboardTreeLeaf" data-path="{{ entry.path }}">
-            <summary>{{ entry.name }}</summary>
-            <p class="dashboardTreePath">{{ entry.path }}</p>
-            <pre class="dashboardItemContent">{{ entry.prose }}</pre>
-            {{ file_edit_form(entry.path, entry.content, save_url, csrf) }}
-        </details>
-        {% endfor %}
-        {% for subdir in node.subdirs %}
-        {{ project_tree_dir(subdir, save_url, csrf) }}
-        {% endfor %}
-        {% if not node.entries and not node.subdirs %}
-        <p class="dashboardEmpty">No descriptions under this root yet.</p>
-        {% endif %}
-    </div>
-</details>
 {% endmacro %}
 
 {% block title %}Orchestration dashboard{% endblock %}
@@ -83,7 +61,6 @@
         <h1>Orchestration</h1>
         <button type="button" class="dashboardNavLink active" data-section="overview">Overview</button>
         <button type="button" class="dashboardNavLink" data-section="mindmap">Mindmap</button>
-        <button type="button" class="dashboardNavLink" data-section="project">Project tree</button>
         <button type="button" class="dashboardNavLink" data-section="candidates">Candidate priorities</button>
         <button type="button" class="dashboardNavLink" data-section="memory">Memory</button>
         <button type="button" class="dashboardNavLink" data-section="rules">Rules</button>
@@ -101,11 +78,8 @@
             <p>Open a section to read and edit its details.</p>
             <div class="dashboardOverviewGrid">
                 {{ overview_card('mindmap', 'Mindmap', mindmap.goalCount,
-                    'The roadmap and done goals as one colorful mindmap; drag a listed goal to set its priority, select a node to open it in the project tree.',
-                    'No goal descriptions under roadmap/ or done/ yet.') }}
-                {{ overview_card('project', 'Project tree', projectTree.entryCount,
-                    'Every goal description under roadmap/ and done/ in one tree.',
-                    'No goal descriptions under roadmap/ or done/ yet.') }}
+                    'The roadmap areas as one mindmap with the completed subgoals of the goals being worked on; drag a listed goal to set its priority, select a node to read its description in the sidebar.',
+                    'No roadmap goal descriptions yet.') }}
                 {{ overview_card('candidates', 'Candidate priorities', hasCandidates,
                     'The rule candidates from every candidates.md beneath roadmap/ and done/, as draggable priority lists.',
                     'No rule candidates were found beneath roadmap/ or done/.') }}
@@ -132,52 +106,56 @@
 
         <section class="dashboardSection" id="mindmap">
             <h2> Mindmap </h2>
-            <p>The roadmap and done goals as one colorful mindmap: a
-            node's size is its goal's descendant count, which a
-            standalone 'size: N' line in the goal's description
-            overrides; its color is its priority, the order of the
-            subgoal lines in its area's level-1 description.txt. Drag a
-            listed goal to a new position to save that order; select
-            any node to open its goal in the project tree.</p>
+            <p>The planning mindmap: every roadmap area a top-level node
+            with its goals beneath it, and a goal that also exists under
+            done/ — work in progress — carrying the subgoals already
+            delivered beneath it as completed nodes. A node's size is its
+            goal's descendant count, which a standalone 'size: N' line in
+            the goal's description overrides; its color is its priority,
+            the order of the subgoal lines in its area's level-1
+            description.txt. Drag a listed goal to a new position to save
+            that order; select any node to read its description and its
+            path in the sidebar.</p>
             <form method="post" class="dashboardMindmapForm" action="{{ saveGoalOrderUrl }}">
                 {{ csrf_input }}
                 <input type="hidden" name="path" value="">
                 <input type="hidden" name="order" value="">
             </form>
-            <div class="dashboardMindmap" id="dashboardMindmap">
-                <svg class="dashboardMindmapEdges" aria-hidden="true">
-                    {% for edge in mindmap.edges %}
-                    <path class="dashboardMindmapEdge" data-parent="{{ edge.parent }}" data-child="{{ edge.child }}"></path>
+            <div class="dashboardMindmapLayout">
+                <div class="dashboardMindmap" id="dashboardMindmap">
+                    <svg class="dashboardMindmapEdges" aria-hidden="true">
+                        {% for edge in mindmap.edges %}
+                        <path class="dashboardMindmapEdge" data-parent="{{ edge.parent }}" data-child="{{ edge.child }}"></path>
+                        {% endfor %}
+                    </svg>
+                    {% for root in mindmap.roots %}
+                    {{ mindmap_node(root, root_class='dashboardMindmapRoot') }}
                     {% endfor %}
-                </svg>
-                {% for root in mindmap.roots %}
-                {{ mindmap_node(root, root_class='dashboardMindmapRoot') }}
-                {% endfor %}
+                    {% if not mindmap.roots %}
+                    <p class="dashboardEmpty">No roadmap goal descriptions yet.</p>
+                    {% endif %}
+                </div>
+                <aside class="dashboardGoalDetail" id="dashboardGoalDetail">
+                    <p class="dashboardGoalDetailPlaceholder">Select a goal in the mindmap to read its description.</p>
+                    <div class="dashboardGoalDetailBody" hidden>
+                        <nav class="dashboardBreadcrumbs" aria-label="The selected goal's path"></nav>
+                        <h3 class="dashboardGoalDetailName"></h3>
+                        <p class="dashboardGoalDetailState" hidden></p>
+                        <pre class="dashboardItemContent dashboardGoalDetailProse"></pre>
+                        <form method="post" class="dashboardFileForm" action="{{ saveFileUrl }}">
+                            {{ csrf_input }}
+                            <input type="hidden" name="path" value="">
+                            <details class="dashboardFileEdit">
+                                <summary>Edit this file</summary>
+                                <textarea name="content" rows="14"></textarea>
+                                <button type="submit">Save the description</button>
+                            </details>
+                        </form>
+                        <p class="dashboardGoalDetailMissing" hidden>This goal has no description.txt yet.</p>
+                    </div>
+                </aside>
             </div>
-        </section>
-
-        <section class="dashboardSection" id="project">
-            <h2> Project tree </h2>
-            <p>Every goal description under roadmap/ and done/ in one tree,
-            grouped by its source root. Type into the filter to keep only
-            the descriptions whose name, path, or text match, with their
-            areas opened; opening a description shows its content with its
-            repository-relative path, and its edit form saves changes to
-            that file.</p>
-            {% if projectTree.entryCount %}
-            <div class="dashboardTreeControls">
-                <button type="button" class="dashboardTreeToggle" data-tree-action="expand">Expand all</button>
-                <button type="button" class="dashboardTreeToggle" data-tree-action="collapse">Collapse all</button>
-                <input type="search" class="dashboardTreeFilter" placeholder="Filter by name, path, or text"
-                       aria-label="Filter the tree's descriptions">
-            </div>
-            <p class="dashboardTreeFilterNote" hidden></p>
-            {% endif %}
-            <div class="dashboardTree">
-                {% for root in projectTree.roots %}
-                {{ project_tree_dir(root, saveFileUrl, csrf_input, root_class='dashboardTreeRoot') }}
-                {% endfor %}
-            </div>
+            <script type="application/json" id="dashboardMindmapDetails">{{ mindmapDetailsJson|safe }}</script>
         </section>
 
         <section class="dashboardSection" id="candidates">

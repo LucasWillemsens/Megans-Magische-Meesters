@@ -1,17 +1,12 @@
-Present roadmap and done work together as a colorful interactive mindmap that navigates into the retained project tree. The end-to-end check verifies goal ordering, node encodings, and that selecting a node opens the corresponding tree element.
+In planning, show a selectable and reorderable mindmap of roadmap goals and completed subgoals belonging to work-in-progress goals; selecting a goal opens its description in a breadcrumb sidebar. The end-to-end check verifies the visible hierarchy, selection/details, and saved ordering.
 
 Implementation:
-1. Present roadmap and done entries from `MMM/dashboard_data.py` in a unified mindmap in `MMM/jinja2/MMM/dashboard.jinja2`, with interactive rendering and styling in `var/www/static/dashboard.js` and `var/www/static/dashboard.css`; retain the existing nested tree as the detail view.
-2. Show parent/child relationships as nodes and edges. Selecting a node navigates to the tree detail view and automatically opens the corresponding element, retaining its repository-relative path and existing file-edit/save capability.
-3. Add goal-priority ordering by allowing the user to drag goal entries into order; node color reflects that order. Persist the ordering by rewriting the subgoal-list lines in each level-1 goal/area `description.txt`, preserving other content. Apply the same rule under `done/`: each done level-1 description stores the order of its direct child entries, so roadmap and done priorities remain separately ordered in the same structural format. Do not use root `STEERING.md`, which is shared agent guidance and must not become a bucket for dashboard-only priority state.
-4. Size nodes by descendant count by default. A goal's level description may override its node size with a standalone line `size: N`, where `N` is a positive base-10 integer. Recognize the line only when it is the sole non-whitespace content on its line; trim surrounding whitespace before parsing. Place it anywhere in the description; exclude it from displayed prose. Missing annotation uses descendant count. Invalid values (including zero, negatives, non-integers, or multiple `size:` lines) are ignored and the default descendant count is used.
-5. Keep reordering within the existing-file editing contract: only reorder entries represented by existing child descriptions, preserve unrelated description content, and write existing level-1 description files only.
+1. Present only roadmap goals and completed subgoals under work-in-progress goals; do not show `roadmap/` or `done/` as root nodes or unrelated completed roots.
+2. Replace the separate project tree detail view with a sidebar that shows the selected goal description and breadcrumbs identifying its path. Keep displayed descriptions editable under the existing file-editing behavior.
+3. Allow goal selection and drag-and-drop ordering while keeping parent/child relationships visible.
 
 Acceptance criteria:
-- [ ] Roadmap and done entries appear together in a mindmap with visible parent/child nodes and connecting edges.
-- [ ] The user can drag goals into a new order; the corresponding level-1 `description.txt` subgoal-list order is updated and drives node colors after reload. Roadmap and done use the same per-root parent-description ordering convention.
-- [ ] Reordering changes only existing level-1 `description.txt` files and preserves their non-list content; it does not write goal priority to `STEERING.md`.
-- [ ] Node size represents descendant count unless a valid standalone `size: N` line in the level description overrides it; the annotation is not shown as goal prose.
-- [ ] Missing or invalid size annotations fall back to descendant count.
-- [ ] Selecting a mindmap node opens the corresponding element in the retained nested project tree and makes its description available, with its source path identifiable.
-- [ ] Roadmap-only, done-only, and empty source states remain understandable.
+- [ ] Mindmap nodes represent roadmap goals and completed subgoals belonging to work-in-progress goals, without roadmap/done root nodes or unrelated done items.
+- [ ] Selecting a node displays its description in a sidebar and breadcrumbs identify its repository-relative path.
+- [ ] The user can drag goals to reorder them; the saved ordering remains visible after reload.
+- [ ] Existing goal descriptions remain editable from the detail sidebar.

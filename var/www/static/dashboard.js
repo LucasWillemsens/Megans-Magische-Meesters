@@ -45,57 +45,6 @@ if (navLinks.length > 0 && sections.length > 0) {
     }
 }
 
-const treeToggles = Array.from(document.querySelectorAll('.dashboardTreeToggle'));
-const treeDetails = Array.from(document.querySelectorAll('.dashboardTree details:not(.dashboardFileEdit)'));
-
-for (const button of treeToggles) {
-    button.addEventListener('click', () => {
-        const open = button.dataset.treeAction === 'expand';
-        for (const details of treeDetails) {
-            details.open = open;
-        }
-    });
-}
-
-const treeFilter = document.querySelector('.dashboardTreeFilter');
-const treeFilterNote = document.querySelector('.dashboardTreeFilterNote');
-
-if (treeFilter) {
-    treeFilter.addEventListener('input', () => applyTreeFilter(treeFilter.value));
-}
-
-function applyTreeFilter(query) {
-    const needle = query.trim().toLowerCase();
-    const leaves = Array.from(document.querySelectorAll('.dashboardTree details.dashboardTreeLeaf'));
-    const directories = Array.from(document.querySelectorAll('.dashboardTree details.dashboardTreeDir'));
-    const visibleLeaves = new Set();
-    for (const leaf of leaves) {
-        const matches = needle === '' || leaf.textContent.toLowerCase().includes(needle);
-        leaf.hidden = !matches;
-        if (matches) {
-            visibleLeaves.add(leaf);
-            if (needle !== '') {
-                leaf.open = true;
-            }
-        }
-    }
-    for (const directory of directories) {
-        const holdsVisibleLeaf = Array.from(visibleLeaves).some((leaf) => directory.contains(leaf));
-        directory.hidden = !holdsVisibleLeaf;
-        if (holdsVisibleLeaf && needle !== '') {
-            directory.open = true;
-        }
-    }
-    if (treeFilterNote) {
-        treeFilterNote.hidden = needle === '';
-        if (needle !== '') {
-            treeFilterNote.textContent = visibleLeaves.size > 0
-                ? `${visibleLeaves.size} of ${leaves.length} descriptions match.`
-                : 'No descriptions match.';
-        }
-    }
-}
-
 const fileEdits = Array.from(document.querySelectorAll('.dashboardFileEdit'));
 
 for (const edit of fileEdits) {
@@ -302,7 +251,7 @@ if (mindmap) {
             if (Date.now() - lastGoalDragAt < 400) {
                 return;
             }
-            openGoalInProjectTree(node.dataset.path);
+            openGoalDetail(node.dataset.path);
         });
     }
 
@@ -325,34 +274,81 @@ if (mindmap) {
         form.submit();
     }
 
-    function openGoalInProjectTree(path) {
-        if (treeFilter) {
-            treeFilter.value = '';
-            applyTreeFilter('');
+    const goalDetailsScript = document.getElementById('dashboardMindmapDetails');
+    const goalDetails = goalDetailsScript !== null
+        ? JSON.parse(goalDetailsScript.textContent)
+        : {};
+    const goalDetail = document.getElementById('dashboardGoalDetail');
+
+    function openGoalDetail(path) {
+        const detail = goalDetails[path];
+        if (detail === undefined) {
+            return;
         }
-        navigateTo('project');
+        for (const node of mindmapNodes) {
+            node.classList.toggle('dashboardMindmapSelected', node.dataset.path === path);
+        }
+        goalDetail.querySelector('.dashboardGoalDetailPlaceholder').hidden = true;
+        const body = goalDetail.querySelector('.dashboardGoalDetailBody');
+        body.hidden = false;
+        fillGoalBreadcrumbs(path);
+        goalDetail.querySelector('.dashboardGoalDetailName').textContent = detail.name;
+        const state = goalDetail.querySelector('.dashboardGoalDetailState');
+        state.hidden = detail.state === 'planned';
+        state.textContent = detail.state === 'done' ? 'Completed' : 'In progress';
+        goalDetail.querySelector('.dashboardGoalDetailProse').textContent = detail.prose;
+        const missing = goalDetail.querySelector('.dashboardGoalDetailMissing');
+        const editForm = goalDetail.querySelector('.dashboardFileForm');
+        const editDisclosure = editForm.querySelector('.dashboardFileEdit');
+        missing.hidden = detail.descriptionPath !== null;
+        editForm.hidden = detail.descriptionPath === null;
+        editDisclosure.open = false;
+        editForm.querySelector('input[name="path"]').value = detail.descriptionPath;
+        editForm.querySelector('textarea[name="content"]').value = detail.content;
+        const selectedNode = nodeByPath.get(path);
+        if (selectedNode !== undefined) {
+            selectedNode.scrollIntoView({ block: 'center' });
+        }
+    }
+
+    function fillGoalBreadcrumbs(path) {
+        const breadcrumbs = goalDetail.querySelector('.dashboardBreadcrumbs');
+        breadcrumbs.textContent = '';
         const segments = path.split('/');
-        for (let depth = 1; depth <= segments.length; depth += 1) {
-            openTreeElement(segments.slice(0, depth).join('/'));
-        }
-        openTreeElement(`${path}/description.txt`);
-        const target = treeElement(`${path}/description.txt`) || treeElement(path);
-        if (target) {
-            target.scrollIntoView({ block: 'center' });
-            target.classList.add('dashboardTreeFlash');
-            setTimeout(() => target.classList.remove('dashboardTreeFlash'), 1800);
+        for (let depth = 0; depth < segments.length; depth += 1) {
+            if (depth > 0) {
+                const separator = document.createElement('span');
+                separator.className = 'dashboardBreadcrumbSeparator';
+                separator.textContent = '›';
+                breadcrumbs.appendChild(separator);
+            }
+            const segmentPath = segments.slice(0, depth + 1).join('/');
+            const isGoalHere = segmentPath === path;
+            const isKnownGoal = goalDetails[segmentPath] !== undefined;
+            if (depth === 0 || isGoalHere || !isKnownGoal) {
+                const label = document.createElement('span');
+                label.className = 'dashboardBreadcrumb';
+                label.textContent = segments[depth];
+                breadcrumbs.appendChild(label);
+            } else {
+                const jump = document.createElement('button');
+                jump.type = 'button';
+                jump.className = 'dashboardBreadcrumb dashboardBreadcrumbJump';
+                jump.textContent = segments[depth];
+                jump.addEventListener('click', () => openGoalDetail(segmentPath));
+                breadcrumbs.appendChild(jump);
+            }
         }
     }
 
-    function openTreeElement(elementPath) {
-        const element = treeElement(elementPath);
-        if (element) {
-            element.open = true;
+    const savedDescriptionPath = new URLSearchParams(location.search).get('saved') || '';
+    if (savedDescriptionPath !== '') {
+        for (const [path, detail] of Object.entries(goalDetails)) {
+            if (detail.descriptionPath === savedDescriptionPath) {
+                openGoalDetail(path);
+                break;
+            }
         }
-    }
-
-    function treeElement(elementPath) {
-        return document.querySelector(`.dashboardTree details[data-path="${CSS.escape(elementPath)}"]`);
     }
 
     if (sections.some((section) => section.id === 'mindmap' && section.classList.contains('active'))) {

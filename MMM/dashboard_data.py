@@ -1,7 +1,7 @@
-"""Gathers every artefact the orchestration dashboard shows: the roadmap
-and done descriptions as one project tree, the rules, the repo's context
-files, the agent definitions, and the OpenCode sessions this machine has
-recorded for the repository.
+"""Gathers every artefact the orchestration dashboard shows: the planning
+mindmap of roadmap goals and the completed subgoals of work-in-progress
+goals, the rules, the repo's context files, the agent definitions, and
+the OpenCode sessions this machine has recorded for the repository.
 
 Every read and every write resolve against the working repository that
 settings.WORKING_REPO names, so a deployment can report on the canonical
@@ -115,15 +115,16 @@ def save_goal_order(relative_path, order_text):
 
 def displayed_files():
     """Every repository file the dashboard displays as an editable
-    artefact, each mapped to the section that shows it: the project
-    tree's description entries, the memory-ladder files, the rules, the
+    artefact, each mapped to the section that shows it: the mindmap
+    goals' description files, the memory-ladder files, the rules, the
     context files, and the agent definitions. OpenCode session data is
     this machine's local storage, not a repository file, so it stays out
     and read-only. This mapping is the save flow's allowlist: only its
     keys can be written."""
     files = {}
-    for root in project_tree()["roots"]:
-        _collect_tree_files(root, files)
+    for detail in mindmap()["details"].values():
+        if detail["descriptionPath"] is not None:
+            files[detail["descriptionPath"]] = "mindmap"
     for entry in memory_files():
         files[entry["path"]] = "memory"
     for entry in rules_files():
@@ -162,42 +163,39 @@ def opencode_db_path():
     return Path.home() / ".local/share/opencode/opencode.db"
 
 
-def project_tree():
-    """The roadmap and done description entries as one directory tree:
-    every source root holds its own description first, then one nested
-    node per subdirectory that carries descriptions. Every directory and
-    entry keeps its repository-relative path, so directories sharing a
-    name under different roots stay distinguishable."""
-    repo = working_repo()
-    roots = [_tree_dir_node(repo / source, repo) for source in PROJECT_SOURCES]
-    return {
-        "roots": roots,
-        "entryCount": sum(root["entryCount"] for root in roots),
-    }
-
-
 def mindmap():
-    """The roadmap and done goals as one mindmap: one root per source,
-    then one node per goal description, each node's children in the
-    priority order the subgoal lines in the node's own description.txt
-    give them — a child the description does not list follows the
-    listed ones, in name order. Every node carries its descendant
-    count; its size, that count unless the description's valid
-    standalone 'size: N' line overrides it; the color its priority
-    position paints it; and whether the user can drag it into a new
-    saved order, which a level-1 goal description's own list makes
-    possible. One edge joins every parent and child. Every node keeps
-    its repository-relative path — the same path the project tree's
-    detail elements carry, so a selected node opens its goal there."""
+    """The planning mindmap: one top-level node per level-1 roadmap area,
+    then one node per goal description beneath it, each node's children
+    in the priority order the subgoal lines in the node's own
+    description.txt give them — a child the description does not list
+    follows the listed ones, in name order. A goal that also exists
+    under done/ is work in progress, and the goals delivered beneath its
+    done counterpart — directories there that no roadmap goal of the
+    same name covers — hang beneath it as completed subgoals, so the map
+    shows the roadmap together with the finished pieces of the goals
+    being worked on, and never a roadmap/ or done/ root node. Every node
+    carries its repository-relative path, the description the mindmap's
+    sidebar shows, its state, and its descendant count; its size, that
+    count unless the description's valid standalone 'size: N' line
+    overrides it; the color its priority position paints it; and whether
+    the user can drag it into a new saved order, which a level-1 goal
+    description's own list makes possible. One edge joins every parent
+    and child."""
     repo = working_repo()
     edges = []
     roots = []
-    goal_count = 0
-    for source in PROJECT_SOURCES:
-        root = _mindmap_node(repo / source, repo, edges, depth=0)
-        roots.append(root)
-        goal_count += root["descendantCount"]
-    return {"roots": roots, "edges": edges, "goalCount": goal_count}
+    details = {}
+    roadmap_root = repo / "roadmap"
+    if roadmap_root.is_dir():
+        for area_dir in sorted(roadmap_root.iterdir()):
+            if area_dir.is_dir():
+                roots.append(_mindmap_node(area_dir, repo, edges, details))
+    return {
+        "roots": roots,
+        "edges": edges,
+        "details": details,
+        "goalCount": len(details),
+    }
 
 
 def memory_files():
@@ -326,49 +324,6 @@ def session_history(session_id):
         "session": _session_brief(session_row, len(message_rows)),
         "messages": [_history_message(mtype, data) for mtype, data in message_rows],
     }
-
-
-def _tree_dir_node(dir_path, repo):
-    """One directory of the project tree: its own description entry first,
-    then the subdirectories that carry descriptions, and how many
-    descriptions the directory holds in total — a missing directory
-    renders as the same empty node."""
-    node = {
-        "name": dir_path.name,
-        "path": dir_path.relative_to(repo).as_posix(),
-        "entries": [],
-        "subdirs": [],
-    }
-    description = dir_path / "description.txt"
-    if description.exists():
-        content = description.read_text()
-        node["entries"].append(
-            {
-                "name": description.name,
-                "path": description.relative_to(repo).as_posix(),
-                "content": content,
-                "prose": _description_prose(content),
-            }
-        )
-    if dir_path.exists():
-        for child_path in sorted(dir_path.iterdir()):
-            if child_path.is_dir():
-                subdir = _tree_dir_node(child_path, repo)
-                if subdir["entries"] or subdir["subdirs"]:
-                    node["subdirs"].append(subdir)
-    node["entryCount"] = len(node["entries"]) + sum(
-        subdir["entryCount"] for subdir in node["subdirs"]
-    )
-    return node
-
-
-def _collect_tree_files(node, files):
-    """The description files one project-tree node displays, mapped to the
-    section that shows them."""
-    for entry in node["entries"]:
-        files[entry["path"]] = "project"
-    for subdir in node["subdirs"]:
-        _collect_tree_files(subdir, files)
 
 
 def _read_description(goal_dir):
@@ -504,17 +459,28 @@ def _mindmap_child_by_name(child_paths):
     return children
 
 
-def _mindmap_node(goal_dir, repo, edges, depth):
+def _mindmap_node(goal_dir, repo, edges, details, completed=False):
     """One mindmap node with its whole subtree: the goal directory's own
     description read once, its children built in priority order — the
     ones the description's subgoal lines list first, in line order,
     carrying their priority position's color and, under a level-1 goal
     with a list to save into, the drag that reorders them, then the
-    unlisted ones in name order — the node's descendant count, its size
-    (that count, or the description's valid 'size: N' override), and
-    one edge per child. A source root (depth 0) is no goal: it carries
-    no size, no color, and no priority."""
+    unlisted ones in name order — and, for a roadmap goal that also
+    exists under done/, the completed subgoals delivered beneath its
+    done counterpart, in name order, after its roadmap goals. The node
+    carries its state — completed for a delivered subgoal and its
+    subtree, in progress for a roadmap goal with a done counterpart,
+    planned for any other — and the description the mindmap's sidebar
+    shows, recorded once in the flat details map; its size is its
+    descendant count unless the description's valid 'size: N' line
+    overrides it, and one edge joins it with every child."""
     content = _read_description(goal_dir)
+    description_file = goal_dir / "description.txt"
+    description_path = (
+        description_file.relative_to(repo).as_posix()
+        if description_file.is_file()
+        else None
+    )
     node = {
         "name": goal_dir.name,
         "path": goal_dir.relative_to(repo).as_posix(),
@@ -526,32 +492,73 @@ def _mindmap_node(goal_dir, repo, edges, depth):
         "color": None,
         "orderable": False,
         "orderPath": None,
+        "state": "done" if completed else _goal_state(goal_dir, repo),
+        "descriptionPath": description_path,
+    }
+    details[node["path"]] = {
+        "name": node["name"],
+        "state": node["state"],
+        "descriptionPath": description_path,
+        "prose": _description_prose(content),
+        "content": content,
     }
     child_dirs = _mindmap_child_dirs(goal_dir)
     child_by_name = _mindmap_child_by_name(child_dirs)
     entry_slots = _goal_entry_line_slots(content.splitlines(keepends=True), child_by_name)
     listed_paths = {child_by_name[name] for _, name in entry_slots}
-    parent_is_level_1 = len(node["path"].split("/")) == 2
+    parent_is_level_1 = node["path"].startswith("roadmap/") and len(node["path"].split("/")) == 2
     for priority, (_, name) in enumerate(entry_slots):
-        child = _mindmap_node(child_by_name[name], repo, edges, depth + 1)
+        child = _mindmap_node(child_by_name[name], repo, edges, details)
         child["priority"] = priority
         child["color"] = _priority_color(priority, len(entry_slots))
         if parent_is_level_1 and len(entry_slots) >= 2:
             child["orderable"] = True
-            child["orderPath"] = (goal_dir / "description.txt").relative_to(repo).as_posix()
+            child["orderPath"] = description_path
         node["children"].append(child)
         node["descendantCount"] += 1 + child["descendantCount"]
         edges.append({"parent": node["path"], "child": child["path"]})
     for unlisted_dir in sorted(path for path in child_dirs if path not in listed_paths):
-        child = _mindmap_node(unlisted_dir, repo, edges, depth + 1)
+        child = _mindmap_node(unlisted_dir, repo, edges, details)
         node["children"].append(child)
         node["descendantCount"] += 1 + child["descendantCount"]
         edges.append({"parent": node["path"], "child": child["path"]})
-    if depth > 0:
-        annotation = _size_annotation(content)
-        node["size"] = annotation if annotation is not None else node["descendantCount"]
-        node["scale"] = _node_scale(node["size"])
+    done_counterpart = _done_counterpart(goal_dir, repo)
+    if done_counterpart is not None:
+        attached_names = {child["name"] for child in node["children"]}
+        for delivered_dir in _mindmap_child_dirs(done_counterpart):
+            if delivered_dir.name in attached_names:
+                continue
+            child = _mindmap_node(delivered_dir, repo, edges, details, completed=True)
+            node["children"].append(child)
+            node["descendantCount"] += 1 + child["descendantCount"]
+            edges.append({"parent": node["path"], "child": child["path"]})
+    annotation = _size_annotation(content)
+    node["size"] = annotation if annotation is not None else node["descendantCount"]
+    node["scale"] = _node_scale(node["size"])
     return node
+
+
+def _goal_state(goal_dir, repo):
+    """The planning state of a roadmap goal: in progress when its done
+    counterpart exists — the repository's convention that a goal
+    delivered but not yet accepted keeps directories under both roots —
+    and planned otherwise."""
+    if _done_counterpart(goal_dir, repo) is not None:
+        return "wip"
+    return "planned"
+
+
+def _done_counterpart(goal_dir, repo):
+    """The directory under done/ that mirrors one roadmap goal — the same
+    relative path — or None when the goal has no done counterpart; a
+    directory reached through done/ has none itself, so a delivered
+    subgoal never attaches its own delivered subtree twice."""
+    if not goal_dir.is_relative_to(repo / "roadmap"):
+        return None
+    counterpart = repo / "done" / goal_dir.relative_to(repo / "roadmap")
+    if counterpart.is_dir():
+        return counterpart
+    return None
 
 
 def _priority_color(priority, listed_count):

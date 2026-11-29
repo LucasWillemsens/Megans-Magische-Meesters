@@ -163,74 +163,6 @@ body.dashboardTabsEnabled .dashboardSection.active {
     font-family: ui-monospace, monospace;
 }
 
-.dashboardTreeControls {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-    margin: 0.5rem 0 0.75rem 0;
-}
-
-.dashboardTreeControls button {
-    padding: 0.35rem 0.75rem;
-    border: 1px solid var(--dashboard-border);
-    border-radius: 6px;
-    background: var(--dashboard-accent-soft);
-    font: inherit;
-    cursor: pointer;
-}
-
-.dashboardTreeControls button:hover {
-    background: var(--dashboard-accent);
-    color: #ffffff;
-}
-
-.dashboardTreeFilter {
-    flex: 1;
-    min-width: 12rem;
-    padding: 0.35rem 0.6rem;
-    border: 1px solid var(--dashboard-border);
-    border-radius: 6px;
-    font: inherit;
-}
-
-.dashboardTreeFilterNote {
-    margin: -0.35rem 0 0.75rem 0;
-    color: var(--dashboard-muted);
-}
-
-.dashboardTreeDir {
-    background: var(--dashboard-panel);
-    border: 1px solid var(--dashboard-border);
-    border-radius: 6px;
-    margin-bottom: 0.5rem;
-}
-
-.dashboardTreeDir > summary {
-    padding: 0.5rem 0.75rem;
-    cursor: pointer;
-    overflow-wrap: anywhere;
-}
-
-.dashboardTreeRoot > summary {
-    font-weight: 700;
-    background: var(--dashboard-roadmap-tint);
-}
-
-.dashboardTreeRoot[data-path='done'] > summary {
-    background: var(--dashboard-done-tint);
-}
-
-.dashboardTreeCount {
-    margin-left: 0.5rem;
-    font-size: 0.8rem;
-    font-weight: 400;
-    color: var(--dashboard-muted);
-}
-
-.dashboardTreeChildren {
-    padding: 0.5rem 0.75rem 0 1.25rem;
-}
-
 .dashboardTreePath {
     margin: 0;
     padding: 0.5rem 0.75rem 0 0.75rem;
@@ -240,9 +172,18 @@ body.dashboardTabsEnabled .dashboardSection.active {
     overflow-wrap: anywhere;
 }
 
+.dashboardMindmapLayout {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: stretch;
+    gap: 0.9rem;
+    margin-top: 1rem;
+}
+
 .dashboardMindmap {
     position: relative;
-    margin-top: 1rem;
+    flex: 1;
+    min-width: 18rem;
     padding: 0.75rem;
     border: 1px solid var(--dashboard-border);
     border-radius: 6px;
@@ -297,15 +238,27 @@ body.dashboardTabsEnabled .dashboardSection.active {
     cursor: grabbing;
 }
 
+.dashboardMindmapNode[data-state="wip"] {
+    border-color: var(--dashboard-accent);
+    border-style: solid;
+}
+
+.dashboardMindmapNode[data-state="done"] {
+    background: var(--dashboard-done-tint);
+    color: var(--dashboard-accent);
+    opacity: 0.85;
+}
+
+.dashboardMindmapSelected {
+    outline: 3px solid var(--dashboard-accent);
+    outline-offset: 1px;
+}
+
 .dashboardMindmapRoot {
     border-color: var(--dashboard-accent);
     background: var(--dashboard-roadmap-tint);
     color: var(--dashboard-accent);
-    font-size: 1.05rem;
-}
-
-.dashboardMindmapRoot[data-path='done'] {
-    background: var(--dashboard-done-tint);
+    font-size: calc(1.05rem * var(--node-scale, 1));
 }
 
 .dashboardMindmapEmpty {
@@ -315,18 +268,79 @@ body.dashboardTabsEnabled .dashboardSection.active {
     opacity: 0.75;
 }
 
-@keyframes dashboardTreeFlash {
-    from {
-        box-shadow: 0 0 0 3px var(--dashboard-accent);
-    }
-    to {
-        box-shadow: 0 0 0 3px transparent;
-    }
+.dashboardGoalDetail {
+    flex-basis: 24rem;
+    flex-grow: 0;
+    align-self: flex-start;
+    position: sticky;
+    top: 1rem;
+    background: var(--dashboard-panel);
+    border: 1px solid var(--dashboard-border);
+    border-radius: 6px;
+    padding: 0.9rem 1rem;
+    max-height: calc(100vh - 2.5rem);
+    overflow-y: auto;
 }
 
-.dashboardTreeFlash {
-    animation: dashboardTreeFlash 1.8s ease-out;
-    border-radius: 6px;
+.dashboardGoalDetailPlaceholder {
+    margin: 0;
+    color: var(--dashboard-muted);
+}
+
+.dashboardBreadcrumbs {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.3rem;
+    margin-bottom: 0.4rem;
+    font-size: 0.8rem;
+    color: var(--dashboard-muted);
+    font-family: ui-monospace, monospace;
+    overflow-wrap: anywhere;
+}
+
+.dashboardBreadcrumb {
+    font: inherit;
+    color: inherit;
+}
+
+button.dashboardBreadcrumbJump {
+    border: none;
+    padding: 0;
+    background: transparent;
+    color: var(--dashboard-accent);
+    font: inherit;
+    text-decoration: underline;
+    cursor: pointer;
+}
+
+.dashboardBreadcrumbSeparator {
+    color: var(--dashboard-muted);
+}
+
+.dashboardGoalDetailName {
+    margin: 0 0 0.3rem 0;
+    color: var(--dashboard-accent);
+    overflow-wrap: anywhere;
+}
+
+.dashboardGoalDetailState {
+    margin: 0 0 0.5rem 0;
+    font-size: 0.75rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--dashboard-muted);
+}
+
+.dashboardGoalDetail .dashboardItemContent {
+    max-height: 20rem;
+}
+
+.dashboardGoalDetailMissing {
+    margin: 0.4rem 0 0 0;
+    color: var(--dashboard-muted);
+    font-style: italic;
 }
 
 .dashboardTableWrap {

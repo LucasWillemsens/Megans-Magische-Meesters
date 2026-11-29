@@ -15100,34 +15100,6 @@ class SessionCookieHostScopeTests(TestCase):
         self.assertTrue(session_cookie.value)
 
 
-class _DashboardTreeNesting(HTMLParser):
-    """Walks the rendered dashboard and records, for every <details> that
-    carries a data-path, the data-path of the <details> it is nested in —
-    so the project tree's hierarchy is asserted as rendered structure."""
-
-    def __init__(self):
-        super().__init__(convert_charrefs=True)
-        self.open_paths = []
-        self.parent_by_path = {}
-
-    def handle_starttag(self, tag, attrs):
-        if tag != 'details':
-            return
-        path = dict(attrs).get('data-path')
-        if path is None:
-            self.open_paths.append(None)
-            return
-        self.parent_by_path[path] = next(
-            (open_path for open_path in reversed(self.open_paths) if open_path is not None),
-            None,
-        )
-        self.open_paths.append(path)
-
-    def handle_endtag(self, tag):
-        if tag == 'details' and self.open_paths:
-            self.open_paths.pop()
-
-
 class _DashboardCandidateLists(HTMLParser):
     """Walks the rendered dashboard and records, for every candidate file
     block, the candidates.md path it edits, the section it renders in,
@@ -15193,7 +15165,9 @@ class _DashboardFileForms(HTMLParser):
     """Walks the rendered dashboard and records, for every per-file edit
     form, the file path from its hidden input and the textarea content it
     would save — so every displayed file being editable is asserted as
-    rendered structure."""
+    rendered structure. A form whose path input is still empty — the
+    mindmap sidebar's editor shell, filled when a goal is selected — is
+    no per-file form yet and is not recorded."""
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
@@ -15206,8 +15180,10 @@ class _DashboardFileForms(HTMLParser):
         if tag == 'form' and 'dashboardFileForm' in (attributes.get('class') or '').split():
             self._form = {}
         elif self._form is not None and tag == 'input' and attributes.get('name') == 'path':
-            self._form['path'] = attributes.get('value')
-            self.forms[self._form['path']] = self._form
+            path = attributes.get('value')
+            if path:
+                self._form['path'] = path
+                self.forms[path] = self._form
         elif self._form is not None and tag == 'textarea':
             self._content_chars = []
 
@@ -15232,15 +15208,14 @@ def _mindmap_style_value(style, name):
 class _DashboardMindmap(HTMLParser):
     """Walks the rendered dashboard and records, for every mindmap node,
     its path with the parent node's path, its document position among
-    the map's nodes, the size and descendant count it carries, the
-    priority color and node scale in its style, the description file a
-    drag of it saves, and the section it renders in — and, for every
-    project-tree item, the description prose it shows — so the mindmap's
-    structure is asserted as rendered structure: every goal a node
-    beneath its parent, joined by a matching edge element, sized by its
-    goal's descendant count or its description's annotation, colored by
-    its priority position, and a valid size annotation never reading as
-    prose."""
+    the map's nodes, its planning state, the size and descendant count
+    it carries, the priority color and node scale in its style, and the
+    description file a drag of it saves — so the mindmap's structure is
+    asserted as rendered structure: every goal a node beneath its
+    parent, joined by a matching edge element, the roadmap areas the
+    top-level nodes, completed subgoals hanging beneath the goal being
+    worked on, sized by its goal's descendant count or its description's
+    annotation, and colored by its priority position."""
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
@@ -15248,12 +15223,9 @@ class _DashboardMindmap(HTMLParser):
         self.roots = set()
         self.edges = set()
         self.formAction = None
-        self.treeProse = {}
         self._section = None
         self._node_stack = []
         self._counter = 0
-        self._details_path = None
-        self._pre_chars = None
 
     def handle_starttag(self, tag, attrs):
         attributes = dict(attrs)
@@ -15262,10 +15234,6 @@ class _DashboardMindmap(HTMLParser):
             self._section = attributes.get("id")
         elif tag == "form" and "dashboardMindmapForm" in classes:
             self.formAction = attributes.get("action")
-        elif tag == "details":
-            self._details_path = attributes.get("data-path")
-        elif tag == "pre" and "dashboardItemContent" in classes:
-            self._pre_chars = []
         elif tag == "div":
             if "dashboardMindmapNode" in classes:
                 path = attributes.get("data-path")
@@ -15277,6 +15245,7 @@ class _DashboardMindmap(HTMLParser):
                         None,
                     ),
                     "index": self._counter,
+                    "state": attributes.get("data-state"),
                     "size": attributes.get("data-size"),
                     "descendants": attributes.get("data-descendants"),
                     "orderPath": attributes.get("data-order-path"),
@@ -15292,18 +15261,39 @@ class _DashboardMindmap(HTMLParser):
         elif tag == "path" and "dashboardMindmapEdge" in classes:
             self.edges.add((attributes.get("data-parent"), attributes.get("data-child")))
 
-    def handle_data(self, data):
-        if self._pre_chars is not None:
-            self._pre_chars.append(data)
-
     def handle_endtag(self, tag):
         if tag == "div" and self._node_stack:
             self._node_stack.pop()
-        elif tag == "pre" and self._pre_chars is not None:
-            self.treeProse[self._details_path] = "".join(self._pre_chars)
-            self._pre_chars = None
         elif tag == "section":
             self._section = None
+
+
+class _DashboardMindmapDetails(HTMLParser):
+    """Reads the JSON payload the mindmap section ships to the browser:
+    for every goal node its name, its planning state, the description
+    file its edit form saves, the prose the sidebar shows, and the raw
+    description content — so the per-goal data behind the sidebar is
+    asserted as what the page actually serves, a valid size annotation
+    never reading as prose and the raw file still saving whole."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.details = {}
+        self._in_details_script = False
+        self._script_chars = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "script" and dict(attrs).get("id") == "dashboardMindmapDetails":
+            self._in_details_script = True
+
+    def handle_data(self, data):
+        if self._in_details_script:
+            self._script_chars.append(data)
+
+    def handle_endtag(self, tag):
+        if tag == "script" and self._in_details_script:
+            self.details = json.loads("".join(self._script_chars))
+            self._in_details_script = False
 
 
 class _DashboardSections(HTMLParser):
@@ -15553,7 +15543,7 @@ class _BrowserDom:
 _MINDMAP_DOM_STUB_JS = r"""
 // A minimal DOM built from the browser-parsed page, enough for the real
 // dashboard.js to collect the mindmap, lay it out, drag its goals, save
-// their order, and filter the project tree.
+// their order, and open a selected goal in the detail sidebar.
 const HARNESS_GOAL_ORDER_URL = '__GOAL_ORDER_URL__';
 const DOM = __DOM_JSON__;
 
@@ -15817,6 +15807,7 @@ const document = {
     querySelector: (selector) => documentRoot.querySelectorAll(selector)[0] || null,
     getElementById: (elementId) =>
         descendantsInOrder(documentRoot).find((element) => element.id === elementId) || null,
+    createElement: (tag) => new FakeElement(tag),
 };
 document.body = descendantsInOrder(documentRoot).find((element) => element.tagName === 'BODY');
 
@@ -15824,10 +15815,29 @@ const window = {
     addEventListener() {},
     __formSubmissions: [],
 };
-const location = { hash: '#mindmap' };
+const location = {
+    hash: '#mindmap',
+    search: '?saved=__SAVED_DESCRIPTION_PATH__',
+};
 const history = { replaceState() {} };
 const CSS = { escape: (value) => value };
 const setTimeout = () => 0;
+
+class URLSearchParams {
+    constructor(query) {
+        this.pairs = [];
+        for (const pair of String(query || '').replace(/^\?/, '').split('&')) {
+            if (!pair) continue;
+            const [key, ...rest] = pair.split('=');
+            this.pairs.push([decodeURIComponent(key), decodeURIComponent(rest.join('='))]);
+        }
+    }
+
+    get(name) {
+        const pair = this.pairs.find(([key]) => key === name);
+        return pair === undefined ? null : pair[1];
+    }
+}
 
 const fireElement = (element, type, event) => {
     for (const handler of element.handlers[type] || []) {
@@ -15845,7 +15855,7 @@ const assert = (condition, message) => {
 };
 
 const allNodes = document.querySelectorAll('.dashboardMindmapNode');
-assert(allNodes.length >= 10, 'the mindmap renders its goals as nodes');
+assert(allNodes.length >= 9, 'the mindmap renders its goals as nodes');
 for (const node of allNodes) {
     assert(node.style.position === 'absolute',
         'opening the page on #mindmap lays every node out: ' + node.dataset.path);
@@ -15891,45 +15901,71 @@ for (const [parentPath, children] of childrenByParent) {
         'a parent sits between its first and last child: ' + parentPath);
 }
 
-const filterBox = document.querySelector('.dashboardTreeFilter');
-assert(filterBox !== null, 'the project tree offers a filter');
-const leaves = document.querySelectorAll('.dashboardTree details.dashboardTreeLeaf');
-assert(leaves.length >= 5, 'the project tree renders its descriptions');
-filterBox.value = 'leaf goal';
-fireElement(filterBox, 'input');
-const matchingLeaves = leaves.filter((leaf) => !leaf.hidden);
-assert(matchingLeaves.length === 1, 'the filter keeps only the matching description');
-const note = document.querySelector('.dashboardTreeFilterNote');
-assert(note.textContent === `1 of ${leaves.length} descriptions match.`,
-    'the filter reports how many descriptions match');
-assert(matchingLeaves[0].open, 'the matching description is opened');
-const assertAncestorsRevealed = (leaf) => {
-    for (let ancestor = leaf.parentNode; ancestor !== null; ancestor = ancestor.parentNode) {
-        if (ancestor.classList.contains('dashboardTreeDir')) {
-            assert(!ancestor.hidden && ancestor.open, 'every area of a revealed goal stays visible and open');
-        }
-    }
-};
-assertAncestorsRevealed(matchingLeaves[0]);
-filterBox.value = 'no such description anywhere';
-fireElement(filterBox, 'input');
-assert(leaves.every((leaf) => leaf.hidden), 'a query without matches hides every description');
-assert(note.textContent === 'No descriptions match.', 'a query without matches says so');
-filterBox.value = '';
-fireElement(filterBox, 'input');
-assert(leaves.every((leaf) => !leaf.hidden), 'clearing the filter shows every description again');
-assert(note.hidden, 'clearing the filter hides the count note');
+// The page opens with a saved description in the URL — the redirect every
+// description save lands on — so the sidebar must already show that goal.
+const placeholder = document.querySelector('.dashboardGoalDetailPlaceholder');
+const detailBody = document.querySelector('.dashboardGoalDetailBody');
+const detailName = document.querySelector('.dashboardGoalDetailName');
+const detailState = document.querySelector('.dashboardGoalDetailState');
+const detailProse = document.querySelector('.dashboardGoalDetailProse');
+const breadcrumbs = document.querySelector('.dashboardBreadcrumbs');
+const editForm = document.querySelector('.dashboardGoalDetail .dashboardFileForm');
+const breadcrumbTexts = () => Array.from(breadcrumbs.children).map((element) => element.textContent);
+assert(!detailBody.hidden && placeholder.hidden, 'a saved description re-opens its goal in the sidebar');
+assert(detailName.textContent === 'roadmap-done-mindmap', 'the re-opened goal is the saved one');
+assert(breadcrumbTexts().join('|') === 'roadmap|›|dashboard-usability|›|roadmap-done-mindmap',
+    'the sidebar breadcrumbs identify the goal by its repository-relative path');
+assert(detailState.hidden, 'a planned goal carries no state tag');
+assert(detailProse.textContent === 'Probe: planned mindmap goal.\n\nsize: 3\nsize: 5\n',
+    'the sidebar shows the saved goal\'s prose');
+assert(!editForm.hidden, 'an existing description keeps its edit form');
+assert(editForm.querySelector('input[name="path"]').value
+        === 'roadmap/dashboard-usability/roadmap-done-mindmap/description.txt',
+    'the edit form saves the goal\'s description file');
+assert(editForm.querySelector('textarea[name="content"]').value
+        === 'Probe: planned mindmap goal.\n\nsize: 3\nsize: 5\n',
+    'the edit form saves the raw description, annotations included');
+assert(allNodes.filter((node) => node.classList.contains('dashboardMindmapSelected')).length === 1,
+    'exactly the re-opened goal is marked selected');
 
-filterBox.value = 'leaf goal';
-fireElement(filterBox, 'input');
-const goalPath = matchingLeaves[0].dataset.path.slice(0, -'/description.txt'.length);
-const goalNode = allNodes.find((node) => node.dataset.path === goalPath);
-assert(goalNode !== undefined, 'the matched goal has a mindmap node');
-fireElement(goalNode, 'click');
-assert(filterBox.value === '', 'selecting a mindmap node clears the filter');
-assert(!matchingLeaves[0].hidden, 'the selected goal is revealed');
-assert(matchingLeaves[0].classList.contains('dashboardTreeFlash'), 'the selected goal is highlighted');
-assertAncestorsRevealed(matchingLeaves[0]);
+// Selecting the completed subgoal of the work-in-progress area.
+const completedNode = allNodes.find(
+    (node) => node.dataset.path === 'done/dashboard-usability/agent-session-history');
+assert(completedNode !== undefined, 'a completed subgoal of a work-in-progress goal renders');
+assert(!completedNode.draggable, 'a delivered subgoal cannot be dragged');
+fireElement(completedNode, 'click');
+assert(detailName.textContent === 'agent-session-history', 'selecting the completed subgoal opens it');
+assert(breadcrumbTexts().join('|') === 'done|›|dashboard-usability|›|agent-session-history',
+    'the completed subgoal\'s breadcrumbs show its repository-relative path');
+assert(!detailState.hidden && detailState.textContent === 'Completed',
+    'a delivered subgoal is marked completed');
+assert(detailProse.textContent === 'Probe: delivered session history.',
+    'the completed subgoal shows the description it was delivered with');
+assert(editForm.querySelector('input[name="path"]').value
+        === 'done/dashboard-usability/agent-session-history/description.txt',
+    'the completed subgoal\'s description stays editable');
+const selectedAfterClick = allNodes.filter((node) => node.classList.contains('dashboardMindmapSelected'));
+assert(selectedAfterClick.length === 1 && selectedAfterClick[0] === completedNode,
+    'the selected node is visibly marked');
+const unrelatedDone = allNodes.find((node) => node.dataset.path.startsWith('done/unrelated'));
+assert(unrelatedDone === undefined, 'a done goal of an area the roadmap no longer tracks never renders');
+
+// Breadcrumbs lead back up the hierarchy: a jump selects the ancestor goal.
+const leafNode = allNodes.find(
+    (node) => node.dataset.path === 'roadmap/dashboard-usability/unified-project-tree/description-paths');
+fireElement(leafNode, 'click');
+assert(detailName.textContent === 'description-paths', 'selecting the leaf goal opens it');
+const ancestorJump = Array.from(breadcrumbs.children).find(
+    (element) => element.tagName === 'BUTTON' && element.textContent === 'unified-project-tree');
+assert(ancestorJump !== undefined, 'an ancestor goal\'s breadcrumb is a jump control');
+fireElement(ancestorJump, 'click');
+assert(detailName.textContent === 'unified-project-tree', 'a breadcrumb jump opens the ancestor goal');
+assert(!detailState.hidden && detailState.textContent === 'In progress',
+    'a goal delivered but not yet accepted is marked in progress');
+const selectedAfterJump = allNodes.filter((node) => node.classList.contains('dashboardMindmapSelected'));
+assert(selectedAfterJump.length === 1
+        && selectedAfterJump[0].dataset.path === 'roadmap/dashboard-usability/unified-project-tree',
+    'the jump moves the selection to the ancestor goal');
 
 const draggable = allNodes.filter((node) => node.draggable);
 assert(draggable.length >= 3, 'the goals an area lists are draggable');
@@ -15978,31 +16014,35 @@ class OrchestrationDashboardEndToEndTests(TestCase):
     among them, and a card whose source has no data says so — then reads
     every section of the working repository the deployment reports on —
     production's is the canonical working repository, so uncommitted work
-    shows there — with roadmap and done descriptions arriving as one
-    tree whose nested entries keep their source-rooted paths, and a
-    working repository without done artefacts still rendering that root
-    empty rather than erroring. The mindmap shows the same goals as one
-    colorful map: every goal a node joined to its parent by an edge, a
-    directory without its own description no node but its goals spliced
-    beneath their nearest goal ancestor, node size the goal's
-    descendant count unless a valid standalone 'size: N' line overrides
-    it — the annotation never shown as prose, and invalid, zero, or
-    duplicate annotations falling back to the descendant count — node
-    color the goal's priority, the order of the subgoal lines in its
-    area's level-1 description.txt, and every node carrying the path
-    that opens its goal in the retained project tree. Dragging a listed
-    goal saves its new order by rewriting only those subgoal lines —
-    each moved whole, every other line preserved, roadmap and done
-    through the same per-area convention, STEERING.md and every other
-    file untouched — and the saved order drives the node colors after
-    reload; a path outside the displayed level-1 descriptions, or an
-    order that does not match the goals it lists, is rejected without
-    writing anything. Every displayed file — tree descriptions,
-    memory files,
-    rules, context files, agent definitions — carries an edit form; the
-    steering tab's save edits that repository's STEERING.md. The memory
-    tab shows the scratchpad, lessons, and candidates files beneath
-    roadmap/ and done/ with their repository paths; the candidate
+    shows there. The planning mindmap shows the roadmap the user plans
+    with: every roadmap area a top-level node with its goals beneath it —
+    never a roadmap/ or done/ root node — a goal that also exists under
+    done/ marked in progress, the goals delivered beneath that goal's
+    done counterpart hanging beneath it as completed subgoals, and a done
+    area the roadmap no longer tracks rendered nowhere; a directory
+    without its own description no node but its goals spliced beneath
+    their nearest goal ancestor. Selecting a node opens its description
+    in the sidebar beside the map with breadcrumbs that identify its
+    repository-relative path and lead back up the hierarchy — the page
+    ships every goal's details as one payload so selection needs no
+    reload — and every displayed description keeps its edit form, so the
+    sidebar saves edits to the description file and re-opens the saved
+    goal, while descriptions the map does not show are rejected as
+    undisplayed. A node's size is its goal's descendant count unless a
+    valid standalone 'size: N' line overrides it — the annotation never
+    shown as prose, invalid, zero, or duplicate annotations falling back
+    to the descendant count — and its color is its priority, the order of
+    the subgoal lines in its area's level-1 description.txt. Dragging a
+    listed goal saves its new order by rewriting only those subgoal
+    lines — each moved whole, every other line preserved, STEERING.md and
+    every other file untouched — and the saved order drives the node
+    colors after reload; a path outside the displayed level-1
+    descriptions, or an order that does not match the goals it lists, is
+    rejected without writing anything. Every displayed file — memory
+    files, rules, context files, agent definitions — carries an edit
+    form; the steering tab's save edits that repository's STEERING.md.
+    The memory tab shows the scratchpad, lessons, and candidates files
+    beneath roadmap/ and done/ with their repository paths; the candidate
     priorities section promotes every candidates.md's rule candidates
     into its own always-visible draggable list, each carrying the path
     of the file whose order it edits, so reordering needs no memory
@@ -16026,38 +16066,38 @@ class OrchestrationDashboardEndToEndTests(TestCase):
     id, and a session with no messages cannot leak or break: the first
     two answer not found, the third renders a clear empty history, and a
     machine with no OpenCode database keeps the dashboard usable with an
-    empty session listing. The mindmap keeps every source state
-    understandable — a repository with only roadmap or only done goals
-    renders the other root as an empty node that says so, and a
-    repository with no goal descriptions at all renders both empty
-    roots, with the landing card saying so too. The mindmap also
-    works in a real browser's document: the served markup builds one
+    empty session listing. A repository with no roadmap goal
+    descriptions renders the mindmap empty with a message that says so,
+    its landing card too, and a repository whose roadmap goals all lost
+    their done counterparts keeps rendering them as planned. The mindmap
+    also works in a real browser's document: the served markup builds one
     labeled, correctly nested node per goal, so nothing is swallowed
     or misplaced; opening the page straight onto the mindmap — the
     view every drag's save lands on — lays the map out with
     positioned nodes, drawn edges, no overlaps, and every parent
-    between its children; the project tree carries a live filter that
-    keeps only matching descriptions opened, says how many match or
-    that none do, and clears when a mindmap node is selected so its
-    goal is revealed and highlighted; and dragging a listed goal
-    visibly moves it, posts its order, and that order round-trips
-    into the area description's subgoal lines, driving the node
-    colors after reload while every other line and STEERING.md stay
-    untouched."""
+    between its children; selecting a node fills the sidebar with its
+    breadcrumbs, description, and edit form, a breadcrumb jump selects
+    the ancestor goal, a saved description re-opens its goal, and
+    dragging a listed goal visibly moves it, posts its order, and that
+    order round-trips into the area description's subgoal lines,
+    driving the node colors after reload while every other line and
+    STEERING.md stay untouched."""
 
     def _scratch_working_repo(self, repo_root):
         """A miniature working repository with one recognizable artefact per
         dashboard section — including the memory ladder's scratchpad,
         lessons, and three candidates.md files: two whose candidate order
-        the journey reorders and one with no candidates yet. Its project
-        tree nests a planned goal inside a roadmap area whose directory
-        name also exists under done/: both areas carry a drag-ordered
-        subgoal list in their level-1 description, the planned goal hides
-        a further leaf and a spliced goal beneath a container without
-        its own description, and the area descriptions exercise every
-        size annotation the mindmap honors, ignores, or strips from
-        prose — standing in for the canonical working repository a
-        production deployment reports on."""
+        the journey reorders and one with no candidates yet. Its planning
+        mindmap exercises every relationship the map renders: a roadmap
+        area that also exists under done/ — work in progress — with one
+        subgoal delivered under it (a done-only directory), one subgoal
+        delivered but not accepted (directories under both roots), a
+        spliced goal beneath a container without its own description,
+        a second area with its own drag-ordered pair, a done area the
+        roadmap no longer tracks, and every size annotation the mindmap
+        honors, ignores, or strips from prose — standing in for the
+        canonical working repository a production deployment reports
+        on."""
         (repo_root / "roadmap" / "dashboard-usability").mkdir(parents=True)
         (repo_root / "roadmap" / "dashboard-usability" / "description.txt").write_text(
             "Probe: freshly designed untracked roadmap area with drag-ordered subgoals.\n\n"
@@ -16079,6 +16119,18 @@ class OrchestrationDashboardEndToEndTests(TestCase):
         (repo_root / "roadmap" / "dashboard-usability" / "roadmap-done-mindmap" / "description.txt").write_text(
             "Probe: planned mindmap goal.\n\nsize: 3\nsize: 5\n"
         )
+        (repo_root / "roadmap" / "second-area").mkdir()
+        (repo_root / "roadmap" / "second-area" / "description.txt").write_text(
+            "Probe: second roadmap area.\n\nSubgoals:\n- [ ] second-leaf\n- [ ] another-leaf\n"
+        )
+        (repo_root / "roadmap" / "second-area" / "second-leaf").mkdir()
+        (repo_root / "roadmap" / "second-area" / "second-leaf" / "description.txt").write_text(
+            "Probe: leaf of the second area."
+        )
+        (repo_root / "roadmap" / "second-area" / "another-leaf").mkdir()
+        (repo_root / "roadmap" / "second-area" / "another-leaf" / "description.txt").write_text(
+            "Probe: another leaf of the second area."
+        )
         (repo_root / "done" / "dashboard-usability").mkdir(parents=True)
         (repo_root / "done" / "dashboard-usability" / "description.txt").write_text(
             "Probe: delivered dashboard usability groundwork.\n\n"
@@ -16094,6 +16146,10 @@ class OrchestrationDashboardEndToEndTests(TestCase):
         (repo_root / "done" / "dashboard-usability" / "agent-session-history" / "description.txt").write_text(
             "Probe: delivered session history."
         )
+        (repo_root / "done" / "unrelated-done-area" / "stray-delivered").mkdir(parents=True)
+        (
+            repo_root / "done" / "unrelated-done-area" / "stray-delivered" / "description.txt"
+        ).write_text("Probe: delivered goal of an area the roadmap no longer tracks.")
         (repo_root / "roadmap" / "dashboard-usability" / "unified-project-tree" / "scratchpad.md").write_text(
             "Probe: scratchpad of the planned goal."
         )
@@ -16312,7 +16368,6 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         page = self.client.get(dashboard_url).content.decode()
                         for section in (
                             "Mindmap",
-                            "Project tree",
                             "Candidate priorities",
                             "Memory",
                             "Rules",
@@ -16322,6 +16377,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             "Steering",
                         ):
                             self.assertIn(section, page)
+                        self.assertNotIn("Project tree", page)
                         overview = _DashboardSections()
                         overview.feed(page)
                         self.assertEqual(
@@ -16338,33 +16394,53 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             any(character.isdigit() for character in "".join(overview.sections["overview"]["text"])),
                             "The landing view stays information-light: no counts in its rendered text.",
                         )
-                        self.assertIn("roadmap/dashboard-usability/description.txt", page)
-                        self.assertIn("Probe: freshly designed untracked roadmap area with drag-ordered subgoals.", page)
-                        self.assertIn("roadmap/dashboard-usability/unified-project-tree/description.txt", page)
-                        self.assertIn("Probe: planned unified project tree.", page)
-                        self.assertIn("done/dashboard-usability/description.txt", page)
-                        self.assertIn("Probe: delivered dashboard usability groundwork.", page)
-                        self.assertIn("Expand all", page)
-
-                        tree_nesting = _DashboardTreeNesting()
-                        tree_nesting.feed(page)
+                        goal_details = _DashboardMindmapDetails()
+                        goal_details.feed(page)
                         self.assertEqual(
-                            tree_nesting.parent_by_path["roadmap/dashboard-usability"],
-                            "roadmap",
+                            set(goal_details.details),
+                            {
+                                "roadmap/dashboard-usability",
+                                "roadmap/dashboard-usability/unified-project-tree",
+                                "roadmap/dashboard-usability/unified-project-tree/description-paths",
+                                "roadmap/dashboard-usability/roadmap-done-mindmap",
+                                "roadmap/dashboard-usability/memory-and-candidate-priorities/candidate-evidence",
+                                "done/dashboard-usability/agent-session-history",
+                                "roadmap/second-area",
+                                "roadmap/second-area/second-leaf",
+                                "roadmap/second-area/another-leaf",
+                            },
+                            "The page ships every mindmap goal's details — the roadmap's goals, the"
+                            " completed subgoal of the work-in-progress area, and no unrelated done goal.",
                         )
                         self.assertEqual(
-                            tree_nesting.parent_by_path["roadmap/dashboard-usability/unified-project-tree"],
-                            "roadmap/dashboard-usability",
+                            goal_details.details["roadmap/dashboard-usability"]["prose"],
+                            "Probe: freshly designed untracked roadmap area with drag-ordered subgoals."
+                            "\n\nSubgoals:\n- [ ] unified-project-tree\n- [ ] roadmap-done-mindmap\n\n",
+                            "A valid size annotation never reads as the goal's prose.",
+                        )
+                        self.assertIn(
+                            "size: 9",
+                            goal_details.details["roadmap/dashboard-usability"]["content"],
+                            "The shipped raw description keeps the annotation for the edit form to save.",
                         )
                         self.assertEqual(
-                            tree_nesting.parent_by_path[
-                                "roadmap/dashboard-usability/unified-project-tree/description.txt"
+                            goal_details.details["roadmap/dashboard-usability/unified-project-tree"]["prose"],
+                            "Probe: planned unified project tree.\n\nsize: 0\n",
+                            "An invalid size annotation stays visible as prose the goal must fix.",
+                        )
+                        self.assertEqual(
+                            goal_details.details["roadmap/dashboard-usability/unified-project-tree"]["state"],
+                            "wip",
+                        )
+                        self.assertEqual(
+                            goal_details.details["done/dashboard-usability/agent-session-history"]["state"],
+                            "done",
+                        )
+                        self.assertEqual(
+                            goal_details.details["done/dashboard-usability/agent-session-history"][
+                                "descriptionPath"
                             ],
-                            "roadmap/dashboard-usability/unified-project-tree",
-                        )
-                        self.assertEqual(
-                            tree_nesting.parent_by_path["done/dashboard-usability/description.txt"],
-                            "done/dashboard-usability",
+                            "done/dashboard-usability/agent-session-history/description.txt",
                         )
                         self.assertIn("Probe: version log of the rules.", page)
                         self.assertIn("Probe: rule from the rules directory.", page)
@@ -16373,6 +16449,11 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         self.assertIn("Probe: agent definition.", page)
                         self.assertIn("Fix the trusted card hover zoom", page)
                         self.assertNotIn("Unrelated other repo session", page)
+                        self.assertNotIn(
+                            "Probe: delivered goal of an area the roadmap no longer tracks.",
+                            page,
+                            "A done goal of an area the roadmap no longer tracks is displayed nowhere.",
+                        )
 
                         self.assertIn("roadmap/dashboard-usability/unified-project-tree/scratchpad.md", page)
                         self.assertIn("Probe: scratchpad of the planned goal.", page)
@@ -16422,14 +16503,6 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         self.assertEqual(
                             set(file_forms.forms),
                             {
-                                "roadmap/dashboard-usability/description.txt",
-                                "roadmap/dashboard-usability/unified-project-tree/description.txt",
-                                "roadmap/dashboard-usability/unified-project-tree/description-paths/description.txt",
-                                "roadmap/dashboard-usability/roadmap-done-mindmap/description.txt",
-                                "roadmap/dashboard-usability/memory-and-candidate-priorities/candidate-evidence/description.txt",
-                                "done/dashboard-usability/description.txt",
-                                "done/dashboard-usability/unified-project-tree/description.txt",
-                                "done/dashboard-usability/agent-session-history/description.txt",
                                 "roadmap/dashboard-usability/unified-project-tree/scratchpad.md",
                                 "roadmap/dashboard-usability/lessons.md",
                                 "roadmap/dashboard-usability/memory-and-candidate-priorities/candidates.md",
@@ -16441,6 +16514,8 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                                 "STEERING.md",
                                 ".opencode/agents/probe-agent.md",
                             },
+                            "The description files render no server-side edit forms — the mindmap's"
+                            " sidebar owns their editing — and every other displayed file keeps one.",
                         )
                         self.assertEqual(
                             file_forms.forms["rules/probe-rule.md"]["content"],
@@ -16579,35 +16654,34 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         self.assertEqual(
                             set(mindmap_view.nodes),
                             {
-                                "roadmap",
-                                "done",
                                 "roadmap/dashboard-usability",
                                 "roadmap/dashboard-usability/unified-project-tree",
                                 "roadmap/dashboard-usability/unified-project-tree/description-paths",
                                 "roadmap/dashboard-usability/roadmap-done-mindmap",
                                 "roadmap/dashboard-usability/memory-and-candidate-priorities/candidate-evidence",
-                                "done/dashboard-usability",
-                                "done/dashboard-usability/unified-project-tree",
                                 "done/dashboard-usability/agent-session-history",
+                                "roadmap/second-area",
+                                "roadmap/second-area/second-leaf",
+                                "roadmap/second-area/another-leaf",
                             },
-                            "Every goal description beneath roadmap/ and done/ is one mindmap node; a directory without its own description is not.",
+                            "The mindmap renders the roadmap's goals and the completed subgoals of"
+                            " work-in-progress goals — never a roadmap/ or done/ root node, and never"
+                            " a done goal of an area the roadmap no longer tracks.",
                         )
-                        self.assertEqual(mindmap_view.roots, {"roadmap", "done"})
+                        self.assertEqual(
+                            mindmap_view.roots,
+                            {"roadmap/dashboard-usability", "roadmap/second-area"},
+                            "The roadmap areas are the map's top-level nodes.",
+                        )
                         for node_path, node in mindmap_view.nodes.items():
                             self.assertEqual(
                                 node["section"],
                                 "mindmap",
                                 "Every mindmap node renders in the mindmap section.",
                             )
-                            self.assertIn(
-                                node_path,
-                                tree_nesting.parent_by_path,
-                                "Every mindmap node's path identifies an element the project tree shows, so selecting the node opens it there.",
-                            )
                         self.assertEqual(
                             mindmap_view.edges,
                             {
-                                ("roadmap", "roadmap/dashboard-usability"),
                                 (
                                     "roadmap/dashboard-usability",
                                     "roadmap/dashboard-usability/unified-project-tree",
@@ -16620,13 +16694,13 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                                     "roadmap/dashboard-usability",
                                     "roadmap/dashboard-usability/memory-and-candidate-priorities/candidate-evidence",
                                 ),
+                                ("roadmap/dashboard-usability", "done/dashboard-usability/agent-session-history"),
                                 (
                                     "roadmap/dashboard-usability/unified-project-tree",
                                     "roadmap/dashboard-usability/unified-project-tree/description-paths",
                                 ),
-                                ("done", "done/dashboard-usability"),
-                                ("done/dashboard-usability", "done/dashboard-usability/unified-project-tree"),
-                                ("done/dashboard-usability", "done/dashboard-usability/agent-session-history"),
+                                ("roadmap/second-area", "roadmap/second-area/second-leaf"),
+                                ("roadmap/second-area", "roadmap/second-area/another-leaf"),
                             },
                             "Every parent and child pair is joined by an edge element.",
                         )
@@ -16642,13 +16716,40 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             "A goal beneath a container without its own description hangs beneath its nearest goal ancestor.",
                         )
                         self.assertEqual(
+                            mindmap_view.nodes["done/dashboard-usability/agent-session-history"]["parent"],
+                            "roadmap/dashboard-usability",
+                            "A completed subgoal hangs beneath the work-in-progress goal it was delivered under.",
+                        )
+                        self.assertEqual(
+                            mindmap_view.nodes["roadmap/dashboard-usability"]["state"],
+                            "wip",
+                            "A goal that also exists under done/ is work in progress.",
+                        )
+                        self.assertEqual(
+                            mindmap_view.nodes["roadmap/dashboard-usability/unified-project-tree"]["state"],
+                            "wip",
+                        )
+                        self.assertEqual(
+                            mindmap_view.nodes["done/dashboard-usability/agent-session-history"]["state"],
+                            "done",
+                            "A goal delivered beneath a work-in-progress goal is completed.",
+                        )
+                        self.assertEqual(
+                            mindmap_view.nodes["roadmap/dashboard-usability/roadmap-done-mindmap"]["state"],
+                            "planned",
+                        )
+                        self.assertEqual(
+                            mindmap_view.nodes["roadmap/second-area"]["state"],
+                            "planned",
+                        )
+                        self.assertEqual(
                             mindmap_view.nodes["roadmap/dashboard-usability"]["size"],
                             "9",
                             "A valid standalone size annotation overrides the descendant count.",
                         )
                         self.assertEqual(
                             mindmap_view.nodes["roadmap/dashboard-usability"]["descendants"],
-                            "4",
+                            "5",
                         )
                         self.assertEqual(
                             mindmap_view.nodes["roadmap/dashboard-usability/unified-project-tree"]["size"],
@@ -16661,7 +16762,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             "Duplicate size annotations fall back to the descendant count.",
                         )
                         self.assertEqual(
-                            mindmap_view.nodes["done/dashboard-usability"]["size"],
+                            mindmap_view.nodes["roadmap/second-area"]["size"],
                             "2",
                             "A goal without an annotation sizes by its descendant count.",
                         )
@@ -16691,28 +16792,30 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                                 mindmap_view.nodes[listed_goal]["orderPath"],
                                 "roadmap/dashboard-usability/description.txt",
                             )
-                        self.assertTrue(
-                            mindmap_view.nodes["done/dashboard-usability/unified-project-tree"]["draggable"],
-                            "The done root orders its goals through the same drag.",
-                        )
-                        self.assertEqual(
-                            mindmap_view.nodes["done/dashboard-usability/unified-project-tree"]["orderPath"],
-                            "done/dashboard-usability/description.txt",
-                        )
-                        self.assertEqual(
-                            mindmap_view.nodes["done/dashboard-usability/unified-project-tree"]["color"],
-                            first_color,
-                            "The first priority position paints the same color under every root.",
-                        )
+                        for listed_goal in (
+                            "roadmap/second-area/second-leaf",
+                            "roadmap/second-area/another-leaf",
+                        ):
+                            self.assertTrue(mindmap_view.nodes[listed_goal]["draggable"])
+                            self.assertEqual(
+                                mindmap_view.nodes[listed_goal]["orderPath"],
+                                "roadmap/second-area/description.txt",
+                            )
+                            self.assertEqual(
+                                mindmap_view.nodes[listed_goal]["color"],
+                                first_color if listed_goal == "roadmap/second-area/second-leaf" else second_color,
+                                "The first priority position paints the same color under every area.",
+                            )
                         for unprioritized in (
                             "roadmap/dashboard-usability/unified-project-tree/description-paths",
                             "roadmap/dashboard-usability/memory-and-candidate-priorities/candidate-evidence",
-                            "roadmap",
-                            "done",
+                            "done/dashboard-usability/agent-session-history",
+                            "roadmap/dashboard-usability",
+                            "roadmap/second-area",
                         ):
                             self.assertIsNone(
                                 mindmap_view.nodes[unprioritized]["color"],
-                                "An unlisted goal and the source roots carry no priority color.",
+                                "An unlisted goal, a completed subgoal, and the area roots carry no priority color.",
                             )
                             self.assertFalse(mindmap_view.nodes[unprioritized]["draggable"])
                         self.assertLess(
@@ -16727,22 +16830,12 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             ]["index"],
                             "An unlisted goal follows the listed ones.",
                         )
-                        self.assertNotIn(
-                            "size: 9",
-                            mindmap_view.treeProse["roadmap/dashboard-usability/description.txt"],
-                            "A valid size annotation never shows as the goal's prose.",
-                        )
-                        self.assertIn(
-                            "size: 9",
-                            file_forms.forms["roadmap/dashboard-usability/description.txt"]["content"],
-                            "The description's edit form keeps saving the raw file, annotation included.",
-                        )
-                        self.assertIn(
-                            "size: 0",
-                            mindmap_view.treeProse[
-                                "roadmap/dashboard-usability/unified-project-tree/description.txt"
-                            ],
-                            "An invalid size annotation stays visible as prose the goal must fix.",
+                        self.assertLess(
+                            mindmap_view.nodes[
+                                "roadmap/dashboard-usability/memory-and-candidate-priorities/candidate-evidence"
+                            ]["index"],
+                            mindmap_view.nodes["done/dashboard-usability/agent-session-history"]["index"],
+                            "A completed subgoal follows the area's roadmap goals.",
                         )
 
                         reordered_goals = self.client.post(
@@ -16801,23 +16894,6 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                                 "roadmap/dashboard-usability/unified-project-tree"
                             ]["color"],
                             second_color,
-                        )
-
-                        reordered_done_goals = self.client.post(
-                            goal_order_url,
-                            {
-                                "path": "done/dashboard-usability/description.txt",
-                                "order": "agent-session-history,unified-project-tree",
-                            },
-                        )
-                        self.assertEqual(reordered_done_goals.status_code, 302)
-                        self.assertEqual(
-                            (working_repo / "done" / "dashboard-usability" / "description.txt").read_text(),
-                            "Probe: delivered dashboard usability groundwork.\n\n"
-                            "Subgoals:\n"
-                            "- [x] agent-session-history\n"
-                            "- [x] unified-project-tree\n",
-                            "The done root persists its goal order through the same level-1 convention.",
                         )
 
                         for rejected_order in (
@@ -16887,6 +16963,94 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         self.assertIn("Probe: rule edited from the dashboard.", reloaded_page)
                         self.assertIn("Saved rules/probe-rule.md", reloaded_page)
 
+                        saved_description = self.client.post(
+                            file_save_url,
+                            {
+                                "path": "roadmap/dashboard-usability/roadmap-done-mindmap/description.txt",
+                                "content": "Probe: planned mindmap goal, edited from the sidebar.\n",
+                            },
+                        )
+                        self.assertEqual(saved_description.status_code, 302)
+                        self.assertEqual(
+                            saved_description["Location"],
+                            dashboard_url
+                            + "?saved=roadmap/dashboard-usability/roadmap-done-mindmap/description.txt"
+                            "#mindmap",
+                            "A description saved from the mindmap's sidebar lands back on the mindmap.",
+                        )
+                        self.assertEqual(
+                            (
+                                working_repo
+                                / "roadmap"
+                                / "dashboard-usability"
+                                / "roadmap-done-mindmap"
+                                / "description.txt"
+                            ).read_text(),
+                            "Probe: planned mindmap goal, edited from the sidebar.\n",
+                        )
+                        reloaded_description = self.client.get(saved_description["Location"])
+                        reloaded_description_page = reloaded_description.content.decode()
+                        self.assertIn(
+                            "Saved roadmap/dashboard-usability/roadmap-done-mindmap/description.txt",
+                            reloaded_description_page,
+                        )
+                        reloaded_details = _DashboardMindmapDetails()
+                        reloaded_details.feed(reloaded_description_page)
+                        self.assertEqual(
+                            reloaded_details.details["roadmap/dashboard-usability/roadmap-done-mindmap"][
+                                "prose"
+                            ],
+                            "Probe: planned mindmap goal, edited from the sidebar.\n",
+                            "The saved description's updated prose reaches the sidebar's payload.",
+                        )
+                        saved_completed_description = self.client.post(
+                            file_save_url,
+                            {
+                                "path": "done/dashboard-usability/agent-session-history/description.txt",
+                                "content": "Probe: delivered session history, edited from the sidebar.\n",
+                            },
+                        )
+                        self.assertEqual(saved_completed_description.status_code, 302)
+                        self.assertEqual(
+                            saved_completed_description["Location"],
+                            dashboard_url
+                            + "?saved=done/dashboard-usability/agent-session-history/description.txt"
+                            "#mindmap",
+                            "A completed subgoal's description stays editable from the sidebar.",
+                        )
+
+                        for undisplayed_description in (
+                            "done/dashboard-usability/description.txt",
+                            "done/unrelated-done-area/stray-delivered/description.txt",
+                        ):
+                            rejected_mindmap_file = self.client.post(
+                                file_save_url,
+                                {"path": undisplayed_description, "content": "Probe: tampered."},
+                            )
+                            self.assertEqual(
+                                rejected_mindmap_file.status_code,
+                                400,
+                                "A description the mindmap does not display cannot be saved:"
+                                + undisplayed_description,
+                            )
+                        self.assertEqual(
+                            (working_repo / "done" / "dashboard-usability" / "description.txt").read_text(),
+                            "Probe: delivered dashboard usability groundwork.\n\n"
+                            "Subgoals:\n"
+                            "- [x] unified-project-tree\n"
+                            "- [x] agent-session-history\n",
+                        )
+                        self.assertEqual(
+                            (
+                                working_repo
+                                / "done"
+                                / "unrelated-done-area"
+                                / "stray-delivered"
+                                / "description.txt"
+                            ).read_text(),
+                            "Probe: delivered goal of an area the roadmap no longer tracks.",
+                        )
+
                         (working_repo / "undisplayed-notes.md").write_text("Probe: never displayed.")
                         rejected_undisplayed = self.client.post(
                             file_save_url,
@@ -16939,13 +17103,23 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             "Probe: freshly designed untracked roadmap area with drag-ordered subgoals.",
                             one_source_page,
                         )
-                        self.assertIn("No descriptions under this root yet.", one_source_page)
                         one_source_mindmap = _DashboardMindmap()
                         one_source_mindmap.feed(one_source_page)
-                        self.assertIn("No goals under this root yet.", one_source_page)
-                        self.assertEqual(one_source_mindmap.roots, {"roadmap", "done"})
                         self.assertIn("roadmap/dashboard-usability", one_source_mindmap.nodes)
-                        self.assertNotIn("done/dashboard-usability", one_source_mindmap.nodes)
+                        self.assertNotIn(
+                            "done/dashboard-usability/agent-session-history",
+                            one_source_mindmap.nodes,
+                            "A goal loses its completed subgoals when their done counterpart disappears.",
+                        )
+                        self.assertEqual(
+                            one_source_mindmap.nodes["roadmap/dashboard-usability/unified-project-tree"]["state"],
+                            "planned",
+                            "A goal that lost its done counterpart is planned again.",
+                        )
+                        self.assertEqual(
+                            one_source_mindmap.nodes["roadmap/dashboard-usability"]["state"],
+                            "planned",
+                        )
 
                         (working_repo / "roadmap" / "dashboard-usability" / "memory-and-candidate-priorities" / "candidates.md").unlink()
                         (working_repo / "roadmap" / "dashboard-usability" / "unified-project-tree" / "candidates.md").unlink()
@@ -16999,12 +17173,22 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                                 done_only_page = done_only.content.decode()
                                 done_only_mindmap = _DashboardMindmap()
                                 done_only_mindmap.feed(done_only_page)
-                                self.assertEqual(done_only_mindmap.roots, {"roadmap", "done"})
-                                self.assertIn("done/delivered-goal", done_only_mindmap.nodes)
+                                self.assertEqual(
+                                    done_only_mindmap.nodes,
+                                    {},
+                                    "A repository with no roadmap goals renders none of its delivered work.",
+                                )
                                 self.assertIn(
-                                    "No goals under this root yet.",
+                                    "No roadmap goal descriptions yet.",
                                     done_only_page,
-                                    "A repository with only done goals renders the roadmap root empty and its own goals present.",
+                                    "A repository with no roadmap goals says so instead of erroring.",
+                                )
+                                done_only_overview = _DashboardSections()
+                                done_only_overview.feed(done_only_page)
+                                self.assertIn(
+                                    "No roadmap goal descriptions yet.",
+                                    "".join(done_only_overview.sections["overview"]["text"]),
+                                    "A landing card whose source has no data must say so.",
                                 )
 
                         shutil.rmtree(working_repo / "roadmap")
@@ -17013,19 +17197,15 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         empty_sources_page = empty_sources.content.decode()
                         empty_sources_mindmap = _DashboardMindmap()
                         empty_sources_mindmap.feed(empty_sources_page)
-                        self.assertEqual(empty_sources_mindmap.roots, {"roadmap", "done"})
-                        self.assertFalse(
-                            [
-                                node_path
-                                for node_path in empty_sources_mindmap.nodes
-                                if node_path not in ("roadmap", "done")
-                            ],
-                            "An empty source state renders both roots and no goals, not an error.",
+                        self.assertEqual(
+                            empty_sources_mindmap.nodes,
+                            {},
+                            "A repository with no goal descriptions renders an empty mindmap, not an error.",
                         )
                         empty_sources_overview = _DashboardSections()
                         empty_sources_overview.feed(empty_sources_page)
                         self.assertIn(
-                            "No goal descriptions under roadmap/ or done/ yet.",
+                            "No roadmap goal descriptions yet.",
                             "".join(empty_sources_overview.sections["overview"]["text"]),
                             "A landing card whose source has no data must say so.",
                         )
@@ -17039,19 +17219,24 @@ class OrchestrationDashboardEndToEndTests(TestCase):
         server intends. Opening the page straight onto the mindmap — the
         view every drag's save lands on — lays the map out: positioned
         nodes, drawn edges, no two nodes overlapping, every parent
-        sitting between its first and last child. The project tree earns
-        navigation at this scale: every directory's summary shows how
-        many descriptions it holds, the filter keeps only the matching
-        descriptions opened with a live count that also says when
-        nothing matches, clearing it shows everything again, and
-        selecting a mindmap node clears the filter to reveal and
-        highlight its goal. Dragging a listed goal visibly moves it and
-        posts the new order, and that posted order round-trips: the
-        area's description keeps every line but names its subgoals in
-        the dragged order, STEERING.md stays untouched, and the reloaded
-        mindmap paints the dragged goal with the first priority color."""
+        sitting between its first and last child. The sidebar earns the
+        detail view: a page loaded from a description save — the redirect
+        every save lands on — opens the saved goal with its breadcrumbs
+        and prose and its edit form aimed at the description file;
+        selecting the completed subgoal of a work-in-progress goal shows
+        its delivered description marked completed, its breadcrumbs
+        naming its repository-relative path; a breadcrumb jump selects
+        the ancestor goal; and exactly the selected node is marked.
+        Dragging a listed goal visibly moves it and posts the new order,
+        and that posted order round-trips: the area's description keeps
+        every line but names its subgoals in the dragged order,
+        STEERING.md stays untouched, and the reloaded mindmap paints the
+        dragged goal with the first priority color."""
         dashboard_url = reverse("MMM:dashboard")
         goal_order_url = reverse("MMM:saveGoalOrder")
+        saved_description_path = (
+            "roadmap/dashboard-usability/roadmap-done-mindmap/description.txt"
+        )
         admin = _verified_account("paintedpillars", ADMIN_ACCOUNT_EMAIL)
         self.client.force_login(admin)
         with tempfile.TemporaryDirectory() as scratch:
@@ -17105,73 +17290,19 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         browser.first_element("dashboardMindmapForm")["attributes"].get("action"),
                         goal_order_url,
                     )
-
-                    project_section = browser.element_by_id("project")
-                    section_elements = browser.elements(project_section)
-                    filter_inputs = [
-                        element
-                        for element, _ in section_elements
-                        if element["tag"] == "input"
-                        and "dashboardTreeFilter" in (element["attributes"].get("class") or "").split()
-                    ]
-                    self.assertEqual(len(filter_inputs), 1)
-                    self.assertEqual(filter_inputs[0]["attributes"].get("type"), "search")
-                    note_elements = [
-                        element
-                        for element, _ in section_elements
-                        if element["tag"] == "p"
-                        and "dashboardTreeFilterNote" in (element["attributes"].get("class") or "").split()
-                    ]
-                    self.assertEqual(len(note_elements), 1)
-                    self.assertIn("hidden", note_elements[0]["attributes"])
-
-                    tree_root = browser.first_element("dashboardTree")
-                    tree_elements = browser.elements(tree_root)
-                    parent_by_element = {id(element): parent for element, parent in tree_elements}
-                    directories = [
-                        element
-                        for element, _ in tree_elements
-                        if element["tag"] == "details"
-                        and "dashboardTreeDir" in (element["attributes"].get("class") or "").split()
-                    ]
-                    leaves = [
-                        element
-                        for element, _ in tree_elements
-                        if element["tag"] == "details"
-                        and "dashboardTreeLeaf" in (element["attributes"].get("class") or "").split()
-                    ]
-
-                    def element_is_within(element, ancestor):
-                        node = element
-                        while node is not None:
-                            if node is ancestor:
-                                return True
-                            node = parent_by_element.get(id(node))
-                        return False
-
-                    for directory in directories:
-                        summary = next(
-                            child for child in directory["children"] if child.get("tag") == "summary"
-                        )
-                        count_span = next(
-                            child
-                            for child in summary["children"]
-                            if child.get("tag") == "span"
-                            and "dashboardTreeCount" in (child["attributes"].get("class") or "").split()
-                        )
-                        shown_count = int(re.search(r"\d+", browser.text_of(count_span)).group())
-                        leaves_beneath = sum(
-                            1 for leaf in leaves if element_is_within(leaf, directory)
-                        )
-                        self.assertEqual(
-                            shown_count,
-                            leaves_beneath,
-                            "Every directory's summary shows how many descriptions it holds: "
-                            + str(directory["attributes"].get("data-path")),
-                        )
+                    self.assertIsNotNone(
+                        browser.element_by_id("dashboardGoalDetail"),
+                        "The mindmap section ships the goal detail sidebar.",
+                    )
+                    self.assertIsNotNone(
+                        browser.element_by_id("dashboardMindmapDetails"),
+                        "The mindmap section ships the goal details the sidebar fills from.",
+                    )
 
                     harness = (
-                        _MINDMAP_DOM_STUB_JS.replace("__GOAL_ORDER_URL__", goal_order_url)
+                        _MINDMAP_DOM_STUB_JS
+                        .replace("__GOAL_ORDER_URL__", goal_order_url)
+                        .replace("__SAVED_DESCRIPTION_PATH__", saved_description_path)
                         .replace("__DOM_JSON__", json.dumps(browser.as_json()))
                         + "\n"
                         + _read_static_asset("dashboard.js")
@@ -17179,7 +17310,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         + _MINDMAP_DOM_DRIVER_JS
                     )
                     output = _run_node_harness(
-                        harness, "dashboard mindmap layout drag and tree filter DOM test"
+                        harness, "dashboard mindmap layout sidebar and drag DOM test"
                     )
                     captured = json.loads(output.strip().splitlines()[-1])
 
