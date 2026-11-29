@@ -36,7 +36,12 @@ The improving mode's memory view lists the delivered root goals of
 done/ newest-session-first: each carries the description of its
 delivered work, the read-only histories of the sessions its own
 'Sessions:' line names, and the description edit form that saves the
-line's edits through the same file save every displayed file uses.
+line's edits through the same file save every displayed file uses;
+its delivered subgoals nest collapsed inside it, each opening to its
+own description, and the memory ladder files of the work beneath it
+place themselves under the goal they belong to — the candidates
+lists of every candidates.md included, beside the files of goals no
+delivered root carries in the view's own trailing list.
 
 The planned agent-loops controls (starting sessions, sending prompts to
 running agents) belong beside the save views here, reusing _dashboard_gate,
@@ -90,7 +95,7 @@ def dashboard(request):
     context = {
         "mindmap": mindmap,
         "mindmapDetailsJson": _json_script_payload(goal_details),
-        "memoryFiles": dashboard_data.memory_files(),
+        "memoryFiles": dashboard_data.unplaced_memory_files(),
         "doneItems": done_items,
         "candidateFiles": candidate_files,
         "wipGoals": wip_goals,
@@ -158,7 +163,7 @@ def saveCandidateOrder(request):
         )
     except ValueError as error:
         return HttpResponseBadRequest(str(error))
-    return redirect(reverse("MMM:dashboard") + "#candidates")
+    return redirect(reverse("MMM:dashboard") + "#memory")
 
 
 def togglePlanningPriority(request):
@@ -185,8 +190,8 @@ def togglePlanningPriority(request):
     except ValueError as error:
         return HttpResponseBadRequest(str(error))
     section = request.POST.get("from", "")
-    if section not in ("rules", "candidates", "priorities"):
-        section = "candidates" if candidate_title else "rules"
+    if section not in ("rules", "memory", "priorities"):
+        section = "memory" if candidate_title else "rules"
     return redirect(reverse("MMM:dashboard") + "#" + section)
 
 

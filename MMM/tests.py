@@ -15668,21 +15668,33 @@ class _DashboardDoneItems(HTMLParser):
     """Walks the rendered dashboard's memory section and records every
     done item in document order: its name, the sessions it links with
     their history targets and stamps, the prose it shows, and whether it
-    carries the description edit form — so the done work's
-    newest-session-first presentation and its session attribution are
-    asserted as rendered structure."""
+    carries the description edit form — beside the goal tree the items
+    nest: every subgoal with the goal it hangs beneath and the prose it
+    shows, every file edit form with the goal it renders under, and
+    whether every item and subgoal renders collapsed — so the done
+    work's newest-session-first presentation, its session attribution,
+    its hidden nested subgoals, and the memory ladder files placed
+    under their goals are asserted as rendered structure."""
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.items = []
+        self.subgoals = {}
+        self.fileParents = {}
+        self.collapsed = True
         self._section = None
         self._item = None
         self._item_depth = 0
+        self._goal_paths = []
+        self._goal_depths = []
+        self._prose_owner = None
         self._summary_chars = None
         self._prose_chars = None
         self._in_sessions = False
         self._session_href = None
         self._session_chars = None
+        self._in_file_form = False
+        self._file_form_goal = None
 
     def handle_starttag(self, tag, attrs):
         attributes = dict(attrs)
@@ -15693,6 +15705,8 @@ class _DashboardDoneItems(HTMLParser):
         if self._section != 'memory':
             return
         if tag == 'details':
+            if 'dashboardDoneItem' in classes or 'dashboardDoneSubgoal' in classes:
+                self.collapsed = self.collapsed and 'open' not in attributes
             if self._item is None:
                 if 'dashboardDoneItem' in classes:
                     self._item = {
@@ -15703,8 +15717,20 @@ class _DashboardDoneItems(HTMLParser):
                         'hasForm': False,
                     }
                     self._item_depth = 1
+                    self._goal_paths = [self._item['path']]
+                    self._goal_depths = [1]
+                    self._prose_owner = self._item
             else:
                 self._item_depth += 1
+                if 'dashboardDoneSubgoal' in classes:
+                    subgoal = {
+                        'parent': self._goal_paths[-1],
+                        'prose': None,
+                    }
+                    self.subgoals[attributes.get('data-path')] = subgoal
+                    self._goal_paths.append(attributes.get('data-path'))
+                    self._goal_depths.append(self._item_depth)
+                    self._prose_owner = subgoal
         elif self._item is not None:
             if tag == 'summary' and self._item['summary'] is None:
                 self._summary_chars = []
@@ -15715,10 +15741,17 @@ class _DashboardDoneItems(HTMLParser):
                 self._session_chars = []
             elif tag == 'a' and self._session_chars is not None:
                 self._session_href = attributes.get('href')
-            elif tag == 'pre' and 'dashboardItemContent' in classes and self._item['prose'] is None:
-                self._prose_chars = []
-            elif tag == 'form' and 'dashboardFileForm' in classes:
+        if tag == 'pre' and 'dashboardItemContent' in classes and (
+            self._prose_owner is not None and self._prose_owner['prose'] is None
+        ):
+            self._prose_chars = []
+        if tag == 'form' and 'dashboardFileForm' in classes:
+            self._in_file_form = True
+            self._file_form_goal = self._goal_paths[-1] if self._goal_paths else None
+            if self._item is not None:
                 self._item['hasForm'] = True
+        elif self._in_file_form and tag == 'input' and attributes.get('name') == 'path':
+            self.fileParents[attributes.get('value')] = self._file_form_goal
 
     def handle_data(self, data):
         if self._summary_chars is not None:
@@ -15733,7 +15766,7 @@ class _DashboardDoneItems(HTMLParser):
             self._item['summary'] = ''.join(self._summary_chars).strip()
             self._summary_chars = None
         elif tag == 'pre' and self._prose_chars is not None:
-            self._item['prose'] = ''.join(self._prose_chars)
+            self._prose_owner['prose'] = ''.join(self._prose_chars)
             self._prose_chars = None
         elif tag == 'li' and self._session_chars is not None:
             self._item['sessions'].append(
@@ -15742,8 +15775,14 @@ class _DashboardDoneItems(HTMLParser):
             self._session_chars = None
         elif tag == 'ul' and self._in_sessions:
             self._in_sessions = False
+        elif tag == 'form' and self._in_file_form:
+            self._in_file_form = False
+            self._file_form_goal = None
         elif tag == 'details' and self._item is not None:
             self._item_depth -= 1
+            if self._goal_depths and self._goal_depths[-1] > self._item_depth:
+                self._goal_depths.pop()
+                self._goal_paths.pop()
             if self._item_depth == 0:
                 self.items.append(self._item)
                 self._item = None
@@ -16530,10 +16569,11 @@ assert(activeSectionIds().join() === 'mindmap',
     'a goal in progress opens the planning mindmap');
 assert(detailName.textContent === wipGoalButton.textContent,
     'the goal in progress opens with its own description in the sidebar');
-const candidatesLink = document.querySelector('.dashboardModeLink[data-section="candidates"]');
-assert(candidatesLink !== null, 'the improving summary links the candidate priorities');
-fireElement(candidatesLink, 'click', { stopPropagation() {} });
-assert(activeSectionIds().join() === 'candidates',
+const blockLink = document.querySelector(
+    '.dashboardModeSummary[data-section="mindmap"] .dashboardModeLink[data-section="priorities"]');
+assert(blockLink !== null, 'the planning summary links the top priorities');
+fireElement(blockLink, 'click', { stopPropagation() {} });
+assert(activeSectionIds().join() === 'priorities',
     'a block link opens its own section, not the summary mode');
 console.log(JSON.stringify({
     path: capture.values.path,
@@ -16615,33 +16655,37 @@ class OrchestrationDashboardEndToEndTests(TestCase):
     file — memory
     files, rules, agent definitions, context files — carries an edit
     form; the steering tab's save edits that repository's STEERING.md.
-    The memory tab shows the scratchpad, lessons, and candidates files
-    beneath roadmap/ and done/ with their repository paths, and leads
-    with the delivered root goals of done/: each with the description
-    of its delivered work, the read-only histories of the sessions its
-    standalone 'Sessions:' line names — an id this machine holds no
-    recorded session of quietly absent — and the description edit form
-    that saves the line's own edits; the items whose attributed
-    sessions are the most recent come first, and the ones naming no
-    recorded session follow by their files' last modification time, so
-    editing a description's attribution line moves its item in that
-    order; the candidate
-    priorities section promotes every candidates.md's rule candidates
-    into its own always-visible draggable list, each carrying the path
-    of the file whose order it edits, so reordering needs no memory
-    navigation and no file disclosure — a candidates.md without
-    candidates and a repository without candidates.md files both say
-    so. Saving a reordered candidate list rewrites only that
-    candidates.md file — the other files' candidate order and
-    STEERING.md stay as they were, and a path outside the displayed
-    candidates.md files is rejected. The navigation groups the
+    The memory tab leads with the delivered root goals of done/:
+    each with the description of its delivered work, the read-only
+    histories of the sessions its standalone 'Sessions:' line names —
+    an id this machine holds no recorded session of quietly absent —
+    and the description edit form that saves the line's own edits; the
+    items whose attributed sessions are the most recent come first,
+    and the ones naming no recorded session follow by their files'
+    last modification time, so editing a description's attribution
+    line moves its item in that order; its delivered subgoals nest
+    collapsed inside it, in the order its own description lists them,
+    each opening to its own description; and the memory ladder files
+    — the scratchpad, lessons, and candidates files beneath roadmap/
+    and done/ — place themselves under the goal they belong to, each
+    with its repository path, contents, and edit form, a file whose
+    goal no done item carries staying in the view's own trailing
+    list. The memory view also promotes every candidates.md's rule
+    candidates into its own always-visible draggable list, each
+    carrying the path of the file whose order it edits, so reordering
+    needs no file disclosure — a candidates.md without candidates and
+    a repository without candidates.md files both say so. Saving a
+    reordered candidate list rewrites only that candidates.md file —
+    the other files' candidate order and STEERING.md stay as they
+    were, and a path outside the displayed candidates.md files is
+    rejected. The navigation groups the
     dashboard's sections into its planning, operational, and improving
     modes — the planning mode holding the mindmap and the top
-    priorities — and the planning mode's top-priorities section lists
+    priorities, the improving mode the memory, rules, and agent
+    views — and the planning mode's top-priorities section lists
     the rules and rule candidates marked as needing extra attention
-    for the current planning, identified as such, while the rules and
-    candidates views keep showing every item: every rule file in
-    rules/ and every candidate row carries its marking checkbox, the
+    for the current planning, identified as such, while the rules view
+    and the memory view's candidate lists keep showing every item: every rule file in rules/ and every candidate row carries its marking checkbox, the
     rules.md version log none, because a log is not a rule. Marking
     writes a standalone 'priority: current' line into the rule's file
     or the candidate's own section, so the mark lives with its text
@@ -16711,7 +16755,9 @@ class OrchestrationDashboardEndToEndTests(TestCase):
         """A miniature working repository with one recognizable artefact per
         dashboard section — including the memory ladder's scratchpad,
         lessons, and three candidates.md files: two whose candidate order
-        the journey reorders and one with no candidates yet. Its planning
+        the journey reorders and one with no candidates yet, the
+        roadmap-only second area carrying a scratchpad the memory view
+        keeps in its own list of files no done root carries. Its planning
         mindmap exercises every relationship the map renders: a roadmap
         area that also exists under done/ — work in progress — with one
         subgoal delivered under it (a done-only directory), one subgoal
@@ -16754,6 +16800,9 @@ class OrchestrationDashboardEndToEndTests(TestCase):
         (repo_root / "roadmap" / "second-area" / "second-leaf").mkdir()
         (repo_root / "roadmap" / "second-area" / "second-leaf" / "description.txt").write_text(
             "Probe: leaf of the second area."
+        )
+        (repo_root / "roadmap" / "second-area" / "second-leaf" / "scratchpad.md").write_text(
+            "Probe: scratchpad of a goal no done root carries."
         )
         (repo_root / "roadmap" / "second-area" / "another-leaf").mkdir()
         (repo_root / "roadmap" / "second-area" / "another-leaf" / "description.txt").write_text(
@@ -17128,7 +17177,6 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         for section in (
                             "Mindmap",
                             "Top priorities",
-                            "Candidate priorities",
                             "Memory",
                             "Rules",
                             "Agents",
@@ -17152,11 +17200,12 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             [
                                 ("Planning", ["mindmap", "priorities"]),
                                 ("Operational", ["sessions", "steering"]),
-                                ("Improving", ["candidates", "memory", "rules", "agents"]),
+                                ("Improving", ["memory", "rules", "agents"]),
                             ],
                             "The navigation groups the sections into the planning, operational,"
-                            " and improving modes; the top priorities belong to planning, and"
-                            " the context files live on the agents page.",
+                            " and improving modes; the top priorities belong to planning, the"
+                            " candidates live inside the memory view, and the context files"
+                            " live on the agents page.",
                         )
                         self.assertNotIn(
                             "contexts",
@@ -17265,11 +17314,12 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             improving_summary["links"],
                             [
                                 ("Rules", "rules"),
-                                ("Rule candidates", "candidates"),
+                                ("Rule candidates", "memory"),
                                 ("Recent lessons", "memory"),
                                 ("Agents and contexts", "agents"),
                             ],
-                            "The improving summary's blocks link into every improving section.",
+                            "The improving summary's blocks link into every improving section;"
+                            " the rule candidates live inside the memory view.",
                         )
                         improving_summary_text = " ".join(
                             "".join(improving_summary["text"]).split()
@@ -17436,8 +17486,8 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         for candidate_block in rendered_candidates.blocks.values():
                             self.assertEqual(
                                 candidate_block["section"],
-                                "candidates",
-                                "Every candidates.md's priority list renders in the candidate priorities section.",
+                                "memory",
+                                "Every candidates.md's priority list renders in the memory view's rule candidates lists.",
                             )
                             self.assertTrue(
                                 candidate_block["visible"],
@@ -17462,6 +17512,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                                 "roadmap/dashboard-usability/memory-and-candidate-priorities/candidates.md",
                                 "roadmap/dashboard-usability/unified-project-tree/candidates.md",
                                 "done/dashboard-usability/candidates.md",
+                                "roadmap/second-area/second-leaf/scratchpad.md",
                                 "done/dashboard-usability/description.txt",
                                 "done/recent-delivery/description.txt",
                                 "done/older-delivery/description.txt",
@@ -17583,6 +17634,49 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         self.assertTrue(
                             all(item["hasForm"] for item in done_view.items),
                             "Every done item carries the description edit form.",
+                        )
+                        self.assertEqual(
+                            done_view.subgoals,
+                            {
+                                "done/dashboard-usability/unified-project-tree": {
+                                    "parent": "done/dashboard-usability",
+                                    "prose": "Probe: delivered unified tree.",
+                                },
+                                "done/dashboard-usability/agent-session-history": {
+                                    "parent": "done/dashboard-usability",
+                                    "prose": "Probe: delivered session history.",
+                                },
+                            },
+                            "A done item nests the subgoals delivered beneath it inside"
+                            " itself, in the order its own description lists them, each"
+                            " opening to its own delivered description.",
+                        )
+                        self.assertTrue(
+                            done_view.collapsed,
+                            "The done items and their nested subgoals render collapsed,"
+                            " hidden until the user expands them.",
+                        )
+                        self.assertEqual(
+                            done_view.fileParents,
+                            {
+                                "done/dashboard-usability/description.txt": "done/dashboard-usability",
+                                "roadmap/dashboard-usability/lessons.md": "done/dashboard-usability",
+                                "roadmap/dashboard-usability/memory-and-candidate-priorities/candidates.md": "done/dashboard-usability",
+                                "roadmap/dashboard-usability/unified-project-tree/candidates.md": "done/dashboard-usability/unified-project-tree",
+                                "roadmap/dashboard-usability/unified-project-tree/scratchpad.md": "done/dashboard-usability/unified-project-tree",
+                                "done/dashboard-usability/candidates.md": "done/dashboard-usability",
+                                "done/dashboard-usability/lessons.md": "done/dashboard-usability",
+                                "done/recent-delivery/description.txt": "done/recent-delivery",
+                                "done/older-delivery/description.txt": "done/older-delivery",
+                                "done/no-sessions-recent/description.txt": "done/no-sessions-recent",
+                                "done/no-sessions-older/description.txt": "done/no-sessions-older",
+                                "roadmap/second-area/second-leaf/scratchpad.md": None,
+                            },
+                            "Every memory ladder file renders under the goal it belongs"
+                            " to — a delivered subgoal's under that subgoal, a roadmap"
+                            " goal's under the delivered root it was delivered beneath"
+                            " — and a file whose goal has no done item in the memory"
+                            " view's own list, no done root carries it.",
                         )
 
                         edited_recent = self.client.post(
@@ -17860,7 +17954,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             },
                         )
                         self.assertEqual(reordered.status_code, 302)
-                        self.assertEqual(reordered["Location"], dashboard_url + "#candidates")
+                        self.assertEqual(reordered["Location"], dashboard_url + "#memory")
                         self.assertEqual(
                             (
                                 working_repo
@@ -18434,7 +18528,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             [
                                 (form["path"], form["candidate"])
                                 for form in unmarked_forms.forms
-                                if form["section"] == "candidates"
+                                if form["section"] == "memory"
                             ],
                             [
                                 (
@@ -18447,7 +18541,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                                 ),
                                 ("done/dashboard-usability/candidates.md", "Delivered probe candidate"),
                             ],
-                            "Every candidate row carries a marking checkbox.",
+                            "Every candidate row carries a marking checkbox in the memory view.",
                         )
                         self.assertFalse(
                             any(form["checked"] for form in unmarked_forms.forms),
@@ -18475,12 +18569,12 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             {
                                 "path": "roadmap/dashboard-usability/memory-and-candidate-priorities/candidates.md",
                                 "candidate": "Probe first candidate",
-                                "from": "candidates",
+                                "from": "memory",
                                 "mark": "true",
                             },
                         )
                         self.assertEqual(marked_candidate.status_code, 302)
-                        self.assertEqual(marked_candidate["Location"], dashboard_url + "#candidates")
+                        self.assertEqual(marked_candidate["Location"], dashboard_url + "#memory")
                         self.assertEqual(
                             (
                                 working_repo
@@ -18554,7 +18648,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             "The rules view keeps every rule's checkbox.",
                         )
                         self.assertTrue(rules_forms[0]["checked"])
-                        candidates_forms = [form for form in marked_forms.forms if form["section"] == "candidates"]
+                        candidates_forms = [form for form in marked_forms.forms if form["section"] == "memory"]
                         self.assertEqual(
                             [(form["candidate"], form["checked"]) for form in candidates_forms],
                             [
@@ -18562,7 +18656,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                                 ("Probe first candidate", True),
                                 ("Delivered probe candidate", False),
                             ],
-                            "The candidates view keeps every candidate row's checkbox, only the marked one checked.",
+                            "The memory view keeps every candidate row's checkbox, only the marked one checked.",
                         )
                         self.assertIn(
                             "Probe: version log of the rules.",
@@ -18645,14 +18739,14 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             [
                                 (form["candidate"], form["checked"])
                                 for form in reordered_marked_forms.forms
-                                if form["section"] == "candidates"
+                                if form["section"] == "memory"
                             ],
                             [
                                 ("Probe first candidate", True),
                                 ("Probe second candidate", False),
                                 ("Delivered probe candidate", False),
                             ],
-                            "The candidate view keeps showing every candidate, the marked one still checked.",
+                            "The memory view keeps showing every candidate, the marked one still checked.",
                         )
 
                         unmarked_candidate = self.client.post(

@@ -8,10 +8,13 @@ view linking the sessions of the last week whose titles name that goal,
 and the delivered root goals beneath done/ — the improving mode's
 memory view — each carrying the sessions its own description's
 'Sessions:' line attributes its delivery to, its items ordered by
-those sessions' recency. The overview's mode summaries read from the
-same artefacts: the goals in progress from the mindmap the page
-already builds (wip_goals), and the newest lesson of every lessons.md,
-the files ordered by their own recency (recent_lessons).
+those sessions' recency, its delivered subgoals nested collapsed inside
+it, and the memory ladder files of the work beneath it placed under
+the goal they belong to, a file whose goal no delivered root carries
+left to the view's own trailing list. The overview's mode summaries
+read from the same artefacts: the goals in progress from the mindmap
+the page already builds (wip_goals), and the newest lesson of every
+lessons.md, the files ordered by their own recency (recent_lessons).
 
 Every read and every write resolve against the working repository that
 settings.WORKING_REPO names, so a deployment can report on the canonical
@@ -403,23 +406,26 @@ def done_items():
     every level-1 directory beneath done/ that carries a description.txt,
     each with its description — the prose the view shows and the raw
     text its edit form saves, so the 'Sessions:' attribution line stays
-    editable through the same file save every displayed file uses — and
-    the sessions that line attributes the delivery to, comma-separated
-    ids resolved from the working repository's recorded sessions,
-    newest first, each opening its read-only history. An id this
-    machine holds no recorded session of resolves to nothing. The items
-    whose attributed sessions resolved come first, the most recent
-    session first among them; the items without recorded sessions
-    follow by their files' last modification time, newest first."""
+    editable through the same file save every displayed file uses — the
+    sessions that line attributes the delivery to, comma-separated ids
+    resolved from the working repository's recorded sessions, newest
+    first, each opening its read-only history, its delivered subgoals —
+    the goal directories beneath it, each nested collapsed inside its
+    parent, in the order the parent description's own subgoal lines
+    give them, the unlisted ones in name order after them — and the
+    memory ladder files of the work beneath it, each placed under the
+    goal it belongs to: a file beneath a delivered subgoal under that
+    subgoal, a file of a goal only the roadmap still carries under the
+    delivered root it was delivered beneath. An id this machine holds
+    no recorded session of resolves to nothing. The items whose
+    attributed sessions resolved come first, the most recent session
+    first among them; the items without recorded sessions follow by
+    their files' last modification time, newest first."""
     repo = working_repo()
     done_root = repo / "done"
     items = []
-    if not done_root.is_dir():
-        return items
-    for goal_dir in sorted(done_root.iterdir()):
+    for goal_dir in _done_root_dirs(done_root):
         description_file = goal_dir / "description.txt"
-        if not goal_dir.is_dir() or not description_file.is_file():
-            continue
         content = description_file.read_text()
         annotated_sessions = _sessions_annotation(content)
         items.append(
@@ -431,8 +437,19 @@ def done_items():
                 "content": content,
                 "annotatedSessions": annotated_sessions or [],
                 "newestFileTime": _newest_file_time(goal_dir),
+                "subgoals": [
+                    _done_subgoal(child, repo)
+                    for child in _ordered_child_goal_dirs(goal_dir, content)
+                ],
+                "memoryFiles": [],
             }
         )
+    item_by_path = {item["path"]: item for item in items}
+    for entry in memory_files():
+        entry_goal, entry_root = _memory_entry_done_goal(entry["path"])
+        item = item_by_path.get(entry_root)
+        if item is not None:
+            _attach_memory_entry(item, entry_goal, entry)
     annotated_ids = {session_id for item in items for session_id in item["annotatedSessions"]}
     with _session_db() as connection:
         if connection is None or not annotated_ids:
@@ -456,6 +473,23 @@ def done_items():
         item["newestSessionMs"] = item_sessions[0]["updatedMs"] if item_sessions else 0
     items.sort(key=_done_item_order_key)
     return items
+
+
+def unplaced_memory_files():
+    """The memory ladder files the memory view lists after its done items:
+    every entry whose goal — itself or its done counterpart — belongs to
+    no delivered root goal, because a goal still only planned keeps its
+    ladder files outside the done work until delivery."""
+    repo = working_repo()
+    item_paths = {
+        goal_dir.relative_to(repo).as_posix()
+        for goal_dir in _done_root_dirs(repo / "done")
+    }
+    return [
+        entry
+        for entry in memory_files()
+        if _memory_entry_done_goal(entry["path"])[1] not in item_paths
+    ]
 
 
 def candidate_files():
@@ -733,6 +767,78 @@ def _done_item_order_key(item):
     if item["sessions"]:
         return (0, -item["newestSessionMs"], -item["newestFileTime"], item["name"])
     return (1, 0, -item["newestFileTime"], item["name"])
+
+
+def _done_root_dirs(done_root):
+    """The level-1 directories beneath done/ that carry a description.txt —
+    the delivered root goals the memory view lists; a directory without
+    a description is no delivered root, and its subtree nothing the
+    view shows."""
+    if not done_root.is_dir():
+        return []
+    return [
+        goal_dir
+        for goal_dir in sorted(done_root.iterdir())
+        if goal_dir.is_dir() and (goal_dir / "description.txt").is_file()
+    ]
+
+
+def _ordered_child_goal_dirs(goal_dir, content):
+    """The child goal directories hanging directly beneath one goal, in
+    the order its own description's subgoal lines give them — the
+    unlisted ones in name order after them, and a directory without its
+    own description no goal itself, its goals spliced into this list
+    one level up, so every delivered subgoal reaches a place in its
+    parent's tree."""
+    child_dirs = _mindmap_child_dirs(goal_dir)
+    child_by_name = _mindmap_child_by_name(child_dirs)
+    entry_slots = _goal_entry_line_slots(content.splitlines(keepends=True), child_by_name)
+    listed_paths = {child_by_name[name] for _, name in entry_slots}
+    ordered = [child_by_name[name] for _, name in entry_slots]
+    ordered.extend(sorted(path for path in child_dirs if path not in listed_paths))
+    return ordered
+
+
+def _done_subgoal(goal_dir, repo):
+    """One delivered subgoal nested in a done item's tree: its name, its
+    repository-relative path, its description prose, and the same shape
+    nested again for the subgoals delivered beneath it."""
+    content = _read_description(goal_dir)
+    return {
+        "name": goal_dir.name,
+        "path": goal_dir.relative_to(repo).as_posix(),
+        "prose": content,
+        "subgoals": [
+            _done_subgoal(child, repo)
+            for child in _ordered_child_goal_dirs(goal_dir, content)
+        ],
+        "memoryFiles": [],
+    }
+
+
+def _memory_entry_done_goal(entry_path):
+    """The done-side goal a memory ladder file belongs to — the directory
+    holding it, a roadmap-side goal mapped to the done counterpart every
+    level-1 done item mirrors — and the delivered root goal beneath it,
+    or no root when the file hangs beneath no goal directory at all."""
+    goal_path = entry_path.rsplit("/", 1)[0]
+    if goal_path.startswith("roadmap/"):
+        goal_path = "done/" + goal_path[len("roadmap/"):]
+    parts = goal_path.split("/")
+    return goal_path, ("done/" + parts[1] if len(parts) > 1 else None)
+
+
+def _attach_memory_entry(goal, entry_goal_path, entry):
+    """Place one memory ladder file under the goal it belongs to: the
+    deepest nested subgoal whose path carries the file's goal, or the
+    delivered root itself when no nested subgoal does — a file of a
+    goal only the roadmap still carries lands under the delivered root
+    it was delivered beneath."""
+    for subgoal in goal["subgoals"]:
+        if entry_goal_path == subgoal["path"] or entry_goal_path.startswith(subgoal["path"] + "/"):
+            _attach_memory_entry(subgoal, entry_goal_path, entry)
+            return
+    goal["memoryFiles"].append(entry)
 
 
 def _goal_order_file_path(relative_path):

@@ -380,6 +380,10 @@ body.dashboardTabsEnabled .dashboardSection.active {
     font-size: 0.75rem;
 }
 
+.dashboardDoneChildren {
+    margin: 0 0.75rem 0.5rem 0.75rem;
+}
+
 .dashboardMindmapLayout {
     display: flex;
     flex-wrap: wrap;
