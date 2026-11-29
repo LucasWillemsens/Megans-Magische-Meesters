@@ -42,3 +42,8 @@
 - A done item's session stamp carries month, day, and clock (`%b %d %H:%M`): delivered work reaches back beyond the day-fresh windows that clock-only times serve.
 - Files ordered by last modification need fixture-controlled times (`os.utime` from the run's moment) — a freshly created fixture file always outranks an explicitly back-dated one deterministically.
 
+## 2026-11-29 — improving-agents-contexts
+
+- Consolidating a dashboard section keeps the data seam and moves only the section mapping: `context_files()` still feeds the page, `displayed_files()` points its entries at the section that shows them, so the save redirect follows the consolidation for free.
+- `_DashboardFileForms` records the section each edit form renders in, so a section consolidation is asserted as rendered structure — the forms' section id — rather than page-wide substring presence, which survives renames and proves the files live on the page their save lands on.
+

@@ -224,11 +224,11 @@ def displayed_files():
     """Every repository file the dashboard displays as an editable
     artefact, each mapped to the section that shows it: the mindmap
     goals' description files, the memory-ladder files, the delivered
-    done root goals' description files, the rules, the context files,
-    and the agent definitions. OpenCode session data is this machine's
-    local storage, not a repository file, so it stays out and
-    read-only. This mapping is the save flow's allowlist: only its
-    keys can be written."""
+    done root goals' description files, the rules, and the agents
+    view's agent definitions and context files. OpenCode session
+    data is this machine's local storage, not a repository file, so
+    it stays out and read-only. This mapping is the save flow's
+    allowlist: only its keys can be written."""
     files = {}
     for detail in mindmap()["details"].values():
         if detail["descriptionPath"] is not None:
@@ -239,9 +239,7 @@ def displayed_files():
         files[item["descriptionPath"]] = "memory"
     for entry in rules_files():
         files[entry["path"]] = "rules"
-    for entry in context_files():
-        files[entry["path"]] = "contexts"
-    for entry in agent_definitions():
+    for entry in context_files() + agent_definitions():
         files[entry["path"]] = "agents"
     return files
 

@@ -1,0 +1,10 @@
+Incorporate the context files into the Agents page and remove the separate Contexts page. The end-to-end check verifies agent definitions and context files remain available after consolidation.
+
+Implementation:
+1. Present the existing agent definitions and context files together on the improving-mode Agents page.
+2. Remove the separate Contexts page and its navigation entry.
+
+Acceptance criteria:
+- [ ] The Agents page shows agent definitions and context files, including their paths and existing editing controls.
+- [ ] The separate Contexts page and navigation entry are absent.
+- [ ] No context file that was previously shown becomes unavailable.

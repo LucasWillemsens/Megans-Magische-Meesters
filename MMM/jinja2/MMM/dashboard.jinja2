@@ -99,7 +99,6 @@
         <button type="button" class="dashboardNavLink" data-section="candidates">Candidate priorities</button>
         <button type="button" class="dashboardNavLink" data-section="memory">Memory</button>
         <button type="button" class="dashboardNavLink" data-section="rules">Rules</button>
-        <button type="button" class="dashboardNavLink" data-section="contexts">Contexts</button>
         <button type="button" class="dashboardNavLink" data-section="agents">Agents</button>
     </nav>
     <div class="dashboardMain">
@@ -131,12 +130,9 @@
                 {{ overview_card('rules', 'Rules', rules,
                     'The rules.md version log and every rule in rules/.',
                     'No rules were found.') }}
-                {{ overview_card('contexts', 'Contexts', contextFiles,
-                    'The context files agents read at the repository root.',
-                    'No context files were found.') }}
-                {{ overview_card('agents', 'Agents', agents,
-                    'The agent definitions from .opencode/agents/.',
-                    'No agent definitions were found.') }}
+                {{ overview_card('agents', 'Agents', agents or contextFiles,
+                    'The agent definitions from .opencode/agents/ and the context files agents read at the repository root.',
+                    'No agent definitions or context files were found.') }}
             </div>
         </section>
 
@@ -417,19 +413,16 @@
             {{ rule_list(rules, "No rules were found.", saveFileUrl, togglePlanningPriorityUrl, csrf_input) }}
         </section>
 
-        <section class="dashboardSection" id="contexts">
-            <h2> Contexts </h2>
-            <p>The context files agents read at the repository root. STEERING.md
-            appears here once it exists; the Steering tab creates it. Each
-            file's edit form saves changes to it.</p>
-            {{ artefact_list(contextFiles, "No context files were found.", saveFileUrl, csrf_input) }}
-        </section>
-
         <section class="dashboardSection" id="agents">
             <h2> Agents </h2>
-            <p>The agent definitions from .opencode/agents/; each file's
-            edit form saves changes to it.</p>
+            <p>The agent definitions from .opencode/agents/ beside the
+            context files agents read at the repository root. STEERING.md
+            appears here once it exists; the Steering tab creates it. Each
+            file's edit form saves changes to it.</p>
+            <h3>Agent definitions</h3>
             {{ artefact_list(agents, "No agent definitions were found.", saveFileUrl, csrf_input) }}
+            <h3>Context files</h3>
+            {{ artefact_list(contextFiles, "No context files were found.", saveFileUrl, csrf_input) }}
         </section>
     </div>
 </div>

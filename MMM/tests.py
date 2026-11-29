@@ -15164,8 +15164,9 @@ class _DashboardCandidateLists(HTMLParser):
 
 class _DashboardFileForms(HTMLParser):
     """Walks the rendered dashboard and records, for every per-file edit
-    form, the file path from its hidden input and the textarea content it
-    would save — so every displayed file being editable is asserted as
+    form, the file path from its hidden input, the section that renders
+    it, and the textarea content it would save — so every displayed file
+    being editable, in the section that shows it, is asserted as
     rendered structure. A form whose path input is still empty — the
     mindmap sidebar's editor shell, filled when a goal is selected — is
     no per-file form yet and is not recorded."""
@@ -15173,13 +15174,16 @@ class _DashboardFileForms(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.forms = {}
+        self._section_id = None
         self._form = None
         self._content_chars = None
 
     def handle_starttag(self, tag, attrs):
         attributes = dict(attrs)
-        if tag == 'form' and 'dashboardFileForm' in (attributes.get('class') or '').split():
-            self._form = {}
+        if tag == 'section':
+            self._section_id = attributes.get('id')
+        elif tag == 'form' and 'dashboardFileForm' in (attributes.get('class') or '').split():
+            self._form = {'section': self._section_id}
         elif self._form is not None and tag == 'input' and attributes.get('name') == 'path':
             path = attributes.get('value')
             if path:
@@ -15198,6 +15202,8 @@ class _DashboardFileForms(HTMLParser):
             self._content_chars = None
         elif tag == 'form' and self._form is not None:
             self._form = None
+        elif tag == 'section':
+            self._section_id = None
 
 
 def _mindmap_style_value(style, name):
@@ -15352,8 +15358,8 @@ class _DashboardNav(HTMLParser):
     the mode grouping of the navigation is asserted as rendered
     structure: the planning mode groups the mindmap and the top
     priorities, the operational mode the sessions and steering, the
-    improving mode the candidate, memory, rules, contexts, and agent
-    views. A link rendered before the first mode label, the overview,
+    improving mode the candidate, memory, rules, and agent views. A
+    link rendered before the first mode label, the overview,
     is navigation outside the modes and stays unrecorded."""
 
     def __init__(self):
@@ -16420,9 +16426,14 @@ class OrchestrationDashboardEndToEndTests(TestCase):
     surfacing under its area as a completed subgoal, the history the
     map keeps; a selection that names no goal,
     a delivered record, a file, or anything outside the roadmap's goal
-    directories is rejected without deleting anything. Every displayed
+    directories is rejected without deleting anything. The improving
+    mode's agents page shows the agent definitions and the context
+    files together — the separate contexts page and its navigation
+    entry gone, every context file keeping its path, content, and
+    edit form, and a context file's save landing back on that page.
+    Every displayed
     file — memory
-    files, rules, context files, agent definitions — carries an edit
+    files, rules, agent definitions, context files — carries an edit
     form; the steering tab's save edits that repository's STEERING.md.
     The memory tab shows the scratchpad, lessons, and candidates files
     beneath roadmap/ and done/ with their repository paths, and leads
@@ -16927,13 +16938,18 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             "Candidate priorities",
                             "Memory",
                             "Rules",
-                            "Contexts",
                             "Agents",
                             "Sessions",
                             "Steering",
                         ):
                             self.assertIn(section, page)
                         self.assertNotIn("Project tree", page)
+                        self.assertNotIn(
+                            "Contexts",
+                            page,
+                            "The separate contexts page, its navigation entry, and its overview"
+                            " card are gone; the agents page owns the context files.",
+                        )
                         overview = _DashboardSections()
                         overview.feed(page)
                         nav_groups = _DashboardNav()
@@ -16943,13 +16959,16 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             [
                                 ("Planning", ["mindmap", "priorities"]),
                                 ("Operational", ["sessions", "steering"]),
-                                (
-                                    "Improving",
-                                    ["candidates", "memory", "rules", "contexts", "agents"],
-                                ),
+                                ("Improving", ["candidates", "memory", "rules", "agents"]),
                             ],
                             "The navigation groups the sections into the planning, operational,"
-                            " and improving modes; the top priorities belong to planning.",
+                            " and improving modes; the top priorities belong to planning, and"
+                            " the context files live on the agents page.",
+                        )
+                        self.assertNotIn(
+                            "contexts",
+                            overview.sections,
+                            "The separate contexts section renders nowhere.",
                         )
                         self.assertEqual(
                             [section_id for section_id, section in overview.sections.items() if section["active"]],
@@ -17059,9 +17078,6 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             )
                         self.assertIn("Probe: version log of the rules.", page)
                         self.assertIn("Probe: rule from the rules directory.", page)
-                        self.assertIn("Probe: repository guidance.", page)
-                        self.assertIn("Probe: steering note from before.", page)
-                        self.assertIn("Probe: agent definition.", page)
                         self.assertIn("Fix the trusted card hover zoom", page)
                         self.assertNotIn("Unrelated other repo session", page)
                         self.assertNotIn(
@@ -17146,6 +17162,36 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             file_forms.forms[".opencode/agents/probe-agent.md"]["content"],
                             "Probe: agent definition.",
                         )
+                        for agent_page_file in (
+                            "AGENTS.md",
+                            "STEERING.md",
+                            ".opencode/agents/probe-agent.md",
+                        ):
+                            self.assertEqual(
+                                file_forms.forms[agent_page_file]["section"],
+                                "agents",
+                                f"The agents page renders {agent_page_file}'s edit form — the"
+                                " context files and the agent definitions live there together.",
+                            )
+                        agents_page_text = " ".join(
+                            "".join(overview.sections["agents"]["text"]).split()
+                        )
+                        self.assertIn(
+                            "STEERING.md appears here once it exists; the Steering tab creates it.",
+                            agents_page_text,
+                            "The agents page keeps the context files' guidance about STEERING.md.",
+                        )
+                        for probe in (
+                            "Probe: repository guidance.",
+                            "Probe: steering note from before.",
+                            "Probe: agent definition.",
+                        ):
+                            self.assertIn(
+                                probe,
+                                agents_page_text,
+                                "The agents page keeps every context file and agent definition"
+                                " readable after the contexts page folded into it.",
+                            )
 
                         done_view = _DashboardDoneItems()
                         done_view.feed(page)
@@ -17856,6 +17902,29 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         reloaded_page = reloaded.content.decode()
                         self.assertIn("Probe: rule edited from the dashboard.", reloaded_page)
                         self.assertIn("Saved rules/probe-rule.md", reloaded_page)
+
+                        saved_context_file = self.client.post(
+                            file_save_url,
+                            {
+                                "path": "AGENTS.md",
+                                "content": "Probe: repository guidance, edited from the agents page.\n",
+                            },
+                        )
+                        self.assertEqual(saved_context_file.status_code, 302)
+                        self.assertEqual(
+                            saved_context_file["Location"],
+                            dashboard_url + "?saved=AGENTS.md#agents",
+                            "A context file's save lands back on the agents page that shows it.",
+                        )
+                        self.assertEqual(
+                            (working_repo / "AGENTS.md").read_text(),
+                            "Probe: repository guidance, edited from the agents page.\n",
+                        )
+                        reloaded_agents_page = self.client.get(saved_context_file["Location"])
+                        self.assertIn(
+                            "Saved AGENTS.md",
+                            reloaded_agents_page.content.decode(),
+                        )
 
                         saved_description = self.client.post(
                             file_save_url,
