@@ -57,14 +57,13 @@
 <div class="dashboardMindmapNode{% if root_class %} {{ root_class }}{% endif %}" data-path="{{ node.path }}" data-state="{{ node.state }}"{% if node.orderable %} draggable="true" data-order-path="{{ node.orderPath }}"{% endif %}{% if node.scale %} data-size="{{ node.size }}" data-descendants="{{ node.descendantCount }}" style="--node-scale: {{ node.scale }};{% if node.color %} --node-color: {{ node.color }};{% endif %}"{% endif %}>
     {% if node.deletable %}<input type="checkbox" class="dashboardMindmapSelect" data-path="{{ node.path }}" title="Select {{ node.name }} for deletion">{% endif %}
     <span class="dashboardMindmapLabel">{{ node.name }}</span>
+    {% if node.children %}<button type="button" class="dashboardMindmapDeeper" data-path="{{ node.path }}" title="Show only {{ node.name }}'s subgoals">›</button>{% endif %}
     {% if node.children %}
     <div class="dashboardMindmapChildren">
         {% for child in node.children %}
         {{ mindmap_node(child) }}
         {% endfor %}
     </div>
-    {% elif root_class %}
-    <p class="dashboardMindmapEmpty">No goals under this area yet.</p>
     {% endif %}
 </div>
 {% endmacro %}
@@ -240,49 +239,55 @@
 
         <section class="dashboardSection" id="mindmap">
             <h2> Mindmap </h2>
-            <p>The planning mindmap: every roadmap area a top-level node
-            with its goals beneath it, and a goal that also exists under
-            done/ — work in progress — carrying the subgoals already
-            delivered beneath it as completed nodes. A node's size is its
+            <p>The planning mindmap one level at a time, so it fits the
+            screen: the level selector shows every goal of one depth,
+            each node without its children, and the deeper button beside
+            a node shows only that node's subgoals, with the traversed
+            path leading back as a breadcrumb. A node's size is its
             goal's descendant count, which a standalone 'size: N' line in
             the goal's description overrides; its color is its priority,
-            the order of the subgoal lines in its area's level-1
-            description.txt. Drag a listed goal to a new position to save
-            that order; open any node to read its description and its
-            path in the sidebar. Mark roadmap goals with their checkboxes
-            and delete the selection to remove those goals from the plan
-            — the confirmation lists everything that goes, and a goal
-            that also exists under done/ keeps its delivered record
-            there. The sidebar also links the sessions of the last
-            week whose titles name the selected goal, each opening its
-            read-only history.</p>
+            the order of the subgoal lines in the listing description —
+            the roadmap's own description.txt for the areas, the
+            level-1 description.txt beneath it. Drag a listed goal or
+            area to a new position to save that order. Open any node to
+            read its description and its path in the sidebar, which also
+            links the sessions of the last week whose titles name the
+            selected goal. Mark roadmap goals with their checkboxes and
+            the delete control removes the selection from the plan at
+            one click, subgoals included — a goal that also exists under
+            done/ keeps its delivered record there. The new-goal form
+            creates a child goal beneath the goal the map is drilled
+            into, or a new area at the top level.</p>
             <form method="post" class="dashboardMindmapForm" action="{{ saveGoalOrderUrl }}">
                 {{ csrf_input }}
                 <input type="hidden" name="path" value="">
                 <input type="hidden" name="order" value="">
+                <input type="hidden" name="level" value="1">
+                <input type="hidden" name="focus" value="">
             </form>
             <form method="post" class="dashboardMindmapDeleteForm" action="{{ deleteGoalsUrl }}">
                 {{ csrf_input }}
                 <input type="hidden" name="paths" value="">
+                <input type="hidden" name="level" value="1">
+                <input type="hidden" name="focus" value="">
             </form>
-            <div class="dashboardMindmapActions">
+            <div class="dashboardMindmapControls">
+                <nav class="dashboardBreadcrumbs dashboardMindmapBreadcrumb" id="dashboardMindmapBreadcrumb" aria-label="The path drilled into the mindmap"></nav>
+                <select class="dashboardMindmapLevelSelect" id="dashboardMindmapLevelSelect" aria-label="The depth level the mindmap shows">
+                    {% for level in mindmap.levels %}
+                    <option value="{{ level }}"{% if level == 1 %} selected{% endif %}>Level {{ level }}</option>
+                    {% endfor %}
+                </select>
+                <form method="post" class="dashboardMindmapNewGoalForm" action="{{ createGoalUrl }}">
+                    {{ csrf_input }}
+                    <input type="hidden" name="parent" value="roadmap">
+                    <input type="text" name="name" placeholder="New goal name" required pattern="[A-Za-z0-9][A-Za-z0-9._-]*" title="One word of letters, digits, dots, underscores, or hyphens — it becomes the goal's directory.">
+                    <button type="submit" class="dashboardMindmapNewGoal">Add goal</button>
+                </form>
                 <button type="button" class="dashboardMindmapDelete" disabled title="Select at least one goal to delete.">Delete selected</button>
-                <div class="dashboardMindmapConfirm" hidden>
-                    <p class="dashboardMindmapConfirmSummary"></p>
-                    <ul class="dashboardMindmapConfirmList"></ul>
-                    <div class="dashboardMindmapConfirmActions">
-                        <button type="button" class="dashboardMindmapConfirmCancel">Cancel</button>
-                        <button type="button" class="dashboardMindmapConfirmDelete">Delete these goals</button>
-                    </div>
-                </div>
             </div>
             <div class="dashboardMindmapLayout">
                 <div class="dashboardMindmap" id="dashboardMindmap">
-                    <svg class="dashboardMindmapEdges" aria-hidden="true">
-                        {% for edge in mindmap.edges %}
-                        <path class="dashboardMindmapEdge" data-parent="{{ edge.parent }}" data-child="{{ edge.child }}"></path>
-                        {% endfor %}
-                    </svg>
                     {% for root in mindmap.roots %}
                     {{ mindmap_node(root, root_class='dashboardMindmapRoot') }}
                     {% endfor %}

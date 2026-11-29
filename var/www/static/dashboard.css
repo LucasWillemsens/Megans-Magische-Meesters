@@ -1,7 +1,6 @@
 :root {
     --dashboard-accent: #2d4a2d;
     --dashboard-accent-soft: #e6efe6;
-    --dashboard-roadmap-tint: #e8edf5;
     --dashboard-done-tint: #e2f0e2;
     --dashboard-panel: #ffffff;
     --dashboard-border: #d8d8d8;
@@ -393,29 +392,57 @@ body.dashboardTabsEnabled .dashboardSection.active {
 }
 
 .dashboardMindmap {
-    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    align-content: flex-start;
+    gap: 0.6rem;
     flex: 1;
     min-width: 18rem;
+    min-height: 5rem;
     padding: 0.75rem;
     border: 1px solid var(--dashboard-border);
     border-radius: 6px;
     background: var(--dashboard-panel);
-    overflow: auto;
-    min-height: 5rem;
 }
 
-.dashboardMindmapEdges {
-    position: absolute;
-    top: 0;
-    left: 0;
-    pointer-events: none;
+.dashboardMindmapControls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.6rem;
+    margin-top: 1rem;
 }
 
-.dashboardMindmapEdge {
-    fill: none;
-    stroke: var(--dashboard-muted);
-    stroke-width: 2px;
-    opacity: 0.55;
+.dashboardMindmapBreadcrumb {
+    flex: 1;
+    min-width: 0;
+    margin-bottom: 0;
+}
+
+.dashboardMindmapLevelSelect {
+    padding: 0.35rem 0.5rem;
+    border: 1px solid var(--dashboard-border);
+    border-radius: 6px;
+    background: var(--dashboard-panel);
+    font: inherit;
+    font-size: 0.85rem;
+    cursor: pointer;
+}
+
+.dashboardMindmapNewGoalForm {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    margin: 0;
+}
+
+.dashboardMindmapNewGoalForm input[type="text"] {
+    padding: 0.35rem 0.5rem;
+    border: 1px solid var(--dashboard-border);
+    border-radius: 6px;
+    font: inherit;
+    font-size: 0.85rem;
 }
 
 .dashboardMindmapForm,
@@ -424,7 +451,7 @@ body.dashboardTabsEnabled .dashboardSection.active {
 }
 
 .dashboardMindmapChildren {
-    display: contents;
+    display: none;
 }
 
 .dashboardMindmapNode {
@@ -441,6 +468,10 @@ body.dashboardTabsEnabled .dashboardSection.active {
     white-space: nowrap;
     cursor: pointer;
     user-select: none;
+}
+
+.dashboardMindmapNode[hidden] {
+    display: none;
 }
 
 .dashboardMindmapNode[draggable="true"] {
@@ -471,6 +502,23 @@ body.dashboardTabsEnabled .dashboardSection.active {
     cursor: pointer;
 }
 
+.dashboardMindmapDeeper {
+    flex: none;
+    padding: 0 0.15rem;
+    border: none;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+    opacity: 0.75;
+}
+
+.dashboardMindmapDeeper:hover {
+    opacity: 1;
+    text-decoration: underline;
+}
+
 .dashboardMindmapNode.dashboardMindmapSelected {
     outline: 3px solid var(--dashboard-danger);
     outline-offset: 1px;
@@ -479,14 +527,6 @@ body.dashboardTabsEnabled .dashboardSection.active {
 .dashboardMindmapOpen {
     outline: 3px solid var(--dashboard-accent);
     outline-offset: 1px;
-}
-
-.dashboardMindmapActions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-start;
-    gap: 0.6rem;
-    margin-top: 1rem;
 }
 
 .dashboardMindmapDelete {
@@ -509,72 +549,9 @@ body.dashboardTabsEnabled .dashboardSection.active {
     cursor: not-allowed;
 }
 
-.dashboardMindmapConfirm {
-    display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
-    padding: 0.75rem;
-    border: 1px solid var(--dashboard-danger);
-    border-radius: 6px;
-    background: var(--dashboard-panel);
-    max-width: 32rem;
-}
-
-.dashboardMindmapConfirmSummary {
-    margin: 0;
-}
-
-.dashboardMindmapConfirmList {
-    margin: 0;
-    padding-left: 1.25rem;
-    font-size: 0.8rem;
-    font-family: ui-monospace, monospace;
-    overflow-wrap: anywhere;
-}
-
-.dashboardMindmapConfirmActions {
-    display: flex;
-    gap: 0.5rem;
-}
-
-.dashboardMindmapConfirmActions button {
-    padding: 0.5rem 1rem;
-    border: 1px solid var(--dashboard-border);
-    border-radius: 6px;
-    background: var(--dashboard-accent-soft);
-    font: inherit;
-    cursor: pointer;
-}
-
-.dashboardMindmapConfirmActions button:hover {
-    background: var(--dashboard-accent);
-    color: #ffffff;
-}
-
-.dashboardMindmapConfirmDelete {
-    border-color: var(--dashboard-danger);
-    background: var(--dashboard-danger-soft);
-    color: var(--dashboard-danger);
-    font-weight: 700;
-}
-
-.dashboardMindmapConfirmDelete:hover {
-    background: var(--dashboard-danger);
-    color: #ffffff;
-}
-
 .dashboardMindmapRoot {
     border-color: var(--dashboard-accent);
-    background: var(--dashboard-roadmap-tint);
-    color: var(--dashboard-accent);
     font-size: calc(1.05rem * var(--node-scale, 1));
-}
-
-.dashboardMindmapEmpty {
-    margin: 0;
-    font-size: 0.72rem;
-    font-weight: 400;
-    opacity: 0.75;
 }
 
 .dashboardGoalDetail {
@@ -751,7 +728,8 @@ button.dashboardBreadcrumbJump {
 
 .dashboardSteeringForm button,
 .dashboardCandidateForm button,
-.dashboardFileForm button {
+.dashboardFileForm button,
+.dashboardMindmapNewGoalForm button {
     align-self: flex-start;
     padding: 0.5rem 1rem;
     border: 1px solid var(--dashboard-border);
@@ -763,9 +741,16 @@ button.dashboardBreadcrumbJump {
 
 .dashboardSteeringForm button:hover,
 .dashboardCandidateForm button:hover,
-.dashboardFileForm button:hover {
+.dashboardFileForm button:hover,
+.dashboardMindmapNewGoalForm button:hover:not(:disabled) {
     background: var(--dashboard-accent);
     color: #ffffff;
+}
+
+.dashboardMindmapNewGoalForm button:disabled {
+    background: var(--dashboard-nav);
+    color: var(--dashboard-muted);
+    cursor: not-allowed;
 }
 
 .dashboardFileForm {

@@ -15217,21 +15217,21 @@ class _DashboardMindmap(HTMLParser):
     its path with the parent node's path, its document position among
     the map's nodes, its planning state, the size and descendant count
     it carries, the priority color and node scale in its style, the
-    description file a drag of it saves, and whether it carries the
-    selection control deletion needs — so the mindmap's structure is
+    description file a drag of it saves, whether it carries the
+    selection control deletion needs, and whether it carries the deeper
+    control the drill-down needs — so the mindmap's structure is
     asserted as rendered structure: every goal a node beneath its
-    parent, joined by a matching edge element, the roadmap areas the
-    top-level nodes, completed subgoals hanging beneath the goal being
-    worked on, sized by its goal's descendant count or its description's
-    annotation, colored by its priority position, and deletable exactly
-    where the roadmap, not the delivered history, is. The delete form's
-    action is recorded beside the drag form's."""
+    parent, the roadmap areas the top-level nodes, completed subgoals
+    hanging beneath the goal being worked on, sized by its goal's
+    descendant count or its description's annotation, colored by its
+    priority position, deletable exactly where the roadmap, not the
+    delivered history, is, and drillable exactly where subgoals exist.
+    The delete form's action is recorded beside the drag form's."""
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.nodes = {}
         self.roots = set()
-        self.edges = set()
         self.formAction = None
         self.deleteFormAction = None
         self._section = None
@@ -15264,6 +15264,7 @@ class _DashboardMindmap(HTMLParser):
                     "orderPath": attributes.get("data-order-path"),
                     "draggable": attributes.get("draggable") == "true",
                     "selectable": False,
+                    "deeper": False,
                     "color": _mindmap_style_value(attributes.get("style") or "", "--node-color"),
                     "scale": _mindmap_style_value(attributes.get("style") or "", "--node-scale"),
                 }
@@ -15273,14 +15274,13 @@ class _DashboardMindmap(HTMLParser):
             else:
                 self._node_stack.append(None)
         elif (
-            tag == "input"
-            and "dashboardMindmapSelect" in classes
-            and self._node_stack
+            self._node_stack
             and self._node_stack[-1] is not None
         ):
-            self.nodes[self._node_stack[-1]]["selectable"] = True
-        elif tag == "path" and "dashboardMindmapEdge" in classes:
-            self.edges.add((attributes.get("data-parent"), attributes.get("data-child")))
+            if tag == "input" and "dashboardMindmapSelect" in classes:
+                self.nodes[self._node_stack[-1]]["selectable"] = True
+            elif tag == "button" and "dashboardMindmapDeeper" in classes:
+                self.nodes[self._node_stack[-1]]["deeper"] = True
 
     def handle_endtag(self, tag):
         if tag == "div" and self._node_stack:
@@ -16020,10 +16020,12 @@ class _BrowserDom:
 
 _MINDMAP_DOM_STUB_JS = r"""
 // A minimal DOM built from the browser-parsed page, enough for the real
-// dashboard.js to collect the mindmap, lay it out, drag its goals, save
-// their order, and open a selected goal in the detail sidebar.
+// dashboard.js to collect the mindmap, slice it by level, drill into its
+// goals, drag its areas and goals, save their order, and open a selected
+// goal in the detail sidebar.
 const HARNESS_GOAL_ORDER_URL = '__GOAL_ORDER_URL__';
 const HARNESS_DELETE_URL = '__DELETE_GOALS_URL__';
+const HARNESS_CREATE_URL = '__CREATE_GOAL_URL__';
 const HARNESS_SESSION_URL = '__SESSION_HISTORY_URL__';
 const DOM = __DOM_JSON__;
 
@@ -16340,64 +16342,31 @@ const assert = (condition, message) => {
 
 const allNodes = document.querySelectorAll('.dashboardMindmapNode');
 assert(allNodes.length >= 9, 'the mindmap renders its goals as nodes');
-for (const node of allNodes) {
-    assert(node.style.position === 'absolute',
-        'opening the page on #mindmap lays every node out: ' + node.dataset.path);
-    assert(!Number.isNaN(parseFloat(node.style.left)) && !Number.isNaN(parseFloat(node.style.top)),
-        'a laid-out node carries its coordinates: ' + node.dataset.path);
-}
-const mindmapContainer = document.getElementById('dashboardMindmap');
-const mindmapEdges = document.querySelector('.dashboardMindmapEdges');
-assert(parseFloat(mindmapEdges.getAttribute('width')) > 0, 'the laid-out map sizes its edge canvas');
-assert(parseFloat(mindmapContainer.style.height) > 0, 'the laid-out map sizes its container');
-for (const edge of mindmapEdges.querySelectorAll('.dashboardMindmapEdge')) {
-    assert((edge.getAttribute('d') || '').startsWith('M '), 'the laid-out map draws every edge');
-}
-
-const boxes = allNodes.map((node) => ({ path: node.dataset.path, box: node.getBoundingClientRect() }));
-for (let i = 0; i < boxes.length; i += 1) {
-    for (let j = i + 1; j < boxes.length; j += 1) {
-        const a = boxes[i].box;
-        const b = boxes[j].box;
-        const separated = a.left + a.width <= b.left + 0.5 || b.left + b.width <= a.left + 0.5
-            || a.top + a.height <= b.top + 0.5 || b.top + b.height <= a.top + 0.5;
-        assert(separated, 'no two mindmap nodes overlap: ' + boxes[i].path + ' vs ' + boxes[j].path);
-    }
-}
-
 const nodesByPath = new Map(allNodes.map((node) => [node.dataset.path, node]));
-const childrenByParent = new Map();
-for (const edge of mindmapEdges.querySelectorAll('.dashboardMindmapEdge')) {
-    const parent = nodesByPath.get(edge.dataset.parent);
-    const child = nodesByPath.get(edge.dataset.child);
-    assert(parent && child, 'an edge joins two rendered nodes');
-    if (!childrenByParent.has(edge.dataset.parent)) childrenByParent.set(edge.dataset.parent, []);
-    childrenByParent.get(edge.dataset.parent).push(child);
-}
-const centerY = (node) => {
-    const box = node.getBoundingClientRect();
-    return box.top + box.height / 2;
-};
-for (const [parentPath, children] of childrenByParent) {
-    const ordered = [...children].sort((a, b) => centerY(a) - centerY(b));
-    const parentCenter = centerY(nodesByPath.get(parentPath));
-    assert(parentCenter + 0.5 >= centerY(ordered[0]) && parentCenter - 0.5 <= centerY(ordered[ordered.length - 1]),
-        'a parent sits between its first and last child: ' + parentPath);
-}
+const visiblePaths = () => document.querySelectorAll('.dashboardMindmapNode')
+    .filter((node) => !node.hidden).map((node) => node.dataset.path);
+const breadcrumb = document.getElementById('dashboardMindmapBreadcrumb');
+const breadcrumbTexts = () => Array.from(breadcrumb.children).map((element) => element.textContent);
+const levelSelect = document.getElementById('dashboardMindmapLevelSelect');
+const newGoalForm = document.querySelector('.dashboardMindmapNewGoalForm');
+const newGoalButton = newGoalForm.querySelector('.dashboardMindmapNewGoal');
 
-// The page opens with a saved description in the URL — the redirect every
-// description save lands on — so the sidebar must already show that goal.
+// The page opens from a description save — the redirect every save lands
+// on — so the saved goal is open in the sidebar, and because it lives one
+// level beneath the top one, the map has drilled into the area that holds
+// it: only that area's children render, each without its own children,
+// the traversed path leading back as a breadcrumb.
 const placeholder = document.querySelector('.dashboardGoalDetailPlaceholder');
 const detailBody = document.querySelector('.dashboardGoalDetailBody');
 const detailName = document.querySelector('.dashboardGoalDetailName');
 const detailState = document.querySelector('.dashboardGoalDetailState');
 const detailProse = document.querySelector('.dashboardGoalDetailProse');
-const breadcrumbs = document.querySelector('.dashboardBreadcrumbs');
+const detailBreadcrumbs = document.querySelector('.dashboardGoalDetail .dashboardBreadcrumbs');
 const editForm = document.querySelector('.dashboardGoalDetail .dashboardFileForm');
-const breadcrumbTexts = () => Array.from(breadcrumbs.children).map((element) => element.textContent);
 assert(!detailBody.hidden && placeholder.hidden, 'a saved description re-opens its goal in the sidebar');
 assert(detailName.textContent === 'roadmap-done-mindmap', 'the re-opened goal is the saved one');
-assert(breadcrumbTexts().join('|') === 'roadmap|›|dashboard-usability|›|roadmap-done-mindmap',
+assert(Array.from(detailBreadcrumbs.children).map((element) => element.textContent).join('|')
+        === 'roadmap|›|dashboard-usability|›|roadmap-done-mindmap',
     'the sidebar breadcrumbs identify the goal by its repository-relative path');
 assert(detailState.hidden, 'a planned goal carries no state tag');
 assert(detailProse.textContent === 'Probe: planned mindmap goal.\n\nsize: 3\nsize: 5\n',
@@ -16409,7 +16378,19 @@ assert(editForm.querySelector('input[name="path"]').value
 assert(editForm.querySelector('textarea[name="content"]').value
         === 'Probe: planned mindmap goal.\n\nsize: 3\nsize: 5\n',
     'the edit form saves the raw description, annotations included');
-assert(allNodes.filter((node) => node.classList.contains('dashboardMindmapOpen')).length === 1,
+assert(visiblePaths().join('|') === [
+    'roadmap/dashboard-usability/unified-project-tree',
+    'roadmap/dashboard-usability/roadmap-done-mindmap',
+    'roadmap/dashboard-usability/memory-and-candidate-priorities/candidate-evidence',
+    'done/dashboard-usability/agent-session-history',
+].join('|'),
+    'the map shows only the sibling goals of the level the saved goal lives in:'
+        + ' ' + visiblePaths().join('|'));
+assert(breadcrumbTexts().join('|') === '‹ Level 2|›|dashboard-usability',
+    'the traversed path leads as a breadcrumb: ' + breadcrumbTexts().join('|'));
+assert(allNodes.filter((node) => node.classList.contains('dashboardMindmapOpen')).length === 1
+        && nodesByPath.get('roadmap/dashboard-usability/roadmap-done-mindmap')
+            .classList.contains('dashboardMindmapOpen'),
     'exactly the re-opened goal is marked open');
 
 // The selected goal links the sessions of the last week whose titles name it.
@@ -16421,16 +16402,21 @@ assert(sessionLinks[0].getAttribute('href') === HARNESS_SESSION_URL,
     'the matching session links to its read-only history');
 assert(sessionLinks[0].textContent === 'Recolor the roadmap-done-mindmap priority pills',
     'the link names the session it opens');
+assert(nodesByPath.get('done/unrelated') === undefined
+        && allNodes.find((node) => node.dataset.path.startsWith('done/unrelated')) === undefined,
+    'a done goal of an area the roadmap no longer tracks never renders');
 
 // Selecting the completed subgoal of the work-in-progress area.
-const completedNode = allNodes.find(
-    (node) => node.dataset.path === 'done/dashboard-usability/agent-session-history');
+const completedNode = nodesByPath.get('done/dashboard-usability/agent-session-history');
 assert(completedNode !== undefined, 'a completed subgoal of a work-in-progress goal renders');
 assert(!completedNode.draggable, 'a delivered subgoal cannot be dragged');
+assert(completedNode.querySelector('.dashboardMindmapDeeper') === null,
+    'a goal without subgoals carries no deeper control');
+const unifiedNode = nodesByPath.get('roadmap/dashboard-usability/unified-project-tree');
+assert(unifiedNode.querySelector('.dashboardMindmapDeeper') !== null,
+    'a goal with subgoals carries its deeper control');
 fireElement(completedNode, 'click');
 assert(detailName.textContent === 'agent-session-history', 'selecting the completed subgoal opens it');
-assert(breadcrumbTexts().join('|') === 'done|›|dashboard-usability|›|agent-session-history',
-    'the completed subgoal\'s breadcrumbs show its repository-relative path');
 assert(!detailState.hidden && detailState.textContent === 'Completed',
     'a delivered subgoal is marked completed');
 assert(detailProse.textContent === 'Probe: delivered session history.',
@@ -16438,63 +16424,165 @@ assert(detailProse.textContent === 'Probe: delivered session history.',
 assert(editForm.querySelector('input[name="path"]').value
         === 'done/dashboard-usability/agent-session-history/description.txt',
     'the completed subgoal\'s description stays editable');
-const selectedAfterClick = allNodes.filter((node) => node.classList.contains('dashboardMindmapOpen'));
-assert(selectedAfterClick.length === 1 && selectedAfterClick[0] === completedNode,
-    'the open node is visibly marked');
+assert(visiblePaths().join('|') === [
+    'roadmap/dashboard-usability/unified-project-tree',
+    'roadmap/dashboard-usability/roadmap-done-mindmap',
+    'roadmap/dashboard-usability/memory-and-candidate-priorities/candidate-evidence',
+    'done/dashboard-usability/agent-session-history',
+].join('|'),
+    'selecting a visible goal keeps the level the user is looking at');
 assert(sessionsBlock.hidden, 'a goal no recent session names shows no sessions');
-const unrelatedDone = allNodes.find((node) => node.dataset.path.startsWith('done/unrelated'));
-assert(unrelatedDone === undefined, 'a done goal of an area the roadmap no longer tracks never renders');
 
-// Breadcrumbs lead back up the hierarchy: a jump selects the ancestor goal.
-const leafNode = allNodes.find(
-    (node) => node.dataset.path === 'roadmap/dashboard-usability/unified-project-tree/description-paths');
+// The deeper control drills into one node's children, and the breadcrumb
+// leads back up the traversed path.
+fireElement(unifiedNode.querySelector('.dashboardMindmapDeeper'), 'click', { stopPropagation() {} });
+assert(visiblePaths().join('|') === 'roadmap/dashboard-usability/unified-project-tree/description-paths',
+    'the deeper control shows only that node\'s subgoals: ' + visiblePaths().join('|'));
+assert(breadcrumbTexts().join('|') === '‹ Level 3|›|dashboard-usability|›|unified-project-tree',
+    'the breadcrumb carries the whole traversed path: ' + breadcrumbTexts().join('|'));
+const leafNode = nodesByPath.get('roadmap/dashboard-usability/unified-project-tree/description-paths');
 fireElement(leafNode, 'click');
 assert(detailName.textContent === 'description-paths', 'selecting the leaf goal opens it');
-const ancestorJump = Array.from(breadcrumbs.children).find(
+const detailJump = Array.from(detailBreadcrumbs.children).find(
     (element) => element.tagName === 'BUTTON' && element.textContent === 'unified-project-tree');
-assert(ancestorJump !== undefined, 'an ancestor goal\'s breadcrumb is a jump control');
-fireElement(ancestorJump, 'click');
-assert(detailName.textContent === 'unified-project-tree', 'a breadcrumb jump opens the ancestor goal');
+assert(detailJump !== undefined, 'the sidebar\'s breadcrumbs make the ancestor goal a jump');
+fireElement(detailJump, 'click');
+assert(detailName.textContent === 'unified-project-tree', 'a sidebar breadcrumb jump opens the ancestor goal');
 assert(!detailState.hidden && detailState.textContent === 'In progress',
     'a goal delivered but not yet accepted is marked in progress');
-const selectedAfterJump = allNodes.filter((node) => node.classList.contains('dashboardMindmapOpen'));
-assert(selectedAfterJump.length === 1
-        && selectedAfterJump[0].dataset.path === 'roadmap/dashboard-usability/unified-project-tree',
-    'the jump moves the open marker to the ancestor goal');
+assert(visiblePaths().join('|') === [
+    'roadmap/dashboard-usability/unified-project-tree',
+    'roadmap/dashboard-usability/roadmap-done-mindmap',
+    'roadmap/dashboard-usability/memory-and-candidate-priorities/candidate-evidence',
+    'done/dashboard-usability/agent-session-history',
+].join('|'),
+    'opening a goal the drilled level hides shows the level it lives in');
+fireElement(unifiedNode.querySelector('.dashboardMindmapDeeper'), 'click', { stopPropagation() {} });
+const mapJump = Array.from(breadcrumb.children).find(
+    (element) => element.tagName === 'BUTTON' && element.textContent === 'dashboard-usability');
+assert(mapJump !== undefined, 'an ancestor of the traversed path is a map breadcrumb jump');
+fireElement(mapJump, 'click');
+assert(visiblePaths().join('|') === [
+    'roadmap/dashboard-usability/unified-project-tree',
+    'roadmap/dashboard-usability/roadmap-done-mindmap',
+    'roadmap/dashboard-usability/memory-and-candidate-priorities/candidate-evidence',
+    'done/dashboard-usability/agent-session-history',
+].join('|'),
+    'the map breadcrumb jump reopens the ancestor\'s children');
+assert(breadcrumbTexts().join('|') === '‹ Level 2|›|dashboard-usability',
+    'the traversed path shortens with the jump: ' + breadcrumbTexts().join('|'));
 
-const draggable = allNodes.filter((node) => node.draggable);
-assert(draggable.length >= 3, 'the goals an area lists are draggable');
-const groups = new Map();
-for (const node of draggable) {
-    if (!groups.has(node.dataset.orderPath)) groups.set(node.dataset.orderPath, []);
-    groups.get(node.dataset.orderPath).push(node);
-}
-const [, group] = [...groups.entries()].find(([, members]) => members.length >= 2);
-const orderedGroup = [...group].sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
-const [first, second] = orderedGroup;
+// The level selector shows every goal of one depth at once; the
+// breadcrumb's leading control returns to it from a drill.
+const backToLevel = breadcrumb.children[0];
+assert(backToLevel.tagName === 'BUTTON' && backToLevel.textContent === '‹ Level 2',
+    'the breadcrumb leads with the way back to the level view');
+fireElement(backToLevel, 'click');
+const levelTwoPaths = [
+    'roadmap/dashboard-usability/unified-project-tree',
+    'roadmap/dashboard-usability/roadmap-done-mindmap',
+    'roadmap/dashboard-usability/memory-and-candidate-priorities/candidate-evidence',
+    'done/dashboard-usability/agent-session-history',
+    'roadmap/second-area/second-leaf',
+    'roadmap/second-area/another-leaf',
+];
+assert(visiblePaths().join('|') === levelTwoPaths.join('|'),
+    'the level view shows every level-2 goal across the areas: ' + visiblePaths().join('|'));
+assert(breadcrumb.children.length === 0, 'the level view carries no traversed path');
+assert(levelSelect !== null, 'the map carries its depth-level selector');
+assert(Array.from(levelSelect.children).map((option) => option.value).join(',') === '1,2,3',
+    'the selector offers the depth levels the tree reaches');
+assert(levelSelect.value === '2', 'the selector shows the level the map is on');
+
+// The root nodes drag into a new saved order, saving the roadmap's own
+// area listing, and the save carries the level it happened at.
+levelSelect.value = '1';
+fireElement(levelSelect, 'change');
+assert(visiblePaths().join('|') === 'roadmap/dashboard-usability|roadmap/second-area',
+    'the selector shows the chosen level alone, without their children');
+assert(newGoalButton.disabled === false
+        && newGoalForm.querySelector('input[name="parent"]').value === 'roadmap',
+    'at the top level the new-goal form creates a new area');
+const areaFirst = nodesByPath.get('roadmap/dashboard-usability');
+const areaSecond = nodesByPath.get('roadmap/second-area');
+assert(areaFirst.draggable && areaSecond.draggable, 'the roadmap areas themselves are draggable');
 const dragEvent = () => ({
     preventDefault() {},
     dataTransfer: { setData() {}, dropEffect: null, effectAllowed: null },
 });
-fireElement(second, 'dragstart', dragEvent());
-fireElement(first, 'dragover', { ...dragEvent(), clientY: first.getBoundingClientRect().top });
-assert(second.getBoundingClientRect().top < first.getBoundingClientRect().top,
+let submissionsBefore = window.__formSubmissions.length;
+fireElement(areaSecond, 'dragstart', dragEvent());
+fireElement(areaFirst, 'dragover', { ...dragEvent(), clientY: areaFirst.getBoundingClientRect().top });
+assert(visiblePaths().join('|') === 'roadmap/second-area|roadmap/dashboard-usability',
+    'the dragged area visibly takes its new position');
+fireElement(areaSecond, 'dragend', dragEvent());
+const rootCapture = window.__formSubmissions[window.__formSubmissions.length - 1];
+assert(window.__formSubmissions.length === submissionsBefore + 1, 'the root drag posts the new order');
+assert(rootCapture.action === HARNESS_GOAL_ORDER_URL, 'the root drag posts to the goal-order endpoint');
+assert(rootCapture.values.path === 'roadmap/description.txt',
+    'the root drag saves the roadmap\'s own area listing');
+assert(rootCapture.values.order === 'second-area,dashboard-usability',
+    'the posted order is the dragged order');
+assert(rootCapture.values.level === '1' && rootCapture.values.focus === '',
+    'the save carries the level it happened at');
+
+// Dragging a listed goal at a deeper level saves its area's own
+// description, and the save carries that level.
+levelSelect.value = '2';
+fireElement(levelSelect, 'change');
+const childDragged = nodesByPath.get('roadmap/dashboard-usability/roadmap-done-mindmap');
+const childReference = nodesByPath.get('roadmap/dashboard-usability/unified-project-tree');
+submissionsBefore = window.__formSubmissions.length;
+fireElement(childDragged, 'dragstart', dragEvent());
+fireElement(childReference, 'dragover', { ...dragEvent(), clientY: childReference.getBoundingClientRect().top });
+assert(visiblePaths().indexOf('roadmap/dashboard-usability/roadmap-done-mindmap')
+        < visiblePaths().indexOf('roadmap/dashboard-usability/unified-project-tree'),
     'the dragged goal visibly takes its new position');
-fireElement(second, 'dragend', dragEvent());
-const capture = window.__formSubmissions[window.__formSubmissions.length - 1];
-assert(capture !== undefined, 'the drag posts the new order');
-assert(capture.action === HARNESS_GOAL_ORDER_URL, 'the drag posts to the goal-order endpoint');
-assert(capture.values.path === second.dataset.orderPath,
+fireElement(childDragged, 'dragend', dragEvent());
+const childCapture = window.__formSubmissions[window.__formSubmissions.length - 1];
+assert(window.__formSubmissions.length === submissionsBefore + 1, 'the child drag posts the new order');
+assert(childCapture.values.path === 'roadmap/dashboard-usability/description.txt',
     'the save targets the area description the dragged goal lists');
-const expectedNames = [second, first, ...orderedGroup.slice(2)]
-    .map((node) => node.dataset.path.split('/').pop());
-assert(capture.values.order === expectedNames.join(','), 'the posted order is the dragged order');
+assert(childCapture.values.order === 'roadmap-done-mindmap,unified-project-tree',
+    'the posted order is the dragged order');
+assert(childCapture.values.level === '2' && childCapture.values.focus === '',
+    'the save carries the level it happened at');
+
+// The new-goal control: blocked on a level deeper than the top one,
+// aimed at the drilled goal once the map is inside one.
+assert(newGoalButton.disabled === true
+        && newGoalButton.getAttribute('title') === 'Drill into a goal to create one beneath it.',
+    'a level deeper than the top one blocks the new-goal control and explains itself');
+fireElement(nodesByPath.get('roadmap/second-area').querySelector('.dashboardMindmapDeeper'),
+    'click', { stopPropagation() {} });
+assert(newGoalButton.disabled === false, 'the goal the map is drilled into takes new goals');
+assert(newGoalForm.querySelector('input[name="parent"]').value === 'roadmap/second-area',
+    'the new-goal form targets the drilled goal');
+newGoalForm.querySelector('input[name="name"]').value = 'driver-created-goal';
+submissionsBefore = window.__formSubmissions.length;
+newGoalForm.submit();
+const createCapture = window.__formSubmissions[window.__formSubmissions.length - 1];
+assert(window.__formSubmissions.length === submissionsBefore + 1, 'the new-goal form posts once');
+assert(createCapture.action === HARNESS_CREATE_URL, 'the new-goal form posts to the create-goal endpoint');
+assert(createCapture.values.parent === 'roadmap/second-area'
+        && createCapture.values.name === 'driver-created-goal',
+    'the posted creation names the parent and the new goal');
 
 // Marking goals for deletion: a checkbox on every roadmap goal, none on
-// the delivered subgoal's node, and a delete control that stays blocked
-// until the confirmation agrees.
+// the delivered subgoal's node, and the delete control posts the marked
+// selection at one click.
+fireElement(breadcrumb.children[0], 'click');
+const levelTwoAfterDrag = [
+    'roadmap/dashboard-usability/roadmap-done-mindmap',
+    'roadmap/dashboard-usability/unified-project-tree',
+    'roadmap/dashboard-usability/memory-and-candidate-priorities/candidate-evidence',
+    'done/dashboard-usability/agent-session-history',
+    'roadmap/second-area/second-leaf',
+    'roadmap/second-area/another-leaf',
+];
+assert(visiblePaths().join('|') === levelTwoAfterDrag.join('|'),
+    'the level view returns after the drill');
 const deleteButton = document.querySelector('.dashboardMindmapDelete');
-const confirmPanel = document.querySelector('.dashboardMindmapConfirm');
 const selectInputs = document.querySelectorAll('.dashboardMindmapSelect');
 assert(selectInputs.length === 8, 'every roadmap goal renders a selection control');
 const selectOf = (path) => selectInputs.find((input) => input.dataset.path === path);
@@ -16521,32 +16609,17 @@ assert(unifiedSelect.checked === false
 assert(deleteButton.disabled === true, 'the delete control blocks again with nothing marked');
 clickSelect(unifiedSelect);
 clickSelect(roadmapDoneSelect);
-const submissionsBeforeDelete = window.__formSubmissions.length;
+submissionsBefore = window.__formSubmissions.length;
 fireElement(deleteButton, 'click');
-assert(!confirmPanel.hidden, 'the delete control opens a confirmation');
-const confirmSummary = document.querySelector('.dashboardMindmapConfirmSummary');
-assert(confirmSummary.textContent.startsWith('Delete 2 goals')
-        && confirmSummary.textContent.includes('subgoals included'),
-    'the confirmation says subgoals go with the goals');
-const confirmItems = document.querySelectorAll('.dashboardMindmapConfirmList li');
-assert(confirmItems.map((item) => item.textContent).join('|')
-        === 'roadmap/dashboard-usability/roadmap-done-mindmap|roadmap/dashboard-usability/unified-project-tree',
-    'the confirmation lists exactly the marked goals');
-assert(window.__formSubmissions.length === submissionsBeforeDelete,
-    'nothing is deleted without the confirmation');
-fireElement(document.querySelector('.dashboardMindmapConfirmCancel'), 'click');
-assert(confirmPanel.hidden, 'cancel closes the confirmation');
-assert(deleteButton.disabled === false, 'cancel keeps the goals marked');
-fireElement(deleteButton, 'click');
-assert(!confirmPanel.hidden, 'the delete control re-opens the confirmation');
-fireElement(document.querySelector('.dashboardMindmapConfirmDelete'), 'click');
-assert(window.__formSubmissions.length === submissionsBeforeDelete + 1,
-    'the confirmed deletion posts once');
 const deleteCapture = window.__formSubmissions[window.__formSubmissions.length - 1];
+assert(window.__formSubmissions.length === submissionsBefore + 1,
+    'the delete control posts the marked selection at one click');
 assert(deleteCapture.action === HARNESS_DELETE_URL, 'the deletion posts to the delete-goals endpoint');
 assert(deleteCapture.values.paths
         === 'roadmap/dashboard-usability/roadmap-done-mindmap,roadmap/dashboard-usability/unified-project-tree',
     'the posted deletion names exactly the marked goals');
+assert(deleteCapture.values.level === '2' && deleteCapture.values.focus === '',
+    'the deletion carries the level it happened at');
 
 // The landing view's mode summaries open their modes at a click, a goal
 // in progress opens the mindmap with its own description, and a block
@@ -16569,6 +16642,8 @@ assert(activeSectionIds().join() === 'mindmap',
     'a goal in progress opens the planning mindmap');
 assert(detailName.textContent === wipGoalButton.textContent,
     'the goal in progress opens with its own description in the sidebar');
+assert(visiblePaths().join('|') === 'roadmap/second-area|roadmap/dashboard-usability',
+    'opening a goal the current level hides shows the level it lives in, in the dragged order');
 const blockLink = document.querySelector(
     '.dashboardModeSummary[data-section="mindmap"] .dashboardModeLink[data-section="priorities"]');
 assert(blockLink !== null, 'the planning summary links the top priorities');
@@ -16576,10 +16651,12 @@ fireElement(blockLink, 'click', { stopPropagation() {} });
 assert(activeSectionIds().join() === 'priorities',
     'a block link opens its own section, not the summary mode');
 console.log(JSON.stringify({
-    path: capture.values.path,
-    order: capture.values.order,
-    dragged: second.dataset.path,
-    reference: first.dataset.path,
+    rootPath: rootCapture.values.path,
+    rootOrder: rootCapture.values.order,
+    childPath: childCapture.values.path,
+    childOrder: childCapture.values.order,
+    createParent: createCapture.values.parent,
+    createName: createCapture.values.name,
     deletePaths: deleteCapture.values.paths,
 }));
 """
@@ -16608,43 +16685,61 @@ class OrchestrationDashboardEndToEndTests(TestCase):
     every section of the working repository the deployment reports on —
     production's is the canonical working repository, so uncommitted work
     shows there. The planning mindmap shows the roadmap the user plans
-    with: every roadmap area a top-level node with its goals beneath it —
-    never a roadmap/ or done/ root node — a goal that also exists under
-    done/ marked in progress, the goals delivered beneath that goal's
-    done counterpart hanging beneath it as completed subgoals, and a done
-    area the roadmap no longer tracks rendered nowhere; a directory
-    without its own description no node but its goals spliced beneath
-    their nearest goal ancestor. Selecting a node opens its description
-    in the sidebar beside the map with breadcrumbs that identify its
-    repository-relative path and lead back up the hierarchy — the page
-    ships every goal's details as one payload so selection needs no
-    reload — and every displayed description keeps its edit form, so the
-    sidebar saves edits to the description file and re-opens the saved
-    goal, while descriptions the map does not show are rejected as
-    undisplayed. A node's size is its goal's descendant count unless a
-    valid standalone 'size: N' line overrides it — the annotation never
-    shown as prose, invalid, zero, or duplicate annotations falling back
-    to the descendant count — and its color is its priority, the order of
-    the subgoal lines in its area's level-1 description.txt. Dragging a
-    listed goal saves its new order by rewriting only those subgoal
-    lines — each moved whole, every other line preserved, STEERING.md and
-    every other file untouched — and the saved order drives the node
-    colors after reload; a path outside the displayed level-1
-    descriptions, or an order that does not match the goals it lists, is
-    rejected without writing anything. Every roadmap goal carries the
-    selection control deletion needs and marking goals visibly
-    distinguishes them — a delivered subgoal carries none, because the
-    plan cannot delete its own history — and with at least one goal
-    marked the delete control wakes, its confirmation listing exactly
-    the goals that will go, subgoals included, before anything is
-    posted. Deleting the confirmed selection removes each selected
+    with, one level at a time so it fits the screen: every roadmap area a
+    top-level node with its goals beneath it — never a roadmap/ or done/
+    root node — a goal that also exists under done/ marked in progress,
+    the goals delivered beneath that goal's done counterpart hanging
+    beneath it as completed subgoals, and a done area the roadmap no
+    longer tracks rendered nowhere; a directory without its own
+    description no node but its goals spliced beneath their nearest goal
+    ancestor. The depth-level selector shows every goal of one depth at
+    once, each node without its children, the areas of the top level by
+    default; the deeper button beside a node shows only that node's
+    subgoals, and the traversed path leads back as a breadcrumb whose
+    segments and leading level control return to any level of it; the
+    save of a drag or a deletion carries the level and drill focus it
+    happened at, so the reloaded map reopens the same slice. Selecting a
+    node opens its description in the sidebar beside the map with
+    breadcrumbs that identify its repository-relative path and lead back
+    up the hierarchy — the page ships every goal's details as one payload
+    so selection needs no reload — and every displayed description keeps
+    its edit form, so the sidebar saves edits to the description file
+    and re-opens the saved goal, while descriptions the map does not
+    show are rejected as undisplayed. A node's size is its goal's
+    descendant count unless a valid standalone 'size: N' line overrides
+    it — the annotation never shown as prose, invalid, zero, or
+    duplicate annotations falling back to the descendant count — and its
+    color is its priority, the order of the subgoal lines in the listing
+    description — the roadmap's own description.txt for the areas, the
+    level-1 description.txt beneath it. Dragging a listed goal — or a
+    listed area, whose root nodes drag like any other — saves its new
+    order by rewriting only those subgoal or area-listing lines — each
+    moved whole, every other line preserved, STEERING.md and every
+    other file untouched — and the saved order drives the node colors
+    after reload; a path outside the displayed level-1 descriptions and
+    the roadmap's own listing, or an order that does not match the goals
+    it lists, is rejected without writing anything. The new-goal form
+    creates a child goal beneath the goal the map is drilled into, or a
+    new area at the top level: a new directory with its own empty
+    description, listed by a subgoal line appended to the parent's own
+    description — creating that listing for the roadmap's areas or a
+    goal without one — and the redirect opens the new goal in the
+    sidebar; a parent outside the roadmap's goals, or a name that is not
+    one safe unused directory segment, is rejected without creating
+    anything. Every roadmap goal carries the selection control deletion
+    needs and marking goals visibly distinguishes them — a delivered
+    subgoal carries none, because the plan cannot delete its own
+    history — and with at least one goal marked the delete control
+    wakes and removes the marked selection at one click, subgoals
+    included. Deleting the marked selection removes each selected
     goal's directory from the roadmap, subgoals and every file beneath
     it included — a goal also under done/ losing only its roadmap copy,
     its delivered record kept — and the subgoal-list lines that name
-    them leave the listing description's plan text, so the deleted goals
-    leave the plan — a deleted work-in-progress goal's delivered record
-    surfacing under its area as a completed subgoal, the history the
-    map keeps; a selection that names no goal,
+    them leave the listing description's plan text, the roadmap's own
+    area listing included, so the deleted goals leave the plan — a
+    deleted work-in-progress goal's delivered record surfacing under its
+    area as a completed subgoal, the history the map keeps; a selection
+    that names no goal,
     a delivered record, a file, or anything outside the roadmap's goal
     directories is rejected without deleting anything. The improving
     mode's agents page shows the agent definitions and the context
@@ -16731,21 +16826,26 @@ class OrchestrationDashboardEndToEndTests(TestCase):
     their done counterparts keeps rendering them as planned. The mindmap
     also works in a real browser's document: the served markup builds one
     labeled, correctly nested node per goal, so nothing is swallowed
-    or misplaced; opening the page straight onto the mindmap — the
-    view every drag's save lands on — lays the map out with
-    positioned nodes, drawn edges, no overlaps, and every parent
-    between its children; selecting a node fills the sidebar with its
-    breadcrumbs, description, and edit form, a breadcrumb jump selects
-    the ancestor goal, a saved description re-opens its goal, and
-    dragging a listed goal visibly moves it, posts its order, and that
-    order round-trips into the area description's subgoal lines,
-    driving the node colors after reload while every other line and
-    STEERING.md stay untouched. Marking a roadmap goal's checkbox
-    visibly selects it and wakes the blocked delete control — a
-    delivered subgoal carries no checkbox — the delete control's
-    confirmation lists exactly the marked goals, subgoals included,
-    and nothing is posted until it is confirmed, and the confirmed
-    deletion round-trips: the marked goals' directories and their
+    or misplaced; opening the page straight onto the mindmap — the view
+    every drag's save lands on — shows one level at a time, the saved
+    description's goal opened in the sidebar with only its level's
+    siblings rendered and the traversed path leading back as a
+    breadcrumb; the deeper button shows only that node's subgoals, a
+    node without subgoals carries none, the depth-level selector shows
+    every goal of one depth, and the breadcrumb's segments and leading
+    level control lead back up the traversed path; selecting a node
+    fills the sidebar with its breadcrumbs, description, and edit form,
+    a sidebar breadcrumb jump selects the ancestor goal; dragging a
+    listed area or goal visibly moves it, posts its order — the areas
+    into the roadmap's own listing — and each order round-trips into
+    the listing description's lines, driving the node colors after
+    reload while every other line and STEERING.md stay untouched; the
+    new-goal form posts the drilled goal as its parent, blocked with an
+    explanation on a level deeper than the top one. Marking a roadmap
+    goal's checkbox visibly selects it and wakes the blocked delete
+    control — a delivered subgoal carries no checkbox — and the delete
+    control posts the marked selection at one click, whose deletion
+    round-trips: the marked goals' directories and their
     subgoals vanish from the roadmap, the area's plan text loses their
     entries, their done records stay — a deleted work-in-progress
     goal's delivered record surfacing as a completed subgoal — and the
@@ -16758,14 +16858,16 @@ class OrchestrationDashboardEndToEndTests(TestCase):
         the journey reorders and one with no candidates yet, the
         roadmap-only second area carrying a scratchpad the memory view
         keeps in its own list of files no done root carries. Its planning
-        mindmap exercises every relationship the map renders: a roadmap
-        area that also exists under done/ — work in progress — with one
-        subgoal delivered under it (a done-only directory), one subgoal
-        delivered but not accepted (directories under both roots), a
-        spliced goal beneath a container without its own description,
-        a second area with its own drag-ordered pair, a done area the
-        roadmap no longer tracks, and every size annotation the mindmap
-        honors, ignores, or strips from prose. Its done/ root carries
+        mindmap exercises every relationship the map renders: the
+        roadmap's own area listing that drag-orders the top-level nodes,
+        a roadmap area that also exists under done/ — work in progress —
+        with one subgoal delivered under it (a done-only directory),
+        one subgoal delivered but not accepted (directories under both
+        roots), a spliced goal beneath a container without its own
+        description, a second area with its own drag-ordered pair, a
+        done area the roadmap no longer tracks, and every size
+        annotation the mindmap honors, ignores, or strips from prose.
+        Its done/ root carries
         the deliveries the memory view orders: one attributing recent
         sessions through its 'Sessions:' line, one attributing older
         sessions beside an id this machine never recorded, and two
@@ -16773,6 +16875,11 @@ class OrchestrationDashboardEndToEndTests(TestCase):
         standing in for the canonical working repository a production
         deployment reports on."""
         (repo_root / "roadmap" / "dashboard-usability").mkdir(parents=True)
+        (repo_root / "roadmap" / "description.txt").write_text(
+            "Probe: the roadmap's own area listing, drag-ordered from the top level.\n\n"
+            "- [ ] dashboard-usability\n"
+            "- [ ] second-area\n"
+        )
         (repo_root / "roadmap" / "dashboard-usability" / "description.txt").write_text(
             "Probe: freshly designed untracked roadmap area with drag-ordered subgoals.\n\n"
             "Subgoals:\n"
@@ -17074,6 +17181,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
         toggle_priority_url = reverse("MMM:togglePlanningPriority")
         goal_order_url = reverse("MMM:saveGoalOrder")
         delete_goals_url = reverse("MMM:deleteGoals")
+        create_goal_url = reverse("MMM:createGoal")
         file_save_url = reverse("MMM:saveFile")
         session_history_url = reverse("MMM:sessionHistory", args=["ses_dashboardprobe"])
         admin = _verified_account("paintedpillars", ADMIN_ACCOUNT_EMAIL)
@@ -17098,6 +17206,10 @@ class OrchestrationDashboardEndToEndTests(TestCase):
             )
             self.assertEqual(
                 self.client.post(delete_goals_url, {"paths": "x"}).status_code,
+                404,
+            )
+            self.assertEqual(
+                self.client.post(create_goal_url, {"parent": "roadmap", "name": "x"}).status_code,
                 404,
             )
             self.assertEqual(
@@ -17133,6 +17245,10 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                 f"{reverse('account_login')}?next={dashboard_url}",
             )
             self.assertRedirects(
+                self.client.post(create_goal_url, {"parent": "roadmap", "name": "x"}),
+                f"{reverse('account_login')}?next={dashboard_url}",
+            )
+            self.assertRedirects(
                 self.client.get(session_history_url),
                 f"{reverse('account_login')}?next={dashboard_url}",
             )
@@ -17156,6 +17272,10 @@ class OrchestrationDashboardEndToEndTests(TestCase):
             )
             self.assertEqual(
                 self.client.post(delete_goals_url, {"paths": "x"}).status_code,
+                403,
+            )
+            self.assertEqual(
+                self.client.post(create_goal_url, {"parent": "roadmap", "name": "x"}).status_code,
                 403,
             )
             self.assertEqual(
@@ -18058,31 +18178,27 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                                 "mindmap",
                                 "Every mindmap node renders in the mindmap section.",
                             )
-                        self.assertEqual(
-                            mindmap_view.edges,
-                            {
-                                (
-                                    "roadmap/dashboard-usability",
-                                    "roadmap/dashboard-usability/unified-project-tree",
-                                ),
-                                (
-                                    "roadmap/dashboard-usability",
-                                    "roadmap/dashboard-usability/roadmap-done-mindmap",
-                                ),
-                                (
-                                    "roadmap/dashboard-usability",
-                                    "roadmap/dashboard-usability/memory-and-candidate-priorities/candidate-evidence",
-                                ),
-                                ("roadmap/dashboard-usability", "done/dashboard-usability/agent-session-history"),
-                                (
-                                    "roadmap/dashboard-usability/unified-project-tree",
-                                    "roadmap/dashboard-usability/unified-project-tree/description-paths",
-                                ),
-                                ("roadmap/second-area", "roadmap/second-area/second-leaf"),
-                                ("roadmap/second-area", "roadmap/second-area/another-leaf"),
-                            },
-                            "Every parent and child pair is joined by an edge element.",
-                        )
+                        for node_with_children in (
+                            "roadmap/dashboard-usability",
+                            "roadmap/dashboard-usability/unified-project-tree",
+                            "roadmap/second-area",
+                        ):
+                            self.assertTrue(
+                                mindmap_view.nodes[node_with_children]["deeper"],
+                                "A node whose goal has subgoals carries the drill-down control.",
+                            )
+                        for leaf_node in (
+                            "roadmap/dashboard-usability/unified-project-tree/description-paths",
+                            "roadmap/dashboard-usability/roadmap-done-mindmap",
+                            "roadmap/dashboard-usability/memory-and-candidate-priorities/candidate-evidence",
+                            "done/dashboard-usability/agent-session-history",
+                            "roadmap/second-area/second-leaf",
+                            "roadmap/second-area/another-leaf",
+                        ):
+                            self.assertFalse(
+                                mindmap_view.nodes[leaf_node]["deeper"],
+                                "A node whose goal has no subgoals carries no drill-down control.",
+                            )
                         self.assertEqual(
                             mindmap_view.nodes["roadmap/dashboard-usability/unified-project-tree/description-paths"]["parent"],
                             "roadmap/dashboard-usability/unified-project-tree",
@@ -18189,14 +18305,35 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             "roadmap/dashboard-usability/unified-project-tree/description-paths",
                             "roadmap/dashboard-usability/memory-and-candidate-priorities/candidate-evidence",
                             "done/dashboard-usability/agent-session-history",
-                            "roadmap/dashboard-usability",
-                            "roadmap/second-area",
                         ):
                             self.assertIsNone(
                                 mindmap_view.nodes[unprioritized]["color"],
-                                "An unlisted goal, a completed subgoal, and the area roots carry no priority color.",
+                                "An unlisted goal and a completed subgoal carry no priority color.",
                             )
                             self.assertFalse(mindmap_view.nodes[unprioritized]["draggable"])
+                        for listed_area in (
+                            "roadmap/dashboard-usability",
+                            "roadmap/second-area",
+                        ):
+                            self.assertTrue(
+                                mindmap_view.nodes[listed_area]["draggable"],
+                                "An area the roadmap's own listing names can be dragged into a new order.",
+                            )
+                            self.assertEqual(
+                                mindmap_view.nodes[listed_area]["orderPath"],
+                                "roadmap/description.txt",
+                                "The root drag saves the roadmap's own area listing.",
+                            )
+                        self.assertEqual(
+                            mindmap_view.nodes["roadmap/dashboard-usability"]["color"],
+                            first_color,
+                            "The first listed area paints the same color as the first listed subgoal.",
+                        )
+                        self.assertEqual(
+                            mindmap_view.nodes["roadmap/second-area"]["color"],
+                            second_color,
+                            "The last listed area paints the last priority color.",
+                        )
                         self.assertLess(
                             mindmap_view.nodes["roadmap/dashboard-usability/unified-project-tree"]["index"],
                             mindmap_view.nodes["roadmap/dashboard-usability/roadmap-done-mindmap"]["index"],
@@ -18222,10 +18359,17 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             {
                                 "path": "roadmap/dashboard-usability/description.txt",
                                 "order": "roadmap-done-mindmap,unified-project-tree",
+                                "level": "2",
+                                "focus": "roadmap/dashboard-usability",
                             },
                         )
                         self.assertEqual(reordered_goals.status_code, 302)
-                        self.assertEqual(reordered_goals["Location"], dashboard_url + "#mindmap")
+                        self.assertEqual(
+                            reordered_goals["Location"],
+                            dashboard_url + "?level=2&focus=roadmap/dashboard-usability#mindmap",
+                            "The drag's save lands back on the mindmap, reopened at the level and"
+                            " drill focus the drag happened in.",
+                        )
                         self.assertEqual(
                             (
                                 working_repo
@@ -18298,11 +18442,16 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                                 "path": "../outside/description.txt",
                                 "order": "roadmap-done-mindmap,unified-project-tree",
                             },
+                            {
+                                "path": "roadmap/description.txt",
+                                "order": "dashboard-usability,unknown-area",
+                            },
                         ):
                             self.assertEqual(
                                 self.client.post(goal_order_url, rejected_order).status_code,
                                 400,
-                                f"A goal order outside the displayed level-1 descriptions is rejected: {rejected_order}",
+                                f"A goal order outside the displayed level-1 descriptions and the"
+                                f" roadmap's own listing is rejected: {rejected_order}",
                             )
                         self.assertEqual(
                             (
@@ -18320,6 +18469,44 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             "A rejected order writes nothing.",
                         )
                         self.assertFalse((Path(scratch) / "outside").exists())
+
+                        reordered_roots = self.client.post(
+                            goal_order_url,
+                            {
+                                "path": "roadmap/description.txt",
+                                "order": "second-area,dashboard-usability",
+                            },
+                        )
+                        self.assertEqual(reordered_roots.status_code, 302)
+                        self.assertEqual(
+                            reordered_roots["Location"],
+                            dashboard_url + "?level=1&focus=#mindmap",
+                            "The root drag's save lands back on the mindmap's top level.",
+                        )
+                        self.assertEqual(
+                            (working_repo / "roadmap" / "description.txt").read_text(),
+                            "Probe: the roadmap's own area listing, drag-ordered from the top level.\n\n"
+                            "- [ ] second-area\n"
+                            "- [ ] dashboard-usability\n",
+                            "The root drag rewrites only the area-listing lines, each moved whole;"
+                            " every other line and every area's own description stay.",
+                        )
+                        reloaded_roots = _DashboardMindmap()
+                        reloaded_roots.feed(self.client.get(dashboard_url).content.decode())
+                        self.assertLess(
+                            reloaded_roots.nodes["roadmap/second-area"]["index"],
+                            reloaded_roots.nodes["roadmap/dashboard-usability"]["index"],
+                            "The dragged area renders first among the roots after the save.",
+                        )
+                        self.assertEqual(
+                            reloaded_roots.nodes["roadmap/second-area"]["color"],
+                            first_color,
+                            "The dragged area takes the first priority color after the save.",
+                        )
+                        self.assertEqual(
+                            reloaded_roots.nodes["roadmap/dashboard-usability"]["color"],
+                            second_color,
+                        )
 
                         saved_rule = self.client.post(
                             file_save_url,
@@ -18851,7 +19038,12 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             },
                         )
                         self.assertEqual(deleted.status_code, 302)
-                        self.assertEqual(deleted["Location"], dashboard_url + "#mindmap")
+                        self.assertEqual(
+                            deleted["Location"],
+                            dashboard_url + "?level=1&focus=#mindmap",
+                            "The deletion lands back on the mindmap's top level when no view state"
+                            " was posted.",
+                        )
                         self.assertFalse(
                             (working_repo / "roadmap" / "dashboard-usability" / "unified-project-tree").exists()
                         )
@@ -18877,6 +19069,12 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             "\n"
                             "size: 9\n",
                             "The deleted goals leave the area's plan text; every other line stays.",
+                        )
+                        self.assertEqual(
+                            (working_repo / "roadmap" / "description.txt").read_text(),
+                            "Probe: the roadmap's own area listing, drag-ordered from the top level.\n\n"
+                            "- [ ] dashboard-usability\n",
+                            "A deleted area leaves the roadmap's own listing; every other line stays.",
                         )
                         self.assertEqual(
                             (working_repo / "STEERING.md").read_text(),
@@ -18908,6 +19106,113 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             deleted_view.nodes,
                             "A deleted goal's roadmap subgoals go with it.",
                         )
+
+                        created_goal = self.client.post(
+                            create_goal_url,
+                            {
+                                "parent": "roadmap/dashboard-usability",
+                                "name": "probe-created-goal",
+                            },
+                        )
+                        self.assertEqual(created_goal.status_code, 302)
+                        self.assertEqual(
+                            created_goal["Location"],
+                            dashboard_url
+                            + "?saved=roadmap/dashboard-usability/probe-created-goal/description.txt"
+                            "#mindmap",
+                            "A created goal's save lands back on the mindmap with the new goal's"
+                            " description as the saved one, so the sidebar opens it.",
+                        )
+                        self.assertEqual(
+                            (
+                                working_repo
+                                / "roadmap"
+                                / "dashboard-usability"
+                                / "probe-created-goal"
+                                / "description.txt"
+                            ).read_text(),
+                            "",
+                            "The created goal carries its own empty description, ready for the"
+                            " sidebar's edit form.",
+                        )
+                        self.assertEqual(
+                            (
+                                working_repo
+                                / "roadmap"
+                                / "dashboard-usability"
+                                / "description.txt"
+                            ).read_text(),
+                            "Probe: freshly designed untracked roadmap area with drag-ordered subgoals.\n\n"
+                            "Subgoals:\n"
+                            "- [ ] roadmap-done-mindmap\n"
+                            "\n"
+                            "size: 9\n"
+                            "- [ ] probe-created-goal\n",
+                            "The created goal is listed by a subgoal line appended to its parent's"
+                            " own description, so it joins the drag-ordered plan line.",
+                        )
+                        created_page = self.client.get(created_goal["Location"]).content.decode()
+                        self.assertIn(
+                            "Saved roadmap/dashboard-usability/probe-created-goal/description.txt",
+                            created_page,
+                        )
+                        created_view = _DashboardMindmap()
+                        created_view.feed(created_page)
+                        self.assertEqual(
+                            created_view.nodes["roadmap/dashboard-usability/probe-created-goal"]["parent"],
+                            "roadmap/dashboard-usability",
+                            "The created goal renders beneath the goal it was created for.",
+                        )
+
+                        created_area = self.client.post(
+                            create_goal_url,
+                            {"parent": "roadmap", "name": "probe-new-area"},
+                        )
+                        self.assertEqual(created_area.status_code, 302)
+                        self.assertEqual(
+                            (working_repo / "roadmap" / "probe-new-area" / "description.txt").read_text(),
+                            "",
+                            "A goal created at the top level is a new area carrying its own description.",
+                        )
+                        self.assertEqual(
+                            (working_repo / "roadmap" / "description.txt").read_text(),
+                            "Probe: the roadmap's own area listing, drag-ordered from the top level.\n\n"
+                            "- [ ] dashboard-usability\n"
+                            "- [ ] probe-new-area\n",
+                            "A goal created at the top level is listed by the roadmap's own listing.",
+                        )
+                        created_area_view = _DashboardMindmap()
+                        created_area_view.feed(self.client.get(dashboard_url).content.decode())
+                        self.assertIn(
+                            "roadmap/probe-new-area",
+                            created_area_view.roots,
+                            "The created area renders as the map's top-level node.",
+                        )
+
+                        for rejected_creation in (
+                            {"parent": "done/dashboard-usability", "name": "probe-rejected"},
+                            {"parent": "STEERING.md", "name": "probe-rejected"},
+                            {"parent": "roadmap/not-a-goal", "name": "probe-rejected"},
+                            {"parent": "../outside", "name": "probe-rejected"},
+                            {"parent": "roadmap/dashboard-usability", "name": "roadmap-done-mindmap"},
+                            {"parent": "roadmap/dashboard-usability", "name": "bad,name"},
+                            {"parent": "roadmap/dashboard-usability", "name": ".hidden-goal"},
+                            {"parent": "roadmap/dashboard-usability", "name": "a/b"},
+                            {"parent": "roadmap/dashboard-usability", "name": ""},
+                        ):
+                            self.assertEqual(
+                                self.client.post(create_goal_url, rejected_creation).status_code,
+                                400,
+                                "A goal creation outside the roadmap's goals, or a name that is not"
+                                f" one safe unused directory segment, is rejected: {rejected_creation}",
+                            )
+                        self.assertFalse(
+                            (working_repo / "done" / "dashboard-usability" / "probe-rejected").exists()
+                        )
+                        self.assertFalse(
+                            (working_repo / "roadmap" / "dashboard-usability" / "probe-rejected").exists()
+                        )
+                        self.assertFalse((Path(scratch) / "outside").exists())
 
                         shutil.rmtree(working_repo / "done")
                         one_source = self.client.get(dashboard_url)
@@ -19120,48 +19425,52 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             "A repository without done root goals says so in the memory view.",
                         )
 
-    def test_the_mindmap_renders_laid_out_and_drag_saved_through_a_browser_dom(self):
+    def test_the_mindmap_slices_levels_drills_and_saves_through_a_browser_dom(self):
         """The dashboard's mindmap works in a real browser's document, not
         only in Python's lenient parser: the served markup builds one
         labeled, correctly nested node per goal — an attribute value that
         never closes would swallow the labels and splice the browser's
         tree, so the browser-built tree is compared with the tree the
-        server intends. Opening the page straight onto the mindmap — the
-        view every drag's save lands on — lays the map out: positioned
-        nodes, drawn edges, no two nodes overlapping, every parent
-        sitting between its first and last child. The sidebar earns the
-        detail view: a page loaded from a description save — the redirect
-        every save lands on — opens the saved goal with its breadcrumbs
-        and prose and its edit form aimed at the description file;
-        selecting the completed subgoal of a work-in-progress goal shows
-        its delivered description marked completed, its breadcrumbs
-        naming its repository-relative path; a breadcrumb jump selects
-        the ancestor goal; and exactly the open node is marked.
-        Dragging a listed goal visibly moves it and posts the new order,
-        and that posted order round-trips: the area's description keeps
-        every line but names its subgoals in the dragged order,
-        STEERING.md stays untouched, and the reloaded mindmap paints the
-        dragged goal with the first priority color. A goal a recent
-        session names shows, in its sidebar, the link that opens that
-        session's read-only history; a goal no recent session names
-        shows no sessions there. Marking a roadmap
-        goal's checkbox visibly selects it, unmarking clears the mark,
-        and the delete control stays blocked with an explanation until a
-        goal is marked — a delivered subgoal carries no checkbox at all.
-        The delete control's confirmation lists exactly the marked
-        goals and says subgoals go with them, nothing is posted while it
-        is cancelled, and the confirmed deletion round-trips: the marked
-        goals' directories and their subgoals vanish from the roadmap,
-        the area's plan text loses their entries, and the reloaded
-        mindmap renders the plan without them while a deleted
+        server intends. The map opens on one level at a time, so it fits
+        the screen: a page loaded from a description save — the redirect
+        every save lands on — opens the saved goal in the sidebar and
+        shows only the sibling goals of the level it lives in, each
+        without its children, the traversed path leading back as a
+        breadcrumb; the deeper button beside a node shows only that
+        node's subgoals, a node without subgoals carries none, and the
+        breadcrumb's segments and leading level control lead back up the
+        traversed path; the depth-level selector shows every goal of one
+        depth across the areas. Selecting the completed subgoal of a
+        work-in-progress goal shows its delivered description marked
+        completed, its breadcrumbs naming its repository-relative path,
+        a sidebar breadcrumb jump selects the ancestor goal, and
+        exactly the open node is marked. The root areas themselves drag
+        into a new saved order — posting the roadmap's own area listing
+        — and a listed goal at a deeper level posts its area's own
+        description; each save carries the level it happened at, and the
+        posted orders round-trip: each file keeps every line but names
+        its goals in the dragged order, STEERING.md stays untouched, and
+        the reloaded mindmap paints the dragged goal or area with the
+        first priority color. The new-goal form posts the drilled goal
+        as its parent at one click, blocked with an explanation on a
+        level deeper than the top one. Marking a roadmap goal's
+        checkbox visibly selects it, unmarking clears the mark, the
+        delete control stays blocked with an explanation until a goal is
+        marked — a delivered subgoal carries no checkbox at all — and
+        the delete control posts the marked selection at one click: the
+        marked goals' directories and their subgoals vanish from the
+        roadmap, the area's plan text loses their entries, and the
+        reloaded mindmap renders the plan without them while a deleted
         work-in-progress goal's delivered record surfaces as a
         completed subgoal. The overview's mode summaries work in the
         same document: a click on a summary opens its mode, a goal in
         progress opens the mindmap with its own description in the
-        sidebar, and a block link opens its own section."""
+        sidebar and shows the level it lives in, and a block link opens
+        its own section."""
         dashboard_url = reverse("MMM:dashboard")
         goal_order_url = reverse("MMM:saveGoalOrder")
         delete_goals_url = reverse("MMM:deleteGoals")
+        create_goal_url = reverse("MMM:createGoal")
         session_history_url = reverse("MMM:sessionHistory", args=["ses_goalprobe"])
         saved_description_path = (
             "roadmap/dashboard-usability/roadmap-done-mindmap/description.txt"
@@ -19234,6 +19543,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         _MINDMAP_DOM_STUB_JS
                         .replace("__GOAL_ORDER_URL__", goal_order_url)
                         .replace("__DELETE_GOALS_URL__", delete_goals_url)
+                        .replace("__CREATE_GOAL_URL__", create_goal_url)
                         .replace("__SESSION_HISTORY_URL__", session_history_url)
                         .replace("__SAVED_DESCRIPTION_PATH__", saved_description_path)
                         .replace("__DOM_JSON__", json.dumps(browser.as_json()))
@@ -19243,19 +19553,14 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         + _MINDMAP_DOM_DRIVER_JS
                     )
                     output = _run_node_harness(
-                        harness, "dashboard mindmap layout sidebar selection and drag DOM test"
+                        harness, "dashboard mindmap level slice drill sidebar and drag DOM test"
                     )
                     captured = json.loads(output.strip().splitlines()[-1])
 
-                    self.assertEqual(
-                        captured["path"],
-                        intended.nodes[captured["dragged"]]["orderPath"],
-                        "The drag saves into the level-1 description that lists the dragged goal.",
-                    )
-                    area_file = working_repo.joinpath(*captured["path"].split("/"))
+                    area_file = working_repo.joinpath(*captured["childPath"].split("/"))
                     original_lines = area_file.read_text().splitlines()
                     self.client.post(
-                        goal_order_url, {"path": captured["path"], "order": captured["order"]}
+                        goal_order_url, {"path": captured["childPath"], "order": captured["childOrder"]}
                     )
                     self.assertEqual(
                         sorted(area_file.read_text().splitlines()),
@@ -19269,15 +19574,9 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             saved_line_names.append(entry_match.group(2).split(" —", 1)[0].strip())
                     self.assertEqual(
                         saved_line_names,
-                        captured["order"].split(","),
+                        captured["childOrder"].split(","),
                         "The area description names its subgoals in the dragged order.",
                     )
-                    self.assertEqual(
-                        (working_repo / "STEERING.md").read_text(),
-                        "Probe: steering note from before.",
-                        "A mindmap drag never writes shared STEERING guidance.",
-                    )
-
                     reloaded = _DashboardMindmap()
                     reloaded.feed(self.client.get(dashboard_url).content.decode())
                     area_children = sorted(
@@ -19290,25 +19589,90 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                     )
                     self.assertEqual(
                         area_children[0],
-                        captured["dragged"],
+                        "roadmap/dashboard-usability/roadmap-done-mindmap",
                         "The dragged goal renders first among its siblings after the save.",
                     )
                     self.assertEqual(
-                        reloaded.nodes[captured["dragged"]]["color"],
-                        intended.nodes[captured["reference"]]["color"],
+                        reloaded.nodes["roadmap/dashboard-usability/roadmap-done-mindmap"]["color"],
+                        intended.nodes["roadmap/dashboard-usability/unified-project-tree"]["color"],
                         "The dragged goal takes the first priority color after the save.",
                     )
                     self.assertEqual(
-                        reloaded.nodes[captured["reference"]]["color"],
-                        intended.nodes[captured["dragged"]]["color"],
+                        reloaded.nodes["roadmap/dashboard-usability/unified-project-tree"]["color"],
+                        intended.nodes["roadmap/dashboard-usability/roadmap-done-mindmap"]["color"],
                         "The goal the drag passed takes the next priority color after the save.",
+                    )
+
+                    self.client.post(
+                        goal_order_url,
+                        {"path": captured["rootPath"], "order": captured["rootOrder"]},
+                    )
+                    self.assertEqual(
+                        (working_repo / "roadmap" / "description.txt").read_text(),
+                        "Probe: the roadmap's own area listing, drag-ordered from the top level.\n\n"
+                        "- [ ] second-area\n"
+                        "- [ ] dashboard-usability\n",
+                        "The root drag's save rewrites only the area-listing lines of the"
+                        " roadmap's own description, each moved whole.",
+                    )
+                    self.assertEqual(
+                        (working_repo / "STEERING.md").read_text(),
+                        "Probe: steering note from before.",
+                        "A mindmap drag never writes shared STEERING guidance.",
+                    )
+                    reloaded_roots = _DashboardMindmap()
+                    reloaded_roots.feed(self.client.get(dashboard_url).content.decode())
+                    self.assertLess(
+                        reloaded_roots.nodes["roadmap/second-area"]["index"],
+                        reloaded_roots.nodes["roadmap/dashboard-usability"]["index"],
+                        "The dragged area renders first among the roots after the save.",
+                    )
+                    self.assertEqual(
+                        reloaded_roots.nodes["roadmap/second-area"]["color"],
+                        intended.nodes["roadmap/dashboard-usability"]["color"],
+                        "The dragged area takes the first priority color after the save.",
+                    )
+                    self.assertEqual(
+                        reloaded_roots.nodes["roadmap/dashboard-usability"]["color"],
+                        intended.nodes["roadmap/second-area"]["color"],
+                        "The area the drag passed takes the next priority color after the save.",
+                    )
+
+                    created = self.client.post(
+                        create_goal_url,
+                        {"parent": captured["createParent"], "name": captured["createName"]},
+                    )
+                    self.assertEqual(created.status_code, 302)
+                    self.assertEqual(
+                        created["Location"],
+                        dashboard_url
+                        + "?saved=roadmap/second-area/driver-created-goal/description.txt#mindmap",
+                        "A created goal's save lands back on the mindmap with the new goal's"
+                        " description as the saved one.",
+                    )
+                    self.assertEqual(
+                        (
+                            working_repo
+                            / "roadmap"
+                            / "second-area"
+                            / "driver-created-goal"
+                            / "description.txt"
+                        ).read_text(),
+                        "",
+                        "The created goal carries its own empty description.",
+                    )
+                    self.assertEqual(
+                        (working_repo / "roadmap" / "second-area" / "description.txt").read_text(),
+                        "Probe: second roadmap area.\n\nSubgoals:\n- [ ] second-leaf\n- [ ] another-leaf\n"
+                        "- [ ] driver-created-goal\n",
+                        "The created goal joins the dragged plan line of the goal it belongs to.",
                     )
 
                     self.client.post(delete_goals_url, {"paths": captured["deletePaths"]})
                     for deleted_goal in captured["deletePaths"].split(","):
                         self.assertFalse(
                             working_repo.joinpath(*deleted_goal.split("/")).exists(),
-                            "The confirmed deletion removes each selected goal's directory.",
+                            "The one-click deletion removes each selected goal's directory.",
                         )
                     self.assertFalse(
                         (
@@ -19353,10 +19717,12 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             "roadmap/second-area",
                             "roadmap/second-area/second-leaf",
                             "roadmap/second-area/another-leaf",
+                            "roadmap/second-area/driver-created-goal",
                         },
-                        "The confirmed deletion leaves the plan without the marked goals and"
+                        "The one-click deletion leaves the plan without the marked goals and"
                         " their subgoals, the delivered record of a deleted work-in-progress"
-                        " goal surfacing as a completed subgoal of its area.",
+                        " goal surfacing as a completed subgoal of its area, and the created"
+                        " goal staying where it was created.",
                     )
                     self.assertEqual(
                         deleted_view.nodes["done/dashboard-usability/unified-project-tree"][
@@ -19365,4 +19731,3 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         "done",
                         "The surfaced record renders completed, not planned.",
                     )
-

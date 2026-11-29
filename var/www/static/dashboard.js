@@ -3,14 +3,7 @@ const overviewModes = Array.from(document.querySelectorAll('.dashboardModeSummar
 const overviewLinks = Array.from(document.querySelectorAll('.dashboardModeLink'));
 const overviewGoals = Array.from(document.querySelectorAll('.dashboardModeGoal'));
 const sections = Array.from(document.querySelectorAll('.dashboardSection'));
-let mindmapEnsureLayout = null;
 let mindmapOpenGoal = null;
-
-function ensureMindmapLayout() {
-    if (mindmapEnsureLayout !== null) {
-        mindmapEnsureLayout();
-    }
-}
 
 function showSection(sectionId) {
     for (const link of navLinks) {
@@ -18,9 +11,6 @@ function showSection(sectionId) {
     }
     for (const section of sections) {
         section.classList.toggle('active', section.id === sectionId);
-    }
-    if (sectionId === 'mindmap') {
-        ensureMindmapLayout();
     }
 }
 
@@ -118,13 +108,11 @@ for (const form of priorityForms) {
 const mindmap = document.getElementById('dashboardMindmap');
 
 if (mindmap) {
-    const LEVEL_GAP = 56;
-    const SIBLING_GAP = 10;
-    const mindmapEdges = document.querySelector('.dashboardMindmapEdges');
     const mindmapNodes = [];
     const nodeByPath = new Map();
     const nodeParents = new Map();
     const nodeChildren = new Map();
+    const nodeDepths = new Map();
 
     function collectMindmapNodes(container, parentPath) {
         for (const element of container.children) {
@@ -146,104 +134,132 @@ if (mindmap) {
         }
     }
     collectMindmapNodes(mindmap, null);
-    const nodeDepths = new Map();
     for (const node of mindmapNodes) {
         const parent = nodeParents.get(node.dataset.path);
-        nodeDepths.set(node.dataset.path, parent === null ? 0 : nodeDepths.get(parent) + 1);
-    }
-    for (const node of mindmapNodes) {
+        nodeDepths.set(node.dataset.path, parent === null ? 1 : nodeDepths.get(parent) + 1);
         mindmap.appendChild(node);
     }
-    let mindmapLaidOut = false;
-    let draggedGoal = null;
-    let lastGoalDragAt = 0;
-
-    mindmapEnsureLayout = () => {
-        if (mindmapLaidOut) {
-            return;
-        }
-        mindmapLaidOut = true;
-        layoutMindmap();
-    };
+    const maxDepth = mindmapNodes.reduce(
+        (deepest, node) => Math.max(deepest, nodeDepths.get(node.dataset.path)), 0);
+    const levelSelect = document.getElementById('dashboardMindmapLevelSelect');
+    const breadcrumb = document.getElementById('dashboardMindmapBreadcrumb');
+    const newGoalForm = document.querySelector('.dashboardMindmapNewGoalForm');
+    const newGoalButton = newGoalForm.querySelector('.dashboardMindmapNewGoal');
+    const deleteForm = document.querySelector('.dashboardMindmapDeleteForm');
+    const deleteButton = document.querySelector('.dashboardMindmapDelete');
+    const pageParams = new URLSearchParams(location.search);
+    let selectedLevel = 1;
+    let focusPath = null;
+    const postedLevel = parseInt(pageParams.get('level') || '1', 10);
+    if (postedLevel >= 1 && postedLevel <= maxDepth) {
+        selectedLevel = postedLevel;
+    }
+    const postedFocus = pageParams.get('focus') || '';
+    if (postedFocus !== '' && nodeByPath.has(postedFocus)) {
+        focusPath = postedFocus;
+    }
 
     mindmapOpenGoal = openGoalDetail;
 
-    function nodesUnderParent(parentPath) {
-        return Array.from(mindmap.children).filter((element) =>
-            element.classList.contains('dashboardMindmapNode')
-            && nodeParents.get(element.dataset.path) === parentPath);
+    function shownNodes() {
+        if (focusPath !== null) {
+            return nodeChildren.get(focusPath);
+        }
+        return mindmapNodes.filter((node) => nodeDepths.get(node.dataset.path) === selectedLevel);
     }
 
-    function layoutMindmap() {
-        const leftByDepth = new Map();
-        const widestByDepth = new Map();
+    function renderMindmap() {
+        const shownPaths = new Set(shownNodes().map((node) => node.dataset.path));
         for (const node of mindmapNodes) {
-            node.style.position = 'absolute';
-            const depth = nodeDepths.get(node.dataset.path);
-            widestByDepth.set(depth, Math.max(widestByDepth.get(depth) || 0, node.offsetWidth));
+            node.hidden = !shownPaths.has(node.dataset.path);
         }
-        let columnLeft = 0;
-        for (let depth = 0; depth <= Math.max(...widestByDepth.keys()); depth += 1) {
-            leftByDepth.set(depth, columnLeft);
-            columnLeft += (widestByDepth.get(depth) || 0) + LEVEL_GAP;
+        levelSelect.value = String(focusPath !== null ? nodeDepths.get(focusPath) + 1 : selectedLevel);
+        for (const form of document.querySelectorAll('.dashboardMindmapForm, .dashboardMindmapDeleteForm')) {
+            form.querySelector('input[name="level"]').value = String(selectedLevel);
+            form.querySelector('input[name="focus"]').value = focusPath || '';
         }
-        let bottom = 0;
-        for (const root of mindmapNodes.filter((node) => node.classList.contains('dashboardMindmapRoot'))) {
-            bottom = layoutNode(root, bottom, leftByDepth);
-        }
-        let right = 0;
-        for (const node of mindmapNodes) {
-            right = Math.max(right, node.offsetLeft + node.offsetWidth);
-        }
-        mindmap.style.height = `${Math.ceil(bottom) + 8}px`;
-        mindmapEdges.setAttribute('width', Math.ceil(right) + 16);
-        mindmapEdges.setAttribute('height', Math.ceil(bottom) + 8);
-        drawMindmapEdges();
+        renderBreadcrumb();
+        syncNewGoalControl();
+        syncGoalSelection();
     }
 
-    function layoutNode(node, topY, leftByDepth) {
-        const left = leftByDepth.get(nodeDepths.get(node.dataset.path));
-        const children = nodeChildren.get(node.dataset.path);
-        if (children.length === 0) {
-            placeNode(node, left, topY + node.offsetHeight / 2);
-            return topY + node.offsetHeight + SIBLING_GAP;
-        }
-        let cursor = topY;
-        for (const child of children) {
-            cursor = layoutNode(child, cursor, leftByDepth);
-        }
-        const centerY = (children[0]._centerY + children[children.length - 1]._centerY) / 2;
-        placeNode(node, left, centerY);
-        return Math.max(cursor, centerY + node.offsetHeight / 2 + SIBLING_GAP);
+    function showLevel(level) {
+        selectedLevel = Math.min(Math.max(level, 1), Math.max(maxDepth, 1));
+        focusPath = null;
+        renderMindmap();
     }
 
-    function placeNode(node, left, centerY) {
-        node.style.left = `${left}px`;
-        node.style.top = `${Math.round(centerY - node.offsetHeight / 2)}px`;
-        node._centerY = centerY;
-        node._left = left;
-        node._right = left + node.offsetWidth;
+    function drillInto(path) {
+        focusPath = path;
+        renderMindmap();
     }
 
-    function drawMindmapEdges() {
-        for (const edge of mindmapEdges.querySelectorAll('.dashboardMindmapEdge')) {
-            const parent = nodeByPath.get(edge.dataset.parent);
-            const child = nodeByPath.get(edge.dataset.child);
-            if (!parent || !child) {
-                continue;
+    function renderBreadcrumb() {
+        breadcrumb.textContent = '';
+        if (focusPath === null) {
+            return;
+        }
+        const shownLevel = nodeDepths.get(focusPath) + 1;
+        const backToLevel = document.createElement('button');
+        backToLevel.type = 'button';
+        backToLevel.className = 'dashboardBreadcrumb dashboardBreadcrumbJump';
+        backToLevel.textContent = `‹ Level ${shownLevel}`;
+        backToLevel.title = `Back to every level-${shownLevel} goal`;
+        backToLevel.addEventListener('click', () => showLevel(shownLevel));
+        breadcrumb.appendChild(backToLevel);
+        const chain = [];
+        for (let walker = focusPath; walker !== null; walker = nodeParents.get(walker)) {
+            chain.unshift(walker);
+        }
+        for (const segmentPath of chain) {
+            const separator = document.createElement('span');
+            separator.className = 'dashboardBreadcrumbSeparator';
+            separator.textContent = '›';
+            breadcrumb.appendChild(separator);
+            if (segmentPath === focusPath) {
+                const label = document.createElement('span');
+                label.className = 'dashboardBreadcrumb';
+                label.textContent = segmentPath.split('/').pop();
+                breadcrumb.appendChild(label);
+            } else {
+                const jump = document.createElement('button');
+                jump.type = 'button';
+                jump.className = 'dashboardBreadcrumb dashboardBreadcrumbJump';
+                jump.textContent = segmentPath.split('/').pop();
+                jump.addEventListener('click', () => drillInto(segmentPath));
+                breadcrumb.appendChild(jump);
             }
-            const bend = Math.max((child._left - parent._right) / 2, 24);
-            edge.setAttribute('d',
-                `M ${parent._right} ${parent._centerY} ` +
-                `C ${parent._right + bend} ${parent._centerY}, ${child._left - bend} ${child._centerY}, ${child._left} ${child._centerY}`);
         }
     }
 
-    window.addEventListener('resize', () => {
-        if (mindmapLaidOut) {
-            layoutMindmap();
+    function syncNewGoalControl() {
+        const parentInput = newGoalForm.querySelector('input[name="parent"]');
+        if (focusPath !== null) {
+            parentInput.value = focusPath;
+            newGoalButton.disabled = false;
+            newGoalButton.setAttribute('title',
+                `Create a new goal beneath ${focusPath.split('/').pop()}`);
+        } else if (selectedLevel === 1) {
+            parentInput.value = 'roadmap';
+            newGoalButton.disabled = false;
+            newGoalButton.setAttribute('title', 'Create a new roadmap area');
+        } else {
+            newGoalButton.disabled = true;
+            newGoalButton.setAttribute('title', 'Drill into a goal to create one beneath it.');
         }
-    });
+    }
+
+    levelSelect.addEventListener('change', () => showLevel(parseInt(levelSelect.value, 10)));
+
+    for (const deeper of mindmap.querySelectorAll('.dashboardMindmapDeeper')) {
+        deeper.addEventListener('click', (event) => {
+            event.stopPropagation();
+            drillInto(deeper.dataset.path);
+        });
+    }
+
+    let draggedGoal = null;
+    let lastGoalDragAt = 0;
 
     for (const node of mindmapNodes) {
         node.addEventListener('dragstart', (event) => {
@@ -269,7 +285,6 @@ if (mindmap) {
             const parentPath = nodeParents.get(draggedGoal.dataset.path);
             mindmap.insertBefore(draggedGoal, reference);
             nodeChildren.set(parentPath, nodesUnderParent(parentPath));
-            layoutMindmap();
         });
         node.addEventListener('dragend', () => {
             if (draggedGoal !== node) {
@@ -285,6 +300,12 @@ if (mindmap) {
             }
             openGoalDetail(node.dataset.path);
         });
+    }
+
+    function nodesUnderParent(parentPath) {
+        return Array.from(mindmap.children).filter((element) =>
+            element.classList.contains('dashboardMindmapNode')
+            && nodeParents.get(element.dataset.path) === parentPath);
     }
 
     function saveDraggedGoalOrder(dragged) {
@@ -307,11 +328,6 @@ if (mindmap) {
     }
 
     const selectedGoalPaths = new Set();
-    const deleteForm = document.querySelector('.dashboardMindmapDeleteForm');
-    const deleteButton = document.querySelector('.dashboardMindmapDelete');
-    const confirmPanel = document.querySelector('.dashboardMindmapConfirm');
-    const confirmSummary = document.querySelector('.dashboardMindmapConfirmSummary');
-    const confirmList = document.querySelector('.dashboardMindmapConfirmList');
 
     function syncGoalSelection() {
         for (const node of mindmapNodes) {
@@ -329,12 +345,12 @@ if (mindmap) {
         if (count === 0) {
             deleteButton.setAttribute('title', 'Select at least one goal to delete.');
         } else {
-            deleteButton.removeAttribute('title');
+            deleteButton.setAttribute('title',
+                `Removes the ${count === 1 ? 'goal' : 'goals'} and every file beneath, subgoals included.`);
         }
-        confirmPanel.hidden = true;
     }
 
-    for (const select of document.querySelectorAll('.dashboardMindmapSelect')) {
+    for (const select of mindmap.querySelectorAll('.dashboardMindmapSelect')) {
         select.addEventListener('click', (event) => {
             event.stopPropagation();
             if (selectedGoalPaths.has(select.dataset.path)) {
@@ -350,31 +366,12 @@ if (mindmap) {
         if (selectedGoalPaths.size === 0) {
             return;
         }
-        const count = selectedGoalPaths.size;
-        confirmSummary.textContent =
-            `Delete ${count} ${count === 1 ? 'goal' : 'goals'} and every file beneath`
-            + ` ${count === 1 ? 'it' : 'them'}, subgoals included. A goal that also`
-            + ` exists under done/ keeps its delivered record there.`;
-        confirmList.textContent = '';
-        for (const path of Array.from(selectedGoalPaths).sort()) {
-            const item = document.createElement('li');
-            item.textContent = path;
-            confirmList.appendChild(item);
-        }
-        confirmPanel.hidden = false;
-    });
-
-    confirmPanel.querySelector('.dashboardMindmapConfirmCancel').addEventListener('click', () => {
-        confirmPanel.hidden = true;
-    });
-
-    confirmPanel.querySelector('.dashboardMindmapConfirmDelete').addEventListener('click', () => {
         deleteForm.querySelector('input[name="paths"]').value =
             Array.from(selectedGoalPaths).sort().join(',');
         deleteForm.submit();
     });
 
-    syncGoalSelection();
+    renderMindmap();
 
     const goalDetailsScript = document.getElementById('dashboardMindmapDetails');
     const goalDetails = goalDetailsScript !== null
@@ -387,8 +384,17 @@ if (mindmap) {
         if (detail === undefined) {
             return;
         }
-        for (const node of mindmapNodes) {
-            node.classList.toggle('dashboardMindmapOpen', node.dataset.path === path);
+        const node = nodeByPath.get(path);
+        if (node !== undefined && node.hidden) {
+            const parentPath = nodeParents.get(path);
+            if (parentPath === null) {
+                showLevel(1);
+            } else {
+                drillInto(parentPath);
+            }
+        }
+        for (const other of mindmapNodes) {
+            other.classList.toggle('dashboardMindmapOpen', other.dataset.path === path);
         }
         goalDetail.querySelector('.dashboardGoalDetailPlaceholder').hidden = true;
         const body = goalDetail.querySelector('.dashboardGoalDetailBody');
@@ -424,9 +430,8 @@ if (mindmap) {
             item.appendChild(time);
             sessionsList.appendChild(item);
         }
-        const selectedNode = nodeByPath.get(path);
-        if (selectedNode !== undefined) {
-            selectedNode.scrollIntoView({ block: 'center' });
+        if (node !== undefined) {
+            node.scrollIntoView({ block: 'center' });
         }
     }
 
@@ -460,7 +465,7 @@ if (mindmap) {
         }
     }
 
-    const savedDescriptionPath = new URLSearchParams(location.search).get('saved') || '';
+    const savedDescriptionPath = pageParams.get('saved') || '';
     if (savedDescriptionPath !== '') {
         for (const [path, detail] of Object.entries(goalDetails)) {
             if (detail.descriptionPath === savedDescriptionPath) {
@@ -468,9 +473,5 @@ if (mindmap) {
                 break;
             }
         }
-    }
-
-    if (sections.some((section) => section.id === 'mindmap' && section.classList.contains('active'))) {
-        ensureMindmapLayout();
     }
 }

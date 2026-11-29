@@ -30,12 +30,14 @@ views and template keep working unchanged.
 
 The dashboard's writes — editing the root STEERING.md, reordering a
 candidates.md file's list, reordering the subgoal lines of a level-1
-goal description, deleting the selected roadmap goals from the plan,
-writing and clearing the current-planning priority marks of rules and
-candidates, and saving the edited content of any displayed file — live
+goal description or of the roadmap's own area listing, creating a new
+goal beneath the roadmap root or a drilled-into goal, deleting the
+selected roadmap goals from the plan, writing and clearing the
+current-planning priority marks of rules and candidates, and saving
+the edited content of any displayed file — live
 here too, next to the reads, so every access to those files goes
 through steering_path(), _candidate_file_path(), _goal_order_file_path(),
-_rule_file_path(), delete_goals(), and displayed_files().
+_rule_file_path(), create_goal(), delete_goals(), and displayed_files().
 """
 
 import json
@@ -74,6 +76,8 @@ PLANNING_PRIORITY_LINE = "priority: current"
 PLANNING_PRIORITY_MARKER = re.compile(r"^priority:\s*current\s*$")
 
 GOAL_ENTRY_LINE = re.compile(r"^- \[([ xX~])\]\s*(.+)$")
+
+GOAL_NAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 SIZE_ANNOTATION_LINE = re.compile(r"^size:\s*(\S+)\s*$")
 
@@ -173,17 +177,19 @@ def set_candidate_planning_priority(relative_path, title, marked):
 
 
 def save_goal_order(relative_path, order_text):
-    """Rewrites a level-1 goal/area description.txt so its subgoal-list
-    lines name their goals in the posted order: each line moves as a
-    whole — its status mark and its own prose travel with it — into the
+    """Rewrites a level-1 goal/area description.txt — or the roadmap's own
+    description.txt, the listing the top-level areas drag reorders — so its
+    subgoal-list lines name their goals in the posted order: each line moves
+    as a whole — its status mark and its own prose travel with it — into the
     list position the posted order gives it, and every other line of the
     file stays exactly where it was. Raises ValueError with a clear
     message when the posted path is not an existing level-1
-    description.txt beneath roadmap/ or done/, or the posted order does
-    not match the goal entries the file currently lists."""
+    description.txt beneath roadmap/ or done/, or the roadmap's own
+    listing, or the posted order does not match the goal entries the file
+    currently lists."""
     file_path = _goal_order_file_path(relative_path)
     lines = file_path.read_text().splitlines(keepends=True)
-    child_by_name = _mindmap_child_by_name(_mindmap_child_dirs(file_path.parent))
+    child_by_name = _mindmap_child_by_name(_goal_listing_dirs(file_path.parent))
     entry_slots = _goal_entry_line_slots(lines, child_by_name)
     order = _posted_goal_order(order_text)
     if len(set(order)) != len(order) or sorted(order) != sorted(name for _, name in entry_slots):
@@ -193,6 +199,41 @@ def save_goal_order(relative_path, order_text):
     for position, (index, _) in enumerate(entry_slots):
         reordered_lines[index] = entry_line_by_name[order[position]]
     file_path.write_text("".join(reordered_lines))
+
+
+def create_goal(relative_parent, name):
+    """Creates the posted goal beneath the posted parent — a new directory
+    carrying its own empty description.txt, so the mindmap renders it and
+    the sidebar edits it — and appends the subgoal-list line that lists it
+    to the parent's own description.txt, creating that listing file when
+    the parent is the roadmap root or a goal without a description, so the
+    new goal joins the drag-ordered plan line beneath the goal it belongs
+    to. Returns the repository-relative path of the new goal's
+    description. Raises ValueError with a clear message when the parent is
+    not the roadmap root or an existing goal directory beneath it, or the
+    name is not one safe directory segment no sibling goal already
+    carries."""
+    repo = working_repo().resolve()
+    parent_dir = (repo / relative_parent).resolve()
+    if parent_dir != repo / "roadmap" and not (
+        parent_dir.is_relative_to(repo / "roadmap") and parent_dir.is_dir()
+    ):
+        raise ValueError("A new goal can be created only beneath the roadmap or one of its goals.")
+    if GOAL_NAME_PATTERN.match(name) is None:
+        raise ValueError(
+            "The goal name must be one word of letters, digits, dots, underscores,"
+            " or hyphens, starting with a letter or digit."
+        )
+    goal_dir = parent_dir / name
+    if goal_dir.exists():
+        raise ValueError(f"A goal named {name} already exists beneath this parent.")
+    goal_dir.mkdir()
+    (goal_dir / "description.txt").write_text("")
+    listing = _read_description(parent_dir)
+    if listing and not listing.endswith("\n"):
+        listing += "\n"
+    (parent_dir / "description.txt").write_text(listing + f"- [ ] {name}\n")
+    return (goal_dir / "description.txt").relative_to(repo).as_posix()
 
 
 def delete_goals(paths_text):
@@ -281,37 +322,53 @@ def opencode_db_path():
 
 def mindmap():
     """The planning mindmap: one top-level node per level-1 roadmap area,
-    then one node per goal description beneath it, each node's children
-    in the priority order the subgoal lines in the node's own
-    description.txt give them — a child the description does not list
-    follows the listed ones, in name order. A goal that also exists
-    under done/ is work in progress, and the goals delivered beneath its
-    done counterpart — directories there that no roadmap goal of the
-    same name covers — hang beneath it as completed subgoals, so the map
-    shows the roadmap together with the finished pieces of the goals
-    being worked on, and never a roadmap/ or done/ root node. Every node
-    carries its repository-relative path, the description the mindmap's
-    sidebar shows, its state, and its descendant count; its size, that
-    count unless the description's valid standalone 'size: N' line
-    overrides it; the color its priority position paints it; whether
-    the user can drag it into a new saved order, which a level-1 goal
-    description's own list makes possible; and whether the user can
-    mark it for deletion, which only a roadmap goal is — a delivered
-    subgoal is history the plan cannot delete. One edge joins every
-    parent and child."""
+    the areas in the priority order the roadmap's own description.txt
+    lists them — an area the listing does not name follows the listed
+    ones, in name order — then one node per goal description beneath it,
+    each node's children in the priority order the subgoal lines in the
+    node's own description.txt give them — a child the description does
+    not list follows the listed ones, in name order. A goal that also
+    exists under done/ is work in progress, and the goals delivered
+    beneath its done counterpart — directories there that no roadmap goal
+    of the same name covers — hang beneath it as completed subgoals, so
+    the map shows the roadmap together with the finished pieces of the
+    goals being worked on, and never a roadmap/ or done/ root node. Every
+    node carries its repository-relative path, the description the
+    mindmap's sidebar shows, its state, and its descendant count; its
+    size, that count unless the description's valid standalone 'size: N'
+    line overrides it; the color its priority position paints it; whether
+    the user can drag it into a new saved order, which an area listed in
+    the roadmap's own description or a level-1 goal description's own
+    list makes possible; and whether the user can mark it for deletion,
+    which only a roadmap goal is — a delivered subgoal is history the
+    plan cannot delete. The map also carries the depth levels its goals
+    reach, the options its level selector offers."""
     repo = working_repo()
-    edges = []
     roots = []
     details = {}
     roadmap_root = repo / "roadmap"
     if roadmap_root.is_dir():
-        for area_dir in sorted(roadmap_root.iterdir()):
-            if area_dir.is_dir():
-                roots.append(_mindmap_node(area_dir, repo, edges, details))
+        area_dirs = [child for child in sorted(roadmap_root.iterdir()) if child.is_dir()]
+        area_by_name = _mindmap_child_by_name(area_dirs)
+        entry_slots = _goal_entry_line_slots(
+            _read_description(roadmap_root).splitlines(keepends=True), area_by_name
+        )
+        listed_names = {name for _, name in entry_slots}
+        for priority, (_, name) in enumerate(entry_slots):
+            root = _mindmap_node(area_by_name[name], repo, details)
+            root["priority"] = priority
+            root["color"] = _priority_color(priority, len(entry_slots))
+            if len(entry_slots) >= 2:
+                root["orderable"] = True
+                root["orderPath"] = "roadmap/description.txt"
+            roots.append(root)
+        for area_dir in area_dirs:
+            if area_dir.name not in listed_names:
+                roots.append(_mindmap_node(area_dir, repo, details))
     return {
         "roots": roots,
-        "edges": edges,
         "details": details,
+        "levels": list(range(1, max(_mindmap_max_depth(roots), 1) + 1)),
     }
 
 
@@ -843,27 +900,41 @@ def _attach_memory_entry(goal, entry_goal_path, entry):
 
 def _goal_order_file_path(relative_path):
     """The working repository's level-1 description.txt a posted goal
-    reorder targets: only an existing description.txt directly beneath a
-    roadmap/ or done/ goal or area — exactly the level-1 files the
-    dashboard displays — is writable, so a posted path reaches neither
-    files outside the repository, other depths of the tree, nor
-    repository files the dashboard does not show."""
+    reorder targets — or the roadmap's own description.txt, the listing
+    the top-level areas drag reorders: only an existing description.txt
+    directly beneath the roadmap root or directly beneath a roadmap/ or
+    done/ goal or area — exactly the level-1 files the dashboard
+    displays beside the areas' own listing — is writable, so a posted
+    path reaches neither files outside the repository, other depths of
+    the tree, nor repository files the dashboard does not show."""
     repo = working_repo().resolve()
     file_path = (repo / relative_path).resolve()
     if not file_path.is_relative_to(repo):
         raise ValueError("Only files inside the working repository can be reordered.")
     parts = file_path.relative_to(repo).parts
-    if (
-        len(parts) != 3
-        or parts[0] not in PROJECT_SOURCES
-        or parts[2] != "description.txt"
-    ):
+    is_areas_listing = parts == ("roadmap", "description.txt")
+    is_level_1_description = (
+        len(parts) == 3 and parts[0] in PROJECT_SOURCES and parts[2] == "description.txt"
+    )
+    if not is_areas_listing and not is_level_1_description:
         raise ValueError(
-            "Only the level-1 description.txt files beneath roadmap/ or done/ can be reordered."
+            "Only the level-1 description.txt files beneath roadmap/ or done/,"
+            " and the roadmap's own area listing, can be reordered."
         )
     if not file_path.exists():
         raise ValueError("The description.txt file does not exist in the working repository.")
     return file_path
+
+
+def _goal_listing_dirs(goal_dir):
+    """The goal directories one listing description can name: every direct
+    subdirectory of the roadmap root — each one a mindmap root even
+    without its own description — or, for any goal directory beneath, the
+    child goals _mindmap_child_dirs splices beneath their nearest goal
+    ancestor."""
+    if goal_dir == working_repo().resolve() / "roadmap":
+        return sorted(child for child in goal_dir.iterdir() if child.is_dir())
+    return _mindmap_child_dirs(goal_dir)
 
 
 def _goal_entry_name(line):
@@ -907,11 +978,11 @@ def _posted_goal_paths(paths_text):
 
 def _listing_description(goal_dir, repo):
     """The description.txt that lists one goal — the one its nearest
-    ancestor directory beneath roadmap/ carries — or None when no
-    ancestor carries one, because a level-1 area nothing lists is
-    deleted without a list line to lose."""
+    ancestor directory beneath roadmap/ carries, the roadmap's own area
+    listing included — or None when no ancestor carries one, because a
+    level-1 area nothing lists is deleted without a list line to lose."""
     for ancestor in goal_dir.parents:
-        if ancestor == repo / "roadmap":
+        if ancestor != repo / "roadmap" and not ancestor.is_relative_to(repo / "roadmap"):
             return None
         description = ancestor / "description.txt"
         if description.is_file():
@@ -960,7 +1031,7 @@ def _mindmap_child_by_name(child_paths):
     return children
 
 
-def _mindmap_node(goal_dir, repo, edges, details, completed=False):
+def _mindmap_node(goal_dir, repo, details, completed=False):
     """One mindmap node with its whole subtree: the goal directory's own
     description read once, its children built in priority order — the
     ones the description's subgoal lines list first, in line order,
@@ -974,7 +1045,7 @@ def _mindmap_node(goal_dir, repo, edges, details, completed=False):
     planned for any other — and the description the mindmap's sidebar
     shows, recorded once in the flat details map; its size is its
     descendant count unless the description's valid 'size: N' line
-    overrides it, and one edge joins it with every child."""
+    overrides it."""
     content = _read_description(goal_dir)
     description_file = goal_dir / "description.txt"
     description_path = (
@@ -1010,7 +1081,7 @@ def _mindmap_node(goal_dir, repo, edges, details, completed=False):
     listed_paths = {child_by_name[name] for _, name in entry_slots}
     parent_is_level_1 = node["path"].startswith("roadmap/") and len(node["path"].split("/")) == 2
     for priority, (_, name) in enumerate(entry_slots):
-        child = _mindmap_node(child_by_name[name], repo, edges, details)
+        child = _mindmap_node(child_by_name[name], repo, details)
         child["priority"] = priority
         child["color"] = _priority_color(priority, len(entry_slots))
         if parent_is_level_1 and len(entry_slots) >= 2:
@@ -1018,26 +1089,31 @@ def _mindmap_node(goal_dir, repo, edges, details, completed=False):
             child["orderPath"] = description_path
         node["children"].append(child)
         node["descendantCount"] += 1 + child["descendantCount"]
-        edges.append({"parent": node["path"], "child": child["path"]})
     for unlisted_dir in sorted(path for path in child_dirs if path not in listed_paths):
-        child = _mindmap_node(unlisted_dir, repo, edges, details)
+        child = _mindmap_node(unlisted_dir, repo, details)
         node["children"].append(child)
         node["descendantCount"] += 1 + child["descendantCount"]
-        edges.append({"parent": node["path"], "child": child["path"]})
     done_counterpart = _done_counterpart(goal_dir, repo)
     if done_counterpart is not None:
         attached_names = {child["name"] for child in node["children"]}
         for delivered_dir in _mindmap_child_dirs(done_counterpart):
             if delivered_dir.name in attached_names:
                 continue
-            child = _mindmap_node(delivered_dir, repo, edges, details, completed=True)
+            child = _mindmap_node(delivered_dir, repo, details, completed=True)
             node["children"].append(child)
             node["descendantCount"] += 1 + child["descendantCount"]
-            edges.append({"parent": node["path"], "child": child["path"]})
     annotation = _size_annotation(content)
     node["size"] = annotation if annotation is not None else node["descendantCount"]
     node["scale"] = _node_scale(node["size"])
     return node
+
+
+def _mindmap_max_depth(nodes):
+    """The deepest level the given mindmap nodes reach — 0 for none — so
+    the map's level selector offers exactly the depths that exist."""
+    if not nodes:
+        return 0
+    return 1 + max(_mindmap_max_depth(node["children"]) for node in nodes)
 
 
 def _goal_state(goal_dir, repo):

@@ -19,8 +19,10 @@ opens — with the control beneath it widening the listing to every
 recorded session, and every goal's detail view linking the sessions of
 the last week whose titles name that goal. The dashboard's writes edit
 the root STEERING.md, reorder the candidates in a candidates.md file,
-reorder the subgoal lines of a level-1 goal description, delete the
-selected roadmap goals from the plan, write and clear the
+reorder the subgoal lines of a level-1 goal description or of the
+roadmap's own area listing, create a new goal beneath the roadmap root
+or the goal the map is drilled into, delete the selected roadmap goals
+from the plan at one click, write and clear the
 current-planning priority marks of rules and candidates, and save the
 edited content of any displayed file; the session history view beside
 them is a read, because session data is this machine's local storage,
@@ -131,6 +133,7 @@ def dashboard(request):
         "togglePlanningPriorityUrl": reverse("MMM:togglePlanningPriority"),
         "saveGoalOrderUrl": reverse("MMM:saveGoalOrder"),
         "deleteGoalsUrl": reverse("MMM:deleteGoals"),
+        "createGoalUrl": reverse("MMM:createGoal"),
         "saveFileUrl": reverse("MMM:saveFile"),
     }
     return render(request, "MMM/dashboard.jinja2", context)
@@ -196,12 +199,14 @@ def togglePlanningPriority(request):
 
 
 def saveGoalOrder(request):
-    """Writes the posted goal order into the level-1 description.txt it
-    names — the mindmap's drag-and-drop save, beside the candidate-order
-    write — after the shared gate; a path or order that does not match a
-    displayed level-1 description's subgoal entries is answered with the
-    validation message rather than written. The redirect lands back on
-    the mindmap, which renders the saved order as its node colors."""
+    """Writes the posted goal order into the level-1 description.txt or
+    the roadmap's own area listing it names — the mindmap's drag-and-drop
+    save, beside the candidate-order write — after the shared gate; a
+    path or order that does not match a displayed level-1 description's
+    or the area listing's subgoal entries is answered with the validation
+    message rather than written. The redirect lands back on the mindmap
+    at the level and drill focus the posted view state carries, which
+    renders the saved order as the node colors."""
     blocked = _dashboard_gate(request)
     if blocked:
         return blocked
@@ -214,16 +219,43 @@ def saveGoalOrder(request):
         )
     except ValueError as error:
         return HttpResponseBadRequest(str(error))
-    return redirect(reverse("MMM:dashboard") + "#mindmap")
+    return redirect(_mindmap_return_url(request))
+
+
+def createGoal(request):
+    """Creates the posted goal beneath the posted parent — the mindmap's
+    new-goal write — after the shared gate: a new goal directory with its
+    own empty description.txt, listed by an appended subgoal line in the
+    parent's own description, creating that listing when the parent is
+    the roadmap root or a goal without a description. A parent that is
+    not the roadmap root or an existing goal beneath it, or a name that
+    is not one safe unused directory segment, is answered with the
+    validation message rather than created. The redirect lands back on
+    the mindmap carrying the new goal's description as the saved one, so
+    the sidebar opens the new goal at once."""
+    blocked = _dashboard_gate(request)
+    if blocked:
+        return blocked
+    if request.method != "POST":
+        return redirect(reverse("MMM:dashboard"))
+    try:
+        description_path = dashboard_data.create_goal(
+            request.POST.get("parent", ""),
+            request.POST.get("name", ""),
+        )
+    except ValueError as error:
+        return HttpResponseBadRequest(str(error))
+    return redirect(f"{reverse('MMM:dashboard')}?saved={quote(description_path)}#mindmap")
 
 
 def deleteGoals(request):
     """Removes the roadmap goal directories the mindmap's selection
-    posted — the delete action behind the map's checkboxes — after the
-    shared gate; a selection that names no goal or a path that is not
-    an existing roadmap goal directory is answered with the validation
-    message rather than deleted, and the redirect lands back on the
-    mindmap without the deleted goals."""
+    posted — the delete action behind the map's checkboxes, at one click
+    — after the shared gate; a selection that names no goal or a path
+    that is not an existing roadmap goal directory is answered with the
+    validation message rather than deleted, and the redirect lands back
+    on the mindmap without the deleted goals, at the level the deletion
+    happened in."""
     blocked = _dashboard_gate(request)
     if blocked:
         return blocked
@@ -233,7 +265,23 @@ def deleteGoals(request):
         dashboard_data.delete_goals(request.POST.get("paths", ""))
     except ValueError as error:
         return HttpResponseBadRequest(str(error))
-    return redirect(reverse("MMM:dashboard") + "#mindmap")
+    return redirect(_mindmap_return_url(request))
+
+
+def _mindmap_return_url(request):
+    """The dashboard URL the mindmap's writes land on: the level and
+    drill focus the posted view state carries come back as parameters,
+    so the reloaded map reopens the slice the user was looking at; a
+    level or focus the rendered tree does not hold falls back to the
+    whole top level."""
+    tree = dashboard_data.mindmap()
+    level = request.POST.get("level", "")
+    if level not in {str(number) for number in tree["levels"]}:
+        level = "1"
+    focus = request.POST.get("focus", "")
+    if focus not in tree["details"]:
+        focus = ""
+    return f"{reverse('MMM:dashboard')}?level={level}&focus={quote(focus)}#mindmap"
 
 
 def saveFile(request):
