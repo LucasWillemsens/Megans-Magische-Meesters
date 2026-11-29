@@ -1,12 +1,13 @@
 Allow the designated dashboard user to edit and save every repository file that the dashboard exposes as an artefact, including files added by the other dashboard-usability features. The end-to-end check edits a non-STEERING artefact and confirms the saved content on reload.
 
 Implementation:
-1. Make every file displayed by any dashboard section editable, including repository artefacts surfaced by these subgoals; local OpenCode session/message data is not a repository file and remains read-only.
+1. Make every file displayed by any dashboard section editable, including repository artefacts surfaced by these subgoals. Goal ordering may rewrite existing level-1 `description.txt` files through the mindmap reorder interaction; local OpenCode session/message data is not a repository file and remains read-only.
 2. Provide a save flow through `MMM/dashboard_views.py` and `MMM/urls.py`, validating requested paths against the current working repository and currently displayed files before writing. Support editing existing files only; do not create or delete files.
 3. Present per-file editing and save feedback in `MMM/jinja2/MMM/dashboard.jinja2`, with interaction/style in `var/www/static/dashboard.js` and `var/www/static/dashboard.css`; preserve the existing STEERING edit behavior and authorization gate.
 
 Acceptance criteria:
 - [ ] Every file displayed by the dashboard can be edited and saved from its dashboard entry; OpenCode session data remains read-only.
+- [ ] Mindmap goal reordering updates only existing level-1 description files and is consistent with the existing-files-only editing contract.
 - [ ] A save updates the corresponding file under the configured working repository, and the updated content is visible after reload.
 - [ ] Saving cannot create or delete files; attempts to save a path that is not an existing displayed file are rejected.
 - [ ] A request cannot write a path outside the working repository or a repository file not exposed as an editable artefact.

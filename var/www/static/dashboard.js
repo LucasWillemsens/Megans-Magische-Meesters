@@ -1,5 +1,13 @@
 const navLinks = Array.from(document.querySelectorAll('.dashboardNavLink'));
+const overviewCards = Array.from(document.querySelectorAll('.dashboardOverviewCard'));
 const sections = Array.from(document.querySelectorAll('.dashboardSection'));
+let mindmapEnsureLayout = null;
+
+function ensureMindmapLayout() {
+    if (mindmapEnsureLayout !== null) {
+        mindmapEnsureLayout();
+    }
+}
 
 function showSection(sectionId) {
     for (const link of navLinks) {
@@ -8,16 +16,25 @@ function showSection(sectionId) {
     for (const section of sections) {
         section.classList.toggle('active', section.id === sectionId);
     }
+    if (sectionId === 'mindmap') {
+        ensureMindmapLayout();
+    }
+}
+
+function navigateTo(sectionId) {
+    showSection(sectionId);
+    history.replaceState(null, '', '#' + sectionId);
 }
 
 if (navLinks.length > 0 && sections.length > 0) {
     document.body.classList.add('dashboardTabsEnabled');
 
     for (const link of navLinks) {
-        link.addEventListener('click', () => {
-            showSection(link.dataset.section);
-            history.replaceState(null, '', '#' + link.dataset.section);
-        });
+        link.addEventListener('click', () => navigateTo(link.dataset.section));
+    }
+
+    for (const card of overviewCards) {
+        card.addEventListener('click', () => navigateTo(card.dataset.section));
     }
 
     const requestedSection = location.hash.slice(1);
@@ -78,4 +95,214 @@ for (const form of candidateForms) {
             .map((item) => item.dataset.candidateIndex)
             .join(',');
     });
+}
+
+const mindmap = document.getElementById('dashboardMindmap');
+
+if (mindmap) {
+    const LEVEL_GAP = 56;
+    const SIBLING_GAP = 10;
+    const mindmapEdges = document.querySelector('.dashboardMindmapEdges');
+    const mindmapNodes = [];
+    const nodeByPath = new Map();
+    const nodeParents = new Map();
+    const nodeChildren = new Map();
+
+    function collectMindmapNodes(container, parentPath) {
+        for (const element of container.children) {
+            if (!element.classList.contains('dashboardMindmapNode')) {
+                continue;
+            }
+            const path = element.dataset.path;
+            mindmapNodes.push(element);
+            nodeByPath.set(path, element);
+            nodeParents.set(path, parentPath);
+            nodeChildren.set(path, []);
+            if (parentPath !== null) {
+                nodeChildren.get(parentPath).push(element);
+            }
+            const childrenContainer = element.querySelector(':scope > .dashboardMindmapChildren');
+            if (childrenContainer !== null) {
+                collectMindmapNodes(childrenContainer, path);
+            }
+        }
+    }
+    collectMindmapNodes(mindmap, null);
+    const nodeDepths = new Map();
+    for (const node of mindmapNodes) {
+        const parent = nodeParents.get(node.dataset.path);
+        nodeDepths.set(node.dataset.path, parent === null ? 0 : nodeDepths.get(parent) + 1);
+    }
+    for (const node of mindmapNodes) {
+        mindmap.appendChild(node);
+    }
+    let mindmapLaidOut = false;
+    let draggedGoal = null;
+    let lastGoalDragAt = 0;
+
+    mindmapEnsureLayout = () => {
+        if (mindmapLaidOut) {
+            return;
+        }
+        mindmapLaidOut = true;
+        layoutMindmap();
+    };
+
+    function layoutMindmap() {
+        const leftByDepth = new Map();
+        const widestByDepth = new Map();
+        for (const node of mindmapNodes) {
+            node.style.position = 'absolute';
+            const depth = nodeDepths.get(node.dataset.path);
+            widestByDepth.set(depth, Math.max(widestByDepth.get(depth) || 0, node.offsetWidth));
+        }
+        let columnLeft = 0;
+        for (let depth = 0; depth <= Math.max(...widestByDepth.keys()); depth += 1) {
+            leftByDepth.set(depth, columnLeft);
+            columnLeft += (widestByDepth.get(depth) || 0) + LEVEL_GAP;
+        }
+        let bottom = 0;
+        for (const root of mindmapNodes.filter((node) => node.classList.contains('dashboardMindmapRoot'))) {
+            bottom = layoutNode(root, bottom, leftByDepth);
+        }
+        let right = 0;
+        for (const node of mindmapNodes) {
+            right = Math.max(right, node.offsetLeft + node.offsetWidth);
+        }
+        mindmap.style.height = `${Math.ceil(bottom) + 8}px`;
+        mindmapEdges.setAttribute('width', Math.ceil(right) + 16);
+        mindmapEdges.setAttribute('height', Math.ceil(bottom) + 8);
+        drawMindmapEdges();
+    }
+
+    function layoutNode(node, topY, leftByDepth) {
+        const left = leftByDepth.get(nodeDepths.get(node.dataset.path));
+        const children = nodeChildren.get(node.dataset.path);
+        if (children.length === 0) {
+            placeNode(node, left, topY + node.offsetHeight / 2);
+            return topY + node.offsetHeight + SIBLING_GAP;
+        }
+        let cursor = topY;
+        for (const child of children) {
+            cursor = layoutNode(child, cursor, leftByDepth);
+        }
+        const centerY = (children[0]._centerY + children[children.length - 1]._centerY) / 2;
+        placeNode(node, left, centerY);
+        return Math.max(cursor, centerY + node.offsetHeight / 2 + SIBLING_GAP);
+    }
+
+    function placeNode(node, left, centerY) {
+        node.style.left = `${left}px`;
+        node.style.top = `${Math.round(centerY - node.offsetHeight / 2)}px`;
+        node._centerY = centerY;
+        node._left = left;
+        node._right = left + node.offsetWidth;
+    }
+
+    function drawMindmapEdges() {
+        for (const edge of mindmapEdges.querySelectorAll('.dashboardMindmapEdge')) {
+            const parent = nodeByPath.get(edge.dataset.parent);
+            const child = nodeByPath.get(edge.dataset.child);
+            if (!parent || !child) {
+                continue;
+            }
+            const bend = Math.max((child._left - parent._right) / 2, 24);
+            edge.setAttribute('d',
+                `M ${parent._right} ${parent._centerY} ` +
+                `C ${parent._right + bend} ${parent._centerY}, ${child._left - bend} ${child._centerY}, ${child._left} ${child._centerY}`);
+        }
+    }
+
+    window.addEventListener('resize', () => {
+        if (mindmapLaidOut) {
+            layoutMindmap();
+        }
+    });
+
+    for (const node of mindmapNodes) {
+        node.addEventListener('dragstart', (event) => {
+            draggedGoal = node;
+            event.dataTransfer.setData('text/plain', node.dataset.path);
+            event.dataTransfer.effectAllowed = 'move';
+        });
+        node.addEventListener('dragover', (event) => {
+            if (draggedGoal === null || draggedGoal === node || !node.draggable) {
+                return;
+            }
+            if (nodeParents.get(node.dataset.path) !== nodeParents.get(draggedGoal.dataset.path)) {
+                return;
+            }
+            event.preventDefault();
+            event.dataTransfer.dropEffect = 'move';
+            const nodeBox = node.getBoundingClientRect();
+            const dropAbove = event.clientY < nodeBox.top + nodeBox.height / 2;
+            const reference = dropAbove ? node : node.nextSibling;
+            if (reference === draggedGoal || reference.previousElementSibling === draggedGoal) {
+                return;
+            }
+            mindmap.insertBefore(draggedGoal, reference);
+            layoutMindmap();
+        });
+        node.addEventListener('dragend', () => {
+            if (draggedGoal !== node) {
+                return;
+            }
+            draggedGoal = null;
+            lastGoalDragAt = Date.now();
+            saveDraggedGoalOrder(node);
+        });
+        node.addEventListener('click', () => {
+            if (Date.now() - lastGoalDragAt < 400) {
+                return;
+            }
+            openGoalInProjectTree(node.dataset.path);
+        });
+    }
+
+    function saveDraggedGoalOrder(dragged) {
+        const parentPath = nodeParents.get(dragged.dataset.path);
+        const loadedOrder = mindmapNodes
+            .filter((node) => node.draggable && nodeParents.get(node.dataset.path) === parentPath)
+            .map((node) => node.dataset.path);
+        const draggedOrder = Array.from(mindmap.children)
+            .filter((element) => element.classList.contains('dashboardMindmapNode')
+                && element.draggable
+                && nodeParents.get(element.dataset.path) === parentPath)
+            .map((element) => element.dataset.path);
+        if (draggedOrder.join('|') === loadedOrder.join('|')) {
+            return;
+        }
+        const form = document.querySelector('.dashboardMindmapForm');
+        form.querySelector('input[name="path"]').value = dragged.dataset.orderPath;
+        form.querySelector('input[name="order"]').value = draggedOrder
+            .map((path) => path.split('/').pop())
+            .join(',');
+        form.submit();
+    }
+
+    function openGoalInProjectTree(path) {
+        navigateTo('project');
+        const segments = path.split('/');
+        for (let depth = 1; depth <= segments.length; depth += 1) {
+            openTreeElement(segments.slice(0, depth).join('/'));
+        }
+        openTreeElement(`${path}/description.txt`);
+        const target = treeElement(`${path}/description.txt`) || treeElement(path);
+        if (target) {
+            target.scrollIntoView({ block: 'center' });
+            target.classList.add('dashboardTreeFlash');
+            setTimeout(() => target.classList.remove('dashboardTreeFlash'), 1800);
+        }
+    }
+
+    function openTreeElement(elementPath) {
+        const element = treeElement(elementPath);
+        if (element) {
+            element.open = true;
+        }
+    }
+
+    function treeElement(elementPath) {
+        return document.querySelector(`.dashboardTree details[data-path="${CSS.escape(elementPath)}"]`);
+    }
 }

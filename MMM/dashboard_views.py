@@ -2,9 +2,10 @@
 artefacts and the OpenCode sessions recorded on this machine, served only
 where the deployment enables it and only to the designated admin account.
 The dashboard's writes edit the root STEERING.md, reorder the candidates
-in a candidates.md file, and save the edited content of any displayed
-file; the session history view beside them is a read, because session
-data is this machine's local storage, never a repository artefact.
+in a candidates.md file, reorder the subgoal lines of a level-1 goal
+description, and save the edited content of any displayed file; the
+session history view beside them is a read, because session data is
+this machine's local storage, never a repository artefact.
 
 The planned agent-loops controls (starting sessions, sending prompts to
 running agents) belong beside the save views here, reusing _dashboard_gate,
@@ -29,10 +30,14 @@ def dashboard(request):
     if blocked:
         return blocked
     displayed = dashboard_data.displayed_files()
+    candidate_files = dashboard_data.candidate_files()
     saved_path = request.GET.get("saved", "")
     context = {
         "projectTree": dashboard_data.project_tree(),
+        "mindmap": dashboard_data.mindmap(),
         "memoryFiles": dashboard_data.memory_files(),
+        "candidateFiles": candidate_files,
+        "hasCandidates": any(file["candidates"] for file in candidate_files),
         "rules": dashboard_data.rules_files(),
         "contextFiles": dashboard_data.context_files(),
         "agents": dashboard_data.agent_definitions(),
@@ -42,6 +47,7 @@ def dashboard(request):
         "savedFile": saved_path if saved_path in displayed else "",
         "saveSteeringUrl": reverse("MMM:saveSteering"),
         "saveCandidateOrderUrl": reverse("MMM:saveCandidateOrder"),
+        "saveGoalOrderUrl": reverse("MMM:saveGoalOrder"),
         "saveFileUrl": reverse("MMM:saveFile"),
     }
     return render(request, "MMM/dashboard.jinja2", context)
@@ -74,7 +80,29 @@ def saveCandidateOrder(request):
         )
     except ValueError as error:
         return HttpResponseBadRequest(str(error))
-    return redirect(reverse("MMM:dashboard") + "#memory")
+    return redirect(reverse("MMM:dashboard") + "#candidates")
+
+
+def saveGoalOrder(request):
+    """Writes the posted goal order into the level-1 description.txt it
+    names — the mindmap's drag-and-drop save, beside the candidate-order
+    write — after the shared gate; a path or order that does not match a
+    displayed level-1 description's subgoal entries is answered with the
+    validation message rather than written. The redirect lands back on
+    the mindmap, which renders the saved order as its node colors."""
+    blocked = _dashboard_gate(request)
+    if blocked:
+        return blocked
+    if request.method != "POST":
+        return redirect(reverse("MMM:dashboard"))
+    try:
+        dashboard_data.save_goal_order(
+            request.POST.get("path", ""),
+            request.POST.get("order", ""),
+        )
+    except ValueError as error:
+        return HttpResponseBadRequest(str(error))
+    return redirect(reverse("MMM:dashboard") + "#mindmap")
 
 
 def saveFile(request):

@@ -83,6 +83,41 @@ body.dashboardTabsEnabled .dashboardSection.active {
     margin-top: 0.25rem;
 }
 
+.dashboardOverviewGrid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+    gap: 0.75rem;
+    margin-top: 1rem;
+}
+
+.dashboardOverviewCard {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    padding: 0.9rem 1rem;
+    border: 1px solid var(--dashboard-border);
+    border-radius: 6px;
+    background: var(--dashboard-panel);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.dashboardOverviewCard:hover {
+    border-color: var(--dashboard-accent);
+    background: var(--dashboard-accent-soft);
+}
+
+.dashboardOverviewTitle {
+    font-weight: 700;
+    color: var(--dashboard-accent);
+}
+
+.dashboardOverviewHint {
+    color: var(--dashboard-muted);
+    font-size: 0.85rem;
+}
+
 .dashboardEmpty {
     color: var(--dashboard-muted);
 }
@@ -190,6 +225,95 @@ body.dashboardTabsEnabled .dashboardSection.active {
     overflow-wrap: anywhere;
 }
 
+.dashboardMindmap {
+    position: relative;
+    margin-top: 1rem;
+    padding: 0.75rem;
+    border: 1px solid var(--dashboard-border);
+    border-radius: 6px;
+    background: var(--dashboard-panel);
+    overflow: auto;
+    min-height: 5rem;
+}
+
+.dashboardMindmapEdges {
+    position: absolute;
+    top: 0;
+    left: 0;
+    pointer-events: none;
+}
+
+.dashboardMindmapEdge {
+    fill: none;
+    stroke: var(--dashboard-muted);
+    stroke-width: 2px;
+    opacity: 0.55;
+}
+
+.dashboardMindmapForm {
+    display: none;
+}
+
+.dashboardMindmapChildren {
+    display: contents;
+}
+
+.dashboardMindmapNode {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: calc(0.28rem * var(--node-scale, 1)) calc(0.65rem * var(--node-scale, 1));
+    border: 1px solid rgba(0, 0, 0, 0.25);
+    border-radius: 999px;
+    background: var(--node-color, #8f95a3);
+    color: #ffffff;
+    font-size: calc(0.8rem * var(--node-scale, 1));
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    user-select: none;
+}
+
+.dashboardMindmapNode[draggable="true"] {
+    cursor: grab;
+}
+
+.dashboardMindmapNode[draggable="true"]:active {
+    cursor: grabbing;
+}
+
+.dashboardMindmapRoot {
+    border-color: var(--dashboard-accent);
+    background: var(--dashboard-roadmap-tint);
+    color: var(--dashboard-accent);
+    font-size: 1.05rem;
+}
+
+.dashboardMindmapRoot[data-path='done'] {
+    background: var(--dashboard-done-tint);
+}
+
+.dashboardMindmapEmpty {
+    margin: 0;
+    font-size: 0.72rem;
+    font-weight: 400;
+    opacity: 0.75;
+}
+
+@keyframes dashboardTreeFlash {
+    from {
+        box-shadow: 0 0 0 3px var(--dashboard-accent);
+    }
+    to {
+        box-shadow: 0 0 0 3px transparent;
+    }
+}
+
+.dashboardTreeFlash {
+    animation: dashboardTreeFlash 1.8s ease-out;
+    border-radius: 6px;
+}
+
 .dashboardTableWrap {
     background: var(--dashboard-panel);
     border: 1px solid var(--dashboard-border);
@@ -291,8 +415,21 @@ body.dashboardTabsEnabled .dashboardSection.active {
     font-family: ui-monospace, monospace;
 }
 
+.dashboardCandidateFile {
+    background: var(--dashboard-panel);
+    border: 1px solid var(--dashboard-border);
+    border-radius: 6px;
+    margin-bottom: 0.75rem;
+    padding: 0.75rem;
+}
+
+.dashboardCandidateFile .dashboardTreePath {
+    margin: 0 0 0.5rem 0;
+    padding: 0;
+}
+
 .dashboardCandidateForm {
-    padding: 0 0.75rem 0.75rem;
+    padding: 0;
 }
 
 .dashboardCandidateList {

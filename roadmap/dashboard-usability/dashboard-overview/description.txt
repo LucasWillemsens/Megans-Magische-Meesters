@@ -1,0 +1,8 @@
+Make the dashboard landing view a minimal, information-light navigation surface. The end-to-end check verifies that the dashboard opens on the landing view and that the user can navigate to detailed views.
+
+Implementation:
+1. Replace the current default project-tree tab with a minimal landing view in `MMM/jinja2/MMM/dashboard.jinja2`; retain navigation to the dashboard's detailed sections.
+
+Acceptance criteria:
+- [ ] Opening the dashboard initially shows an information-light landing/navigation view, not a detail list.
+- [ ] The landing view provides navigation to the dashboard's detailed sections without presenting counts or status panels.

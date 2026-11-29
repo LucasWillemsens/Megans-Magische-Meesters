@@ -25,6 +25,28 @@
     {% endfor %}
 {% endmacro %}
 
+{% macro overview_card(section_id, title, has_data, filled_hint, empty_hint) %}
+<button type="button" class="dashboardOverviewCard" data-section="{{ section_id }}">
+    <span class="dashboardOverviewTitle">{{ title }}</span>
+    <span class="dashboardOverviewHint">{% if has_data %}{{ filled_hint }}{% else %}{{ empty_hint }}{% endif %}</span>
+</button>
+{% endmacro %}
+
+{% macro mindmap_node(node, root_class='') %}
+<div class="dashboardMindmapNode{% if root_class %} {{ root_class }}{% endif %}" data-path="{{ node.path }}"{% if node.orderable %} draggable="true" data-order-path="{{ node.orderPath }}"{% endif %}{% if node.scale %} data-size="{{ node.size }}" data-descendants="{{ node.descendantCount }}" style="--node-scale: {{ node.scale }};{% if node.color %} --node-color: {{ node.color }};{% endif %}{% endif %}>
+    <span class="dashboardMindmapLabel">{{ node.name }}</span>
+    {% if node.children %}
+    <div class="dashboardMindmapChildren">
+        {% for child in node.children %}
+        {{ mindmap_node(child) }}
+        {% endfor %}
+    </div>
+    {% elif root_class %}
+    <p class="dashboardMindmapEmpty">No goals under this root yet.</p>
+    {% endif %}
+</div>
+{% endmacro %}
+
 {% macro project_tree_dir(node, save_url, csrf, root_class='') %}
 <details class="dashboardTreeDir{% if root_class %} {{ root_class }}{% endif %}" data-path="{{ node.path }}">
     <summary>{% if root_class %}{{ node.name }}/<span class="dashboardTreeCount">{{ node.entryCount }} entries</span>{% else %}{{ node.name }}{% endif %}</summary>
@@ -33,7 +55,7 @@
         <details class="dashboardItem dashboardTreeLeaf" data-path="{{ entry.path }}">
             <summary>{{ entry.name }}</summary>
             <p class="dashboardTreePath">{{ entry.path }}</p>
-            <pre class="dashboardItemContent">{{ entry.content }}</pre>
+            <pre class="dashboardItemContent">{{ entry.prose }}</pre>
             {{ file_edit_form(entry.path, entry.content, save_url, csrf) }}
         </details>
         {% endfor %}
@@ -59,7 +81,10 @@
 <div class="dashboardShell">
     <nav class="dashboardNav">
         <h1>Orchestration</h1>
-        <button type="button" class="dashboardNavLink active" data-section="project">Project tree</button>
+        <button type="button" class="dashboardNavLink active" data-section="overview">Overview</button>
+        <button type="button" class="dashboardNavLink" data-section="mindmap">Mindmap</button>
+        <button type="button" class="dashboardNavLink" data-section="project">Project tree</button>
+        <button type="button" class="dashboardNavLink" data-section="candidates">Candidate priorities</button>
         <button type="button" class="dashboardNavLink" data-section="memory">Memory</button>
         <button type="button" class="dashboardNavLink" data-section="rules">Rules</button>
         <button type="button" class="dashboardNavLink" data-section="contexts">Contexts</button>
@@ -71,7 +96,67 @@
         {% if savedFile %}
         <p class="dashboardSavedNote">Saved {{ savedFile }} — its section shows the updated content.</p>
         {% endif %}
-        <section class="dashboardSection active" id="project">
+        <section class="dashboardSection active" id="overview">
+            <h2> Overview </h2>
+            <p>Open a section to read and edit its details.</p>
+            <div class="dashboardOverviewGrid">
+                {{ overview_card('mindmap', 'Mindmap', mindmap.goalCount,
+                    'The roadmap and done goals as one colorful mindmap; drag a listed goal to set its priority, select a node to open it in the project tree.',
+                    'No goal descriptions under roadmap/ or done/ yet.') }}
+                {{ overview_card('project', 'Project tree', projectTree.entryCount,
+                    'Every goal description under roadmap/ and done/ in one tree.',
+                    'No goal descriptions under roadmap/ or done/ yet.') }}
+                {{ overview_card('candidates', 'Candidate priorities', hasCandidates,
+                    'The rule candidates from every candidates.md beneath roadmap/ and done/, as draggable priority lists.',
+                    'No rule candidates were found beneath roadmap/ or done/.') }}
+                {{ overview_card('memory', 'Memory', memoryFiles,
+                    'The scratchpads, lessons, and candidates beneath roadmap/ and done/.',
+                    'No scratchpads, lessons, or candidates were found.') }}
+                {{ overview_card('rules', 'Rules', rules,
+                    'The rules.md version log and every rule in rules/.',
+                    'No rules were found.') }}
+                {{ overview_card('contexts', 'Contexts', contextFiles,
+                    'The context files agents read at the repository root.',
+                    'No context files were found.') }}
+                {{ overview_card('agents', 'Agents', agents,
+                    'The agent definitions from .opencode/agents/.',
+                    'No agent definitions were found.') }}
+                {{ overview_card('sessions', 'Sessions', sessions,
+                    'OpenCode sessions recorded for this repository on this machine.',
+                    'No OpenCode sessions were found for this repository on this machine.') }}
+                {{ overview_card('steering', 'Steering', steeringExists,
+                    'The STEERING.md agents read before their next request.',
+                    'No STEERING.md yet; saving from the steering section creates it.') }}
+            </div>
+        </section>
+
+        <section class="dashboardSection" id="mindmap">
+            <h2> Mindmap </h2>
+            <p>The roadmap and done goals as one colorful mindmap: a
+            node's size is its goal's descendant count, which a
+            standalone 'size: N' line in the goal's description
+            overrides; its color is its priority, the order of the
+            subgoal lines in its area's level-1 description.txt. Drag a
+            listed goal to a new position to save that order; select
+            any node to open its goal in the project tree.</p>
+            <form method="post" class="dashboardMindmapForm" action="{{ saveGoalOrderUrl }}">
+                {{ csrf_input }}
+                <input type="hidden" name="path" value="">
+                <input type="hidden" name="order" value="">
+            </form>
+            <div class="dashboardMindmap" id="dashboardMindmap">
+                <svg class="dashboardMindmapEdges" aria-hidden="true">
+                    {% for edge in mindmap.edges %}
+                    <path class="dashboardMindmapEdge" data-parent="{{ edge.parent }}" data-child="{{ edge.child }}"></path>
+                    {% endfor %}
+                </svg>
+                {% for root in mindmap.roots %}
+                {{ mindmap_node(root, root_class='dashboardMindmapRoot') }}
+                {% endfor %}
+            </div>
+        </section>
+
+        <section class="dashboardSection" id="project">
             <h2> Project tree </h2>
             <p>Every goal description under roadmap/ and done/ in one tree,
             grouped by its source root; opening a description shows its
@@ -90,22 +175,18 @@
             </div>
         </section>
 
-        <section class="dashboardSection" id="memory">
-            <h2> Memory </h2>
-            <p>The memory ladder beneath roadmap/ and done/: each goal's
-            scratchpad.md, its area's lessons.md, and its candidates.md,
-            every file with its repository path. A candidates.md file lists
-            its rule candidates in priority order — its list order; drag a
-            candidate to a new position and save to rewrite only that
-            file's order. Every file also opens an edit form that saves
-            the whole file. The roadmap-goal order in STEERING.md is a
-            separate contract and is not touched.</p>
-            {% for file in memoryFiles %}
-            <details class="dashboardItem" data-path="{{ file.path }}">
-                <summary>{{ file.name }}</summary>
+        <section class="dashboardSection" id="candidates">
+            <h2> Candidate priorities </h2>
+            <p>The rule candidates from every candidates.md beneath
+            roadmap/ and done/, each list always visible with the path
+            of the file whose order it edits; drag a candidate to a new
+            position and save to rewrite only that file's order. The
+            roadmap-goal order in STEERING.md is a separate contract and
+            is not touched.</p>
+            {% for file in candidateFiles %}
+            <div class="dashboardCandidateFile" data-path="{{ file.path }}">
                 <p class="dashboardTreePath">{{ file.path }}</p>
-                {% if file.kind == 'candidates' and file.candidates %}
-                {% if file.preamble %}<pre class="dashboardItemContent">{{ file.preamble }}</pre>{% endif %}
+                {% if file.candidates %}
                 <form method="post" class="dashboardCandidateForm" action="{{ saveCandidateOrderUrl }}">
                     {{ csrf_input }}
                     <input type="hidden" name="path" value="{{ file.path }}">
@@ -121,13 +202,25 @@
                     <button type="submit">Save candidate order</button>
                 </form>
                 {% else %}
-                <pre class="dashboardItemContent">{{ file.content }}</pre>
+                <p class="dashboardEmpty">This candidates.md has no candidates yet.</p>
                 {% endif %}
-                {{ file_edit_form(file.path, file.content, saveFileUrl, csrf_input) }}
-            </details>
+            </div>
             {% else %}
-            <p class="dashboardEmpty">No scratchpads, lessons, or candidates were found.</p>
+            <p class="dashboardEmpty">No candidates.md files were found beneath roadmap/ or done/.</p>
             {% endfor %}
+        </section>
+
+        <section class="dashboardSection" id="memory">
+            <h2> Memory </h2>
+            <p>The memory ladder beneath roadmap/ and done/: each goal's
+            scratchpad.md, its area's lessons.md, and its candidates.md,
+            every file with its repository path, its contents, and an
+            edit form that saves the whole file. Each candidates.md's
+            rule-candidate priority list lives in the Candidate
+            priorities section; its file order is its priority order.
+            The roadmap-goal order in STEERING.md is a separate contract
+            and is not touched.</p>
+            {{ artefact_list(memoryFiles, "No scratchpads, lessons, or candidates were found.", saveFileUrl, csrf_input) }}
         </section>
 
         <section class="dashboardSection" id="rules">

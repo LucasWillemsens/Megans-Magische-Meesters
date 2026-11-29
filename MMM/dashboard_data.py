@@ -16,12 +16,15 @@ session_history() with the same data shape fetched from the API and the
 views and template keep working unchanged.
 
 The dashboard's writes — editing the root STEERING.md, reordering a
-candidates.md file's list, and saving the edited content of any displayed
-file — live here too, next to the reads, so every access to those files
-goes through steering_path(), _candidate_file_path(), and displayed_files().
+candidates.md file's list, reordering the subgoal lines of a level-1
+goal description, and saving the edited content of any displayed file
+— live here too, next to the reads, so every access to those files goes
+through steering_path(), _candidate_file_path(), _goal_order_file_path(),
+and displayed_files().
 """
 
 import json
+import re
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
@@ -41,6 +44,16 @@ PROJECT_SOURCES = ("roadmap", "done")
 MEMORY_FILE_NAMES = ("scratchpad.md", "lessons.md", "candidates.md")
 
 CANDIDATE_HEADING = "## "
+
+GOAL_ENTRY_LINE = re.compile(r"^- \[([ xX~])\]\s*(.+)$")
+
+SIZE_ANNOTATION_LINE = re.compile(r"^size:\s*(\S+)\s*$")
+
+BASE10_DIGITS = re.compile(r"^[0-9]+$")
+
+PRIORITY_FIRST_HUE = 12
+
+PRIORITY_LAST_HUE = 235
 
 
 def working_repo():
@@ -75,6 +88,29 @@ def save_candidate_order(relative_path, order_text):
     if sorted(order) != list(range(len(candidates))):
         raise ValueError("The candidate order does not match the file's current candidates.")
     file_path.write_text(preamble + "".join(candidates[index] for index in order))
+
+
+def save_goal_order(relative_path, order_text):
+    """Rewrites a level-1 goal/area description.txt so its subgoal-list
+    lines name their goals in the posted order: each line moves as a
+    whole — its status mark and its own prose travel with it — into the
+    list position the posted order gives it, and every other line of the
+    file stays exactly where it was. Raises ValueError with a clear
+    message when the posted path is not an existing level-1
+    description.txt beneath roadmap/ or done/, or the posted order does
+    not match the goal entries the file currently lists."""
+    file_path = _goal_order_file_path(relative_path)
+    lines = file_path.read_text().splitlines(keepends=True)
+    child_by_name = _mindmap_child_by_name(_mindmap_child_dirs(file_path.parent))
+    entry_slots = _goal_entry_line_slots(lines, child_by_name)
+    order = _posted_goal_order(order_text)
+    if len(set(order)) != len(order) or sorted(order) != sorted(name for _, name in entry_slots):
+        raise ValueError("The goal order does not match the goals the description currently lists.")
+    entry_line_by_name = {name: lines[index] for index, name in entry_slots}
+    reordered_lines = list(lines)
+    for position, (index, _) in enumerate(entry_slots):
+        reordered_lines[index] = entry_line_by_name[order[position]]
+    file_path.write_text("".join(reordered_lines))
 
 
 def displayed_files():
@@ -140,6 +176,30 @@ def project_tree():
     }
 
 
+def mindmap():
+    """The roadmap and done goals as one mindmap: one root per source,
+    then one node per goal description, each node's children in the
+    priority order the subgoal lines in the node's own description.txt
+    give them — a child the description does not list follows the
+    listed ones, in name order. Every node carries its descendant
+    count; its size, that count unless the description's valid
+    standalone 'size: N' line overrides it; the color its priority
+    position paints it; and whether the user can drag it into a new
+    saved order, which a level-1 goal description's own list makes
+    possible. One edge joins every parent and child. Every node keeps
+    its repository-relative path — the same path the project tree's
+    detail elements carry, so a selected node opens its goal there."""
+    repo = working_repo()
+    edges = []
+    roots = []
+    goal_count = 0
+    for source in PROJECT_SOURCES:
+        root = _mindmap_node(repo / source, repo, edges, depth=0)
+        roots.append(root)
+        goal_count += root["descendantCount"]
+    return {"roots": roots, "edges": edges, "goalCount": goal_count}
+
+
 def memory_files():
     """The memory-ladder files beneath the roadmap and done roots: each
     goal's scratchpad.md, its area's lessons.md, and its candidates.md,
@@ -156,6 +216,14 @@ def memory_files():
             if path.name in MEMORY_FILE_NAMES:
                 files.append(_memory_entry(path, repo))
     return files
+
+
+def candidate_files():
+    """The candidates.md memory files — the priority lists the dashboard's
+    candidate-priorities section shows: each with its repository-relative
+    path and its candidate entries in file order, the priority order the
+    section's reorder writes back through save_candidate_order."""
+    return [entry for entry in memory_files() if entry["kind"] == "candidates"]
 
 
 def rules_files():
@@ -273,11 +341,13 @@ def _tree_dir_node(dir_path, repo):
     }
     description = dir_path / "description.txt"
     if description.exists():
+        content = description.read_text()
         node["entries"].append(
             {
                 "name": description.name,
                 "path": description.relative_to(repo).as_posix(),
-                "content": description.read_text(),
+                "content": content,
+                "prose": _description_prose(content),
             }
         )
     if dir_path.exists():
@@ -299,6 +369,204 @@ def _collect_tree_files(node, files):
         files[entry["path"]] = "project"
     for subdir in node["subdirs"]:
         _collect_tree_files(subdir, files)
+
+
+def _read_description(goal_dir):
+    """The description a goal directory carries, or an empty text when
+    it carries none — a source root without one stays a usable node."""
+    description = goal_dir / "description.txt"
+    if not description.is_file():
+        return ""
+    return description.read_text()
+
+
+def _description_prose(content):
+    """The description as the dashboard shows it: its valid 'size: N'
+    annotation line removed, so the annotation never reads as the goal's
+    prose; every other line stays, including an annotation the goal must
+    still fix."""
+    if _size_annotation(content) is None:
+        return content
+    return "".join(
+        line
+        for line in content.splitlines(keepends=True)
+        if SIZE_ANNOTATION_LINE.match(line.strip()) is None
+    )
+
+
+def _size_annotation(content):
+    """The size a goal's own description annotates with a standalone
+    'size: N' line — N a positive base-10 integer, the line's sole
+    content besides whitespace — or None when the description carries
+    no such line, carries several, or carries a value that is not a
+    positive base-10 integer: those all fall back to the goal's
+    descendant count."""
+    annotated_values = []
+    for line in content.splitlines():
+        match = SIZE_ANNOTATION_LINE.match(line.strip())
+        if match is not None:
+            annotated_values.append(match.group(1))
+    if len(annotated_values) != 1 or not BASE10_DIGITS.match(annotated_values[0]):
+        return None
+    value = int(annotated_values[0])
+    if value < 1:
+        return None
+    return value
+
+
+def _goal_order_file_path(relative_path):
+    """The working repository's level-1 description.txt a posted goal
+    reorder targets: only an existing description.txt directly beneath a
+    roadmap/ or done/ goal or area — exactly the level-1 files the
+    dashboard displays — is writable, so a posted path reaches neither
+    files outside the repository, other depths of the tree, nor
+    repository files the dashboard does not show."""
+    repo = working_repo().resolve()
+    file_path = (repo / relative_path).resolve()
+    if not file_path.is_relative_to(repo):
+        raise ValueError("Only files inside the working repository can be reordered.")
+    parts = file_path.relative_to(repo).parts
+    if (
+        len(parts) != 3
+        or parts[0] not in PROJECT_SOURCES
+        or parts[2] != "description.txt"
+    ):
+        raise ValueError(
+            "Only the level-1 description.txt files beneath roadmap/ or done/ can be reordered."
+        )
+    if not file_path.exists():
+        raise ValueError("The description.txt file does not exist in the working repository.")
+    return file_path
+
+
+def _goal_entry_name(line):
+    """The child goal a description's subgoal-list line carries — a
+    '- [ ] name' or '- [x] name' line, its name ending where the line's
+    own prose after the em dash begins — or None for any other line."""
+    match = GOAL_ENTRY_LINE.match(line.strip())
+    if match is None:
+        return None
+    name = match.group(2).split(" —", 1)[0].strip()
+    if "/" in name or name in (".", ".."):
+        return None
+    return name
+
+
+def _goal_entry_line_slots(lines, child_dirs):
+    """The subgoal-list lines of one description that name existing
+    child goals — each line's index with the child name it carries, in
+    file order; a later line naming the same child adds no second slot,
+    and a line naming no existing child goal stays prose."""
+    slots = []
+    listed = set()
+    for index, line in enumerate(lines):
+        name = _goal_entry_name(line)
+        if name is None or name in listed or name not in child_dirs:
+            continue
+        slots.append((index, name))
+        listed.add(name)
+    return slots
+
+
+def _posted_goal_order(order_text):
+    """The posted goal names, in the order they name."""
+    return [name.strip() for name in order_text.split(",") if name.strip()]
+
+
+def _mindmap_child_dirs(goal_dir):
+    """The goal directories hanging directly beneath one mindmap node:
+    the subdirectories that carry a description of their own, plus —
+    spliced one level up, because they are no goal themselves — the same
+    for a subdirectory that carries none, so every goal in the tree
+    reaches a node in the map. The list keeps directory order, so two
+    containers beneath one goal can each carry a goal of the same
+    name."""
+    children = []
+    if not goal_dir.is_dir():
+        return children
+    for child in sorted(goal_dir.iterdir()):
+        if not child.is_dir():
+            continue
+        if (child / "description.txt").is_file():
+            children.append(child)
+        else:
+            children.extend(_mindmap_child_dirs(child))
+    return children
+
+
+def _mindmap_child_by_name(child_paths):
+    """The child goal directories by name — the name a subgoal-list line
+    carries — with a shallower directory winning when two containers
+    share the name."""
+    children = {}
+    for child in child_paths:
+        children.setdefault(child.name, child)
+    return children
+
+
+def _mindmap_node(goal_dir, repo, edges, depth):
+    """One mindmap node with its whole subtree: the goal directory's own
+    description read once, its children built in priority order — the
+    ones the description's subgoal lines list first, in line order,
+    carrying their priority position's color and, under a level-1 goal
+    with a list to save into, the drag that reorders them, then the
+    unlisted ones in name order — the node's descendant count, its size
+    (that count, or the description's valid 'size: N' override), and
+    one edge per child. A source root (depth 0) is no goal: it carries
+    no size, no color, and no priority."""
+    content = _read_description(goal_dir)
+    node = {
+        "name": goal_dir.name,
+        "path": goal_dir.relative_to(repo).as_posix(),
+        "children": [],
+        "descendantCount": 0,
+        "size": None,
+        "scale": None,
+        "priority": None,
+        "color": None,
+        "orderable": False,
+        "orderPath": None,
+    }
+    child_dirs = _mindmap_child_dirs(goal_dir)
+    child_by_name = _mindmap_child_by_name(child_dirs)
+    entry_slots = _goal_entry_line_slots(content.splitlines(keepends=True), child_by_name)
+    listed_paths = {child_by_name[name] for _, name in entry_slots}
+    parent_is_level_1 = len(node["path"].split("/")) == 2
+    for priority, (_, name) in enumerate(entry_slots):
+        child = _mindmap_node(child_by_name[name], repo, edges, depth + 1)
+        child["priority"] = priority
+        child["color"] = _priority_color(priority, len(entry_slots))
+        if parent_is_level_1 and len(entry_slots) >= 2:
+            child["orderable"] = True
+            child["orderPath"] = (goal_dir / "description.txt").relative_to(repo).as_posix()
+        node["children"].append(child)
+        node["descendantCount"] += 1 + child["descendantCount"]
+        edges.append({"parent": node["path"], "child": child["path"]})
+    for unlisted_dir in sorted(path for path in child_dirs if path not in listed_paths):
+        child = _mindmap_node(unlisted_dir, repo, edges, depth + 1)
+        node["children"].append(child)
+        node["descendantCount"] += 1 + child["descendantCount"]
+        edges.append({"parent": node["path"], "child": child["path"]})
+    if depth > 0:
+        annotation = _size_annotation(content)
+        node["size"] = annotation if annotation is not None else node["descendantCount"]
+        node["scale"] = _node_scale(node["size"])
+    return node
+
+
+def _priority_color(priority, listed_count):
+    """The color one priority position paints a goal: the hottest hue for
+    the first goal, cooling step by step to the last."""
+    hue = PRIORITY_FIRST_HUE + (
+        (PRIORITY_LAST_HUE - PRIORITY_FIRST_HUE) * priority // max(listed_count - 1, 1)
+    )
+    return f"hsl({hue} 70% 50%)"
+
+
+def _node_scale(size):
+    """How big one goal's node renders for its size: a compact node for
+    a single goal, growing with every descendant up to the largest."""
+    return round(0.8 + 0.08 * min(size, 14), 2)
 
 
 def _file_entries(named_paths, repo):

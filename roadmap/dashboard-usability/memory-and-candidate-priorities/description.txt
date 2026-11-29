@@ -4,7 +4,7 @@ Implementation:
 1. Extend artefact gathering in `MMM/dashboard_data.py` to find roadmap scratchpads, area-level lesson logs, and goal-level candidate files beneath the working repository's roadmap; preserve repository-relative paths and contents.
 2. Present these files in `MMM/jinja2/MMM/dashboard.jinja2` with their paths, and present candidate entries as an explicitly ordered list.
 3. Add an interaction in `var/www/static/dashboard.js` and matching styling in `var/www/static/dashboard.css` for candidate reordering; save the chosen order by writing the reordered list into that same `candidates.md` file.
-4. Keep this feature distinct from the agent-loops `priority-ordering` contract, which orders roadmap goals in root `STEERING.md`; this goal orders rule candidates only.
+4. Keep this feature distinct from mindmap goal ordering and the agent-loops `priority-ordering` contract: this goal orders rule candidates within each `candidates.md` only. Mindmap goal priority is stored in level-1 goal descriptions, not root `STEERING.md`.
 
 Acceptance criteria:
 - [ ] Available scratchpad.md, lessons.md, and candidates.md files are shown with their paths and contents.

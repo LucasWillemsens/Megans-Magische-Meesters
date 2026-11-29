@@ -1,10 +1,12 @@
-Improve the orchestration dashboard so the user can create a useful checkpoint of repository guidance, roadmap and done work, memory, rules, and agent activity before moving on to a new repository.
+Redesign the orchestration dashboard with an information-light landing/navigation view, a top-level candidate-priorities section, and an interactive roadmap/done mindmap that navigates into the retained project tree.
 
 Subgoals:
-- [ ] unified-project-tree
+- [ ] dashboard-overview
+- [ ] candidate-priorities-section
+- [ ] roadmap-done-mindmap
 - [ ] admin-dashboard-link
 - [ ] memory-and-candidate-priorities
 - [ ] dashboard-file-editing
 - [ ] agent-session-history
 
-The subgoals are independently verifiable and may be implemented in any order. File editing applies to the complete set of files surfaced by the other dashboard sections.
+The redesign subgoals are independently verifiable and may be implemented in any order. Preserve the existing file-edit/save and session-history capabilities. File editing applies to every repository file displayed by any dashboard section. Mindmap goal priority is persisted in the ordering of child-entry lines in existing level-1 `description.txt` files, not in shared `STEERING.md` guidance; a positive-integer `size: N` annotation overrides descendant-count sizing.

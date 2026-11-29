@@ -24,3 +24,25 @@
 - OpenCode's `~/.local/share/opencode/opencode.db` contains local session data and WAL/SHM files; link/query it through scaffolding tooling rather than versioning private database contents.
 - User explicitly replaced the old in-repo parallel Django app with a fresh game repository. Refactor views, templates, and parity goals now apply to the fresh repo; feature parity remains separate from the dynamic-rules gameplay change.
 - Remaining choices: repository names/remotes/locations; Git-history split/preservation; whether the game repo replaces the current paintedpillars.com deployment and where deployment managers live.
+
+## 2026-11-28 — dashboard redesign planning
+
+- Confirmed the current dashboard implementation is in `MMM/dashboard_data.py`, `MMM/dashboard_views.py`, `MMM/jinja2/MMM/dashboard.jinja2`, `MMM/jinja2/MMM/dashboard_session.jinja2`, and `var/www/static/dashboard.{css,js}`. Current landing section is Project tree; candidate drag/drop is under Memory and nested file disclosure. Session history and all displayed-file editing already have separate flows.
+- Existing `dashboard_data.project_tree()` provides roadmap/done hierarchy and description content; candidate ordering is already persisted per `candidates.md` via `save_candidate_order()`. Existing `displayed_files()` is the allowlist for editing existing displayed repo files; local session data stays read-only.
+- Added three redesign leaves for overview, candidate-priorities top-level presentation, and roadmap/done mindmap. Existing independent file-editing and session-history contracts remain in place.
+- User choices needed before the overview and mindmap details can be finalized: exact overview counts/status; whether nested tree remains or is superseded; the source of mindmap priority colors; and the measure of goal size. Existing `roadmap/agent-loops/priority-ordering` governs root `STEERING.md` goal order, not node colors, and should not be presumed to supply that mapping.
+- Existing broad journey is `OrchestrationDashboardEndToEndTests` in `MMM/tests.py`; once UX choices are resolved, adapt it to verify overview, top-level candidate reorder persistence, mindmap navigation/inspection, file save, and session history rather than adding scattered narrow tests.
+
+## 2026-11-28 — dashboard redesign decisions
+
+- User resolved overview scope: the landing view is information-light navigation only; do not add proposed counts/status panels.
+- User confirmed the nested project tree remains. Mindmap node selection navigates to the tree and auto-opens the corresponding element.
+- Mindmap goal priority is a new feature: users drag goals into an order, and that order drives node colors. Existing `roadmap/agent-loops/priority-ordering` stores roadmap goal order in root `STEERING.md`; the current information does not establish whether its format supports the mindmap's complete ordering across roadmap and done, so decide compatibility before implementation rather than introducing overlapping sources silently.
+- Node size is descendant count by default and can be overridden by an annotation in a goal's `description.txt`. Annotation syntax/range is not yet specified; identify as a blocking contract decision before build.
+
+## 2026-11-29 — dashboard mindmap contracts resolved
+
+- User confirmed goal priorities must not be stored in root `STEERING.md`, because it is shared agent guidance. Drag reordering persists by rewriting subgoal entry order in existing level-1 goal/area `description.txt` files; `done/` follows the same per-root hierarchy and parent-description ordering convention.
+- Specified size annotation as a standalone `size: N` line with positive base-10 integer N, whitespace trimmed. It may appear anywhere in the description and is omitted from rendered prose. Missing, malformed, non-positive, or duplicate annotations fall back to descendant count.
+- Updated the file-editing spec to explicitly include existing level-1 descriptions reordered by the mindmap, consistent with existing-files-only writes. Updated candidate-priority wording to distinguish candidate order, mindmap goal order, and shared STEERING guidance.
+- The dashboard mindmap specification now has no remaining user decisions blocking implementation.
