@@ -18,10 +18,11 @@ views and template keep working unchanged.
 The dashboard's writes — editing the root STEERING.md, reordering a
 candidates.md file's list, reordering the subgoal lines of a level-1
 goal description, deleting the selected roadmap goals from the plan,
-and saving the edited content of any displayed file — live here too,
-next to the reads, so every access to those files goes through
-steering_path(), _candidate_file_path(), _goal_order_file_path(),
-delete_goals(), and displayed_files().
+writing and clearing the current-planning priority marks of rules and
+candidates, and saving the edited content of any displayed file — live
+here too, next to the reads, so every access to those files goes
+through steering_path(), _candidate_file_path(), _goal_order_file_path(),
+_rule_file_path(), delete_goals(), and displayed_files().
 """
 
 import json
@@ -46,6 +47,10 @@ PROJECT_SOURCES = ("roadmap", "done")
 MEMORY_FILE_NAMES = ("scratchpad.md", "lessons.md", "candidates.md")
 
 CANDIDATE_HEADING = "## "
+
+PLANNING_PRIORITY_LINE = "priority: current"
+
+PLANNING_PRIORITY_MARKER = re.compile(r"^priority:\s*current\s*$")
 
 GOAL_ENTRY_LINE = re.compile(r"^- \[([ xX~])\]\s*(.+)$")
 
@@ -90,6 +95,58 @@ def save_candidate_order(relative_path, order_text):
     if sorted(order) != list(range(len(candidates))):
         raise ValueError("The candidate order does not match the file's current candidates.")
     file_path.write_text(preamble + "".join(candidates[index] for index in order))
+
+
+def set_rule_planning_priority(relative_path, marked):
+    """Brings the current-planning priority mark of the rule file the
+    posted path names to the posted state: marking writes the
+    standalone 'priority: current' line at the top of the rule's file,
+    unmarking removes every such line, and a file already in the posted
+    state is left untouched, byte for byte. Raises ValueError with a
+    clear message when the posted path is not an existing rule file in
+    rules/ — the root rules.md version log is a log, not a rule, so it
+    is never markable."""
+    file_path = _rule_file_path(relative_path)
+    content = file_path.read_text()
+    if marked == _has_planning_priority(content):
+        return
+    if marked:
+        file_path.write_text(PLANNING_PRIORITY_LINE + "\n" + content)
+        return
+    file_path.write_text(
+        "".join(
+            line
+            for line in content.splitlines(keepends=True)
+            if not _is_planning_priority_line(line)
+        )
+    )
+
+
+def set_candidate_planning_priority(relative_path, title, marked):
+    """Brings the current-planning priority mark of the candidate the
+    posted title names in the displayed candidates.md the posted path
+    names to the posted state: marking writes the standalone
+    'priority: current' line directly beneath the candidate's own
+    heading, unmarking removes every such line of its section, and the
+    file's preamble, its candidate order, and every other byte stay
+    exactly where they were. Raises ValueError with a clear message
+    when the posted path is not a displayed candidates.md, the file
+    holds no candidate of the posted name, or two of its candidates
+    share the name."""
+    file_path = _candidate_file_path(relative_path)
+    preamble, candidates = _candidate_file_parts(file_path.read_text())
+    matching = [
+        index for index, section in enumerate(candidates)
+        if _candidate_title(section) == title
+    ]
+    if not matching:
+        raise ValueError("The candidates.md holds no candidate with this name.")
+    if len(matching) > 1:
+        raise ValueError("The candidates.md holds more than one candidate with this name.")
+    candidates[matching[0]] = _candidate_section_with_planning_priority(
+        candidates[matching[0]], marked
+    )
+    file_path.write_text(preamble + "".join(candidates))
 
 
 def save_goal_order(relative_path, order_text):
@@ -261,13 +318,47 @@ def candidate_files():
     return [entry for entry in memory_files() if entry["kind"] == "candidates"]
 
 
+def planning_priorities():
+    """The rules and rule candidates marked as needing extra attention
+    for the current planning — the planning mode's top priorities: every
+    rule file in rules/ whose standalone 'priority: current' line marks
+    it, then every marked candidate section of every displayed
+    candidates.md, each with the repository path of the file that
+    carries the mark. Distinct from the rules and candidates views,
+    which show every item, this view shows only the marked ones."""
+    rules = [
+        {"name": entry["name"], "path": entry["path"]}
+        for entry in rules_files()
+        if entry["markable"] and entry["planningPriority"]
+    ]
+    candidates = []
+    for file in candidate_files():
+        for entry in file["candidates"]:
+            if entry["planningPriority"]:
+                candidates.append(
+                    {"title": entry["title"], "path": file["path"], "body": entry["body"]}
+                )
+    return {"rules": rules, "candidates": candidates}
+
+
 def rules_files():
+    """The rule files the dashboard shows — the rules.md version log
+    first, then every rule in rules/ — each rule carrying whether the
+    dashboard lets the user mark it as a current-planning priority,
+    which the version log never is, and whether its file's standalone
+    'priority: current' line marks it as one."""
     repo = working_repo()
-    return _file_entries(
+    entries = _file_entries(
         [("rules.md", repo / "rules.md")]
         + [(f"rules/{rule.name}", rule) for rule in sorted((repo / "rules").glob("*.md"))],
         repo,
     )
+    for entry in entries:
+        entry["markable"] = entry["path"].startswith("rules/")
+        entry["planningPriority"] = entry["markable"] and _has_planning_priority(
+            entry["content"]
+        )
+    return entries
 
 
 def context_files():
@@ -690,6 +781,26 @@ def _candidate_file_path(relative_path):
     return file_path
 
 
+def _rule_file_path(relative_path):
+    """The working repository's rule file a posted priority mark
+    targets: only an existing .md file directly inside rules/ — exactly
+    the rule rows the dashboard shows, never the root rules.md version
+    log — is markable, so a posted path reaches neither files outside
+    the repository nor repository files the dashboard does not show."""
+    repo = working_repo().resolve()
+    file_path = (repo / relative_path).resolve()
+    if not file_path.is_relative_to(repo):
+        raise ValueError("Only files inside the working repository can be marked.")
+    parts = file_path.relative_to(repo).parts
+    if len(parts) != 2 or parts[0] != "rules" or not parts[1].endswith(".md"):
+        raise ValueError(
+            "Only the rule files in rules/ can be marked as current-planning priorities."
+        )
+    if not file_path.is_file():
+        raise ValueError("The rule file does not exist in the working repository.")
+    return file_path
+
+
 def _candidate_file_parts(content):
     """A candidates.md split into its preamble — every line before the
     first candidate heading — and its verbatim '## '-headed candidate
@@ -714,14 +825,55 @@ def _candidate_file_parts(content):
 
 def _candidate_entries(candidate_sections):
     """The ordered candidate entries the dashboard lists: each section's
-    heading text with its body lines verbatim."""
+    heading text with its body lines verbatim, and whether the section
+    carries the current-planning priority mark."""
     entries = []
     for section in candidate_sections:
-        heading, _, body = section.partition("\n")
         entries.append(
-            {"title": heading[len(CANDIDATE_HEADING):].strip(), "body": body}
+            {
+                "title": _candidate_title(section),
+                "body": section.partition("\n")[2],
+                "planningPriority": _has_planning_priority(section),
+            }
         )
     return entries
+
+
+def _candidate_title(section):
+    """The heading text one candidate section carries."""
+    heading = section.partition("\n")[0]
+    return heading[len(CANDIDATE_HEADING):].strip()
+
+
+def _candidate_section_with_planning_priority(section, marked):
+    """One candidate section with its current-planning priority mark
+    brought to the posted state: marking writes the marker line
+    directly beneath the section's own heading, unmarking drops every
+    marker line of the section, and a section already in the posted
+    state keeps every byte."""
+    lines = section.splitlines(keepends=True)
+    if marked == any(_is_planning_priority_line(line) for line in lines):
+        return section
+    if marked:
+        heading = lines[0]
+        if not heading.endswith("\n"):
+            heading += "\n"
+        return heading + PLANNING_PRIORITY_LINE + "\n" + "".join(lines[1:])
+    return "".join(line for line in lines if not _is_planning_priority_line(line))
+
+
+def _has_planning_priority(text):
+    """Whether the text carries the mark a rule or candidate holds while
+    it needs extra attention in the current planning: a standalone
+    'priority: current' line."""
+    return any(_is_planning_priority_line(line) for line in text.splitlines())
+
+
+def _is_planning_priority_line(line):
+    """Whether one line is the standalone current-planning priority
+    mark: 'priority: current', whitespace trimmed, the line's sole
+    content besides that whitespace."""
+    return PLANNING_PRIORITY_MARKER.match(line.strip()) is not None
 
 
 def _candidate_order(order_text):

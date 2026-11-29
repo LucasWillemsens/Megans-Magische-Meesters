@@ -3,8 +3,9 @@ artefacts and the OpenCode sessions recorded on this machine, served only
 where the deployment enables it and only to the designated admin account.
 The dashboard's writes edit the root STEERING.md, reorder the candidates
 in a candidates.md file, reorder the subgoal lines of a level-1 goal
-description, delete the selected roadmap goals from the plan, and save
-the edited content of any displayed file; the session history view
+description, delete the selected roadmap goals from the plan, write and
+clear the current-planning priority marks of rules and candidates, and
+save the edited content of any displayed file; the session history view
 beside them is a read, because session data is this machine's local
 storage, never a repository artefact.
 
@@ -40,6 +41,7 @@ def dashboard(request):
     displayed = dashboard_data.displayed_files()
     candidate_files = dashboard_data.candidate_files()
     mindmap = dashboard_data.mindmap()
+    planning_priorities = dashboard_data.planning_priorities()
     saved_path = request.GET.get("saved", "")
     context = {
         "mindmap": mindmap,
@@ -47,6 +49,10 @@ def dashboard(request):
         "memoryFiles": dashboard_data.memory_files(),
         "candidateFiles": candidate_files,
         "hasCandidates": any(file["candidates"] for file in candidate_files),
+        "planningPriorities": planning_priorities,
+        "hasPlanningPriorities": bool(
+            planning_priorities["rules"] or planning_priorities["candidates"]
+        ),
         "rules": dashboard_data.rules_files(),
         "contextFiles": dashboard_data.context_files(),
         "agents": dashboard_data.agent_definitions(),
@@ -56,6 +62,7 @@ def dashboard(request):
         "savedFile": saved_path if saved_path in displayed else "",
         "saveSteeringUrl": reverse("MMM:saveSteering"),
         "saveCandidateOrderUrl": reverse("MMM:saveCandidateOrder"),
+        "togglePlanningPriorityUrl": reverse("MMM:togglePlanningPriority"),
         "saveGoalOrderUrl": reverse("MMM:saveGoalOrder"),
         "deleteGoalsUrl": reverse("MMM:deleteGoals"),
         "saveFileUrl": reverse("MMM:saveFile"),
@@ -91,6 +98,35 @@ def saveCandidateOrder(request):
     except ValueError as error:
         return HttpResponseBadRequest(str(error))
     return redirect(reverse("MMM:dashboard") + "#candidates")
+
+
+def togglePlanningPriority(request):
+    """Writes or clears the current-planning priority mark the posted
+    checkbox carries — the write behind every rule and candidate row's
+    checkbox — after the shared gate: a path that is not an existing
+    rule file in rules/, or a candidates.md that does not hold exactly
+    one candidate of the posted name, is answered with the validation
+    message rather than written. The redirect lands back on the section
+    the marked row lives in."""
+    blocked = _dashboard_gate(request)
+    if blocked:
+        return blocked
+    if request.method != "POST":
+        return redirect(reverse("MMM:dashboard"))
+    path = request.POST.get("path", "")
+    candidate_title = request.POST.get("candidate", "")
+    marked = request.POST.get("mark", "") == "true"
+    try:
+        if candidate_title:
+            dashboard_data.set_candidate_planning_priority(path, candidate_title, marked)
+        else:
+            dashboard_data.set_rule_planning_priority(path, marked)
+    except ValueError as error:
+        return HttpResponseBadRequest(str(error))
+    section = request.POST.get("from", "")
+    if section not in ("rules", "candidates", "priorities"):
+        section = "candidates" if candidate_title else "rules"
+    return redirect(reverse("MMM:dashboard") + "#" + section)
 
 
 def saveGoalOrder(request):

@@ -12,14 +12,42 @@
 </form>
 {% endmacro %}
 
+{% macro artefact_details(item, save_url, csrf) %}
+<details class="dashboardItem" data-path="{{ item.path }}">
+    <summary>{{ item.name }}</summary>
+    <p class="dashboardTreePath">{{ item.path }}</p>
+    <pre class="dashboardItemContent">{{ item.content }}</pre>
+    {{ file_edit_form(item.path, item.content, save_url, csrf) }}
+</details>
+{% endmacro %}
+
 {% macro artefact_list(items, empty_text, save_url, csrf) %}
     {% for item in items %}
-    <details class="dashboardItem" data-path="{{ item.path }}">
-        <summary>{{ item.name }}</summary>
-        <p class="dashboardTreePath">{{ item.path }}</p>
-        <pre class="dashboardItemContent">{{ item.content }}</pre>
-        {{ file_edit_form(item.path, item.content, save_url, csrf) }}
-    </details>
+    {{ artefact_details(item, save_url, csrf) }}
+    {% else %}
+    <p class="dashboardEmpty">{{ empty_text }}</p>
+    {% endfor %}
+{% endmacro %}
+
+{% macro priority_form(path, candidate, marked, from_section, toggle_url, csrf) %}
+<form method="post" class="dashboardPriorityForm" action="{{ toggle_url }}">
+    {{ csrf }}
+    <input type="hidden" name="path" value="{{ path }}">
+    <input type="hidden" name="candidate" value="{{ candidate }}">
+    <input type="hidden" name="from" value="{{ from_section }}">
+    <input type="hidden" name="mark" value="{{ 'true' if marked else 'false' }}">
+    <input type="checkbox" class="dashboardPriorityToggle"{% if marked %} checked{% endif %} title="{{ 'Current-planning priority — unmark it here' if marked else 'Mark as a current-planning priority' }}">
+</form>
+{% endmacro %}
+
+{% macro rule_list(items, empty_text, save_url, toggle_url, csrf) %}
+    {% for item in items %}
+    <div class="dashboardItemRow" data-path="{{ item.path }}">
+        {% if item.markable %}
+        {{ priority_form(item.path, '', item.planningPriority, 'rules', toggle_url, csrf) }}
+        {% endif %}
+        {{ artefact_details(item, save_url, csrf) }}
+    </div>
     {% else %}
     <p class="dashboardEmpty">{{ empty_text }}</p>
     {% endfor %}
@@ -61,14 +89,18 @@
     <nav class="dashboardNav">
         <h1>Orchestration</h1>
         <button type="button" class="dashboardNavLink active" data-section="overview">Overview</button>
+        <p class="dashboardNavMode">Planning</p>
         <button type="button" class="dashboardNavLink" data-section="mindmap">Mindmap</button>
+        <button type="button" class="dashboardNavLink" data-section="priorities">Top priorities</button>
+        <p class="dashboardNavMode">Operational</p>
+        <button type="button" class="dashboardNavLink" data-section="sessions">Sessions</button>
+        <button type="button" class="dashboardNavLink" data-section="steering">Steering</button>
+        <p class="dashboardNavMode">Improving</p>
         <button type="button" class="dashboardNavLink" data-section="candidates">Candidate priorities</button>
         <button type="button" class="dashboardNavLink" data-section="memory">Memory</button>
         <button type="button" class="dashboardNavLink" data-section="rules">Rules</button>
         <button type="button" class="dashboardNavLink" data-section="contexts">Contexts</button>
         <button type="button" class="dashboardNavLink" data-section="agents">Agents</button>
-        <button type="button" class="dashboardNavLink" data-section="sessions">Sessions</button>
-        <button type="button" class="dashboardNavLink" data-section="steering">Steering</button>
     </nav>
     <div class="dashboardMain">
         {% if savedFile %}
@@ -81,6 +113,9 @@
                 {{ overview_card('mindmap', 'Mindmap', mindmap.goalCount,
                     'The roadmap areas as one mindmap with the completed subgoals of the goals being worked on; drag a listed goal to set its priority, open a node to read its description in the sidebar, mark roadmap goals to delete them from the plan.',
                     'No roadmap goal descriptions yet.') }}
+                {{ overview_card('priorities', 'Top priorities', hasPlanningPriorities,
+                    'The rules and rule candidates marked as needing extra attention for the current planning.',
+                    'No rules or candidates are marked as current-planning priorities yet.') }}
                 {{ overview_card('candidates', 'Candidate priorities', hasCandidates,
                     'The rule candidates from every candidates.md beneath roadmap/ and done/, as draggable priority lists.',
                     'No rule candidates were found beneath roadmap/ or done/.') }}
@@ -178,14 +213,55 @@
             <script type="application/json" id="dashboardMindmapDetails">{{ mindmapDetailsJson|safe }}</script>
         </section>
 
+        <section class="dashboardSection" id="priorities">
+            <h2> Top priorities </h2>
+            <p>The current planning's top priorities: the rules and rule
+            candidates marked with their checkbox as needing extra
+            attention for the work being planned now. Marking writes a
+            standalone 'priority: current' line into the rule's file or
+            the candidate's own section, so the mark lives with its
+            text — visible in every file view and editable there — and
+            unmarking removes it.</p>
+            {% if hasPlanningPriorities %}
+                {% if planningPriorities.rules %}
+                <h3>Rules</h3>
+                {% for rule in planningPriorities.rules %}
+                <div class="dashboardPriorityItem" data-path="{{ rule.path }}">
+                    <div class="dashboardPriorityHead">
+                        {{ priority_form(rule.path, '', true, 'priorities', togglePlanningPriorityUrl, csrf_input) }}
+                        <span class="dashboardPriorityTitle">{{ rule.name }}</span>
+                    </div>
+                    <p class="dashboardTreePath">{{ rule.path }}</p>
+                </div>
+                {% endfor %}
+                {% endif %}
+                {% if planningPriorities.candidates %}
+                <h3>Rule candidates</h3>
+                {% for candidate in planningPriorities.candidates %}
+                <div class="dashboardPriorityItem" data-path="{{ candidate.path }}">
+                    <div class="dashboardPriorityHead">
+                        {{ priority_form(candidate.path, candidate.title, true, 'priorities', togglePlanningPriorityUrl, csrf_input) }}
+                        <span class="dashboardPriorityTitle">{{ candidate.title }}</span>
+                    </div>
+                    <p class="dashboardTreePath">{{ candidate.path }}</p>
+                    <pre class="dashboardCandidateBody">{{ candidate.body }}</pre>
+                </div>
+                {% endfor %}
+                {% endif %}
+            {% else %}
+            <p class="dashboardEmpty">No rules or candidates are marked as current-planning priorities yet; mark one with its checkbox in the Rules or Candidate priorities sections.</p>
+            {% endif %}
+        </section>
+
         <section class="dashboardSection" id="candidates">
             <h2> Candidate priorities </h2>
             <p>The rule candidates from every candidates.md beneath
             roadmap/ and done/, each list always visible with the path
             of the file whose order it edits; drag a candidate to a new
-            position and save to rewrite only that file's order. The
-            roadmap-goal order in STEERING.md is a separate contract and
-            is not touched.</p>
+            position and save to rewrite only that file's order, and
+            mark a candidate with its checkbox when it needs extra
+            attention in the current planning. The roadmap-goal order
+            in STEERING.md is a separate contract and is not touched.</p>
             {% for file in candidateFiles %}
             <div class="dashboardCandidateFile" data-path="{{ file.path }}">
                 <p class="dashboardTreePath">{{ file.path }}</p>
@@ -196,7 +272,10 @@
                     <ol class="dashboardCandidateList">
                         {% for candidate in file.candidates %}
                         <li class="dashboardCandidate" draggable="true" data-candidate-index="{{ loop.index0 }}">
-                            <span class="dashboardCandidateTitle">{{ candidate.title }}</span>
+                            <div class="dashboardCandidateHead">
+                                {{ priority_form(file.path, candidate.title, candidate.planningPriority, 'candidates', togglePlanningPriorityUrl, csrf_input) }}
+                                <span class="dashboardCandidateTitle">{{ candidate.title }}</span>
+                            </div>
                             <pre class="dashboardCandidateBody">{{ candidate.body }}</pre>
                         </li>
                         {% endfor %}
@@ -229,8 +308,10 @@
         <section class="dashboardSection" id="rules">
             <h2> Rules </h2>
             <p>The version log rules.md first, then every rule in rules/;
-            each file's edit form saves changes to it.</p>
-            {{ artefact_list(rules, "No rules were found.", saveFileUrl, csrf_input) }}
+            mark a rule with its checkbox when it needs extra attention
+            in the current planning. Each file's edit form saves
+            changes to it.</p>
+            {{ rule_list(rules, "No rules were found.", saveFileUrl, togglePlanningPriorityUrl, csrf_input) }}
         </section>
 
         <section class="dashboardSection" id="contexts">

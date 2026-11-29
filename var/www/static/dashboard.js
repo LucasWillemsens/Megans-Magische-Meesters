@@ -85,6 +85,16 @@ for (const form of candidateForms) {
     });
 }
 
+const priorityForms = Array.from(document.querySelectorAll('.dashboardPriorityForm'));
+
+for (const form of priorityForms) {
+    const toggle = form.querySelector('.dashboardPriorityToggle');
+    toggle.addEventListener('change', () => {
+        form.querySelector('input[name="mark"]').value = toggle.checked ? 'true' : 'false';
+        form.submit();
+    });
+}
+
 const mindmap = document.getElementById('dashboardMindmap');
 
 if (mindmap) {

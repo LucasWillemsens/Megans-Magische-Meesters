@@ -1,12 +1,10 @@
-Promote rule-candidate priorities to a top-level dashboard section with an always-visible draggable list. The end-to-end check reorders a candidate, reloads the dashboard, and confirms its persisted position.
+Show rules and rule candidates that need extra priority for the current planning in a top-priorities section. The end-to-end check verifies the section's visible contents and that candidate priorities can be distinguished from the general rules and candidates views.
 
 Implementation:
-1. Present candidate entries from each `candidates.md` directly in a top-level section of `MMM/jinja2/MMM/dashboard.jinja2`, without requiring the Memory tab or opening a file disclosure.
-2. Reuse the existing candidate reorder interaction in `var/www/static/dashboard.js` and persistence behavior in `MMM/dashboard_data.py` / `MMM/dashboard_views.py`; style the section in `var/www/static/dashboard.css`.
-3. Keep each candidate list's path visible and retain its association with the `candidates.md` file whose order it edits.
+1. Present the rules and candidates identified as needing extra priority for current planning in the planning mode's top-priorities section.
+2. Preserve the existing per-`candidates.md` priority ordering and repository-file editing behavior.
 
 Acceptance criteria:
-- [ ] Candidate priorities have their own top-level dashboard section and candidate lists are visible without expanding a file or navigating into Memory.
-- [ ] Candidates can be dragged to a different position, and reordering updates only the corresponding `candidates.md`.
-- [ ] The chosen order remains visible after reload, and candidate reorder does not alter roadmap goal order in `STEERING.md`.
-- [ ] Empty candidate sets have a clear empty state.
+- [ ] Planning mode has a visible top-priorities section for rules and candidates requiring extra priority.
+- [ ] The section identifies its displayed items as current-planning priorities.
+- [ ] During planning, every rule/candidate row shows a checkbox; when checked, the item gets extra attention in the current planning and appears in the top-priorities section (user decision: checkbox marking).

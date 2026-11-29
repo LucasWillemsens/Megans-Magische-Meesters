@@ -15345,6 +15345,85 @@ class _DashboardSections(HTMLParser):
             self._section_id = None
 
 
+class _DashboardNav(HTMLParser):
+    """Walks the rendered dashboard's navigation and records its entries
+    in order — every mode label with the section links beneath it — so
+    the mode grouping of the navigation is asserted as rendered
+    structure: the planning mode groups the mindmap and the top
+    priorities, the operational mode the sessions and steering, the
+    improving mode the candidate, memory, rules, contexts, and agent
+    views. A link rendered before the first mode label, the overview,
+    is navigation outside the modes and stays unrecorded."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.groups = []
+        self._mode_chars = None
+        self._link_section = None
+
+    def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        classes = (attributes.get('class') or '').split()
+        if tag == 'p' and 'dashboardNavMode' in classes:
+            self._mode_chars = []
+        elif tag == 'button' and 'dashboardNavLink' in classes:
+            self._link_section = attributes.get('data-section')
+
+    def handle_data(self, data):
+        if self._mode_chars is not None:
+            self._mode_chars.append(data)
+
+    def handle_endtag(self, tag):
+        if tag == 'p' and self._mode_chars is not None:
+            self.groups.append((''.join(self._mode_chars).strip(), []))
+            self._mode_chars = None
+        elif tag == 'button' and self._link_section is not None:
+            if self.groups:
+                self.groups[-1][1].append(self._link_section)
+            self._link_section = None
+
+
+class _DashboardPriorityForms(HTMLParser):
+    """Walks the rendered dashboard and records, for every
+    current-planning priority toggle form, the section it renders in,
+    the endpoint it posts to, the file path and candidate name it marks,
+    the section its save returns to, and whether its checkbox renders
+    checked — so every rule and candidate row carrying its checkbox, and
+    the top-priorities section listing only the marked ones, are
+    asserted as rendered structure."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.forms = []
+        self._section = None
+        self._form = None
+
+    def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        classes = (attributes.get('class') or '').split()
+        if tag == 'section':
+            self._section = attributes.get('id')
+        elif tag == 'form' and 'dashboardPriorityForm' in classes:
+            self._form = {
+                'section': self._section,
+                'action': attributes.get('action'),
+                'checked': False,
+            }
+        elif self._form is not None and tag == 'input':
+            name = attributes.get('name')
+            if name in ('path', 'candidate', 'from'):
+                self._form[name] = attributes.get('value')
+            elif 'dashboardPriorityToggle' in classes:
+                self._form['checked'] = 'checked' in attributes
+
+    def handle_endtag(self, tag):
+        if tag == 'form' and self._form is not None:
+            self.forms.append(self._form)
+            self._form = None
+        elif tag == 'section':
+            self._section = None
+
+
 class _BrowserDom:
     """The rendered page as a browser builds it, not as Python's lenient
     html.parser tolerates it: a minimal tokenizer that follows the
@@ -16145,7 +16224,27 @@ class OrchestrationDashboardEndToEndTests(TestCase):
     so. Saving a reordered candidate list rewrites only that
     candidates.md file — the other files' candidate order and
     STEERING.md stay as they were, and a path outside the displayed
-    candidates.md files is rejected. Saving a
+    candidates.md files is rejected. The navigation groups the
+    dashboard's sections into its planning, operational, and improving
+    modes — the planning mode holding the mindmap and the top
+    priorities — and the planning mode's top-priorities section lists
+    the rules and rule candidates marked as needing extra attention
+    for the current planning, identified as such, while the rules and
+    candidates views keep showing every item: every rule file in
+    rules/ and every candidate row carries its marking checkbox, the
+    rules.md version log none, because a log is not a rule. Marking
+    writes a standalone 'priority: current' line into the rule's file
+    or the candidate's own section, so the mark lives with its text
+    and every edit form keeps it editable; the redirect returns to the
+    section the marked row lives in, the section's rows render their
+    checkboxes in the saved state, and unmarking from the
+    top-priorities section removes the item from it. The existing
+    candidates.md reorder keeps its contract with a mark present: the
+    marked section moves whole with its line, every other byte
+    preserved. A mark outside the rule files in rules/ — the version
+    log, another displayed file, a missing file, a path outside the
+    repository — or a candidate name the file does not hold exactly
+    once is rejected without writing anything. Saving a
     non-STEERING artefact's edited content rewrites that file and shows
     the updated content with a confirmation on reload, while paths that
     name no existing displayed file — missing, undisplayed, or outside
@@ -16399,6 +16498,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
         dashboard_url = reverse("MMM:dashboard")
         save_url = reverse("MMM:saveSteering")
         candidate_order_url = reverse("MMM:saveCandidateOrder")
+        toggle_priority_url = reverse("MMM:togglePlanningPriority")
         goal_order_url = reverse("MMM:saveGoalOrder")
         delete_goals_url = reverse("MMM:deleteGoals")
         file_save_url = reverse("MMM:saveFile")
@@ -16411,6 +16511,12 @@ class OrchestrationDashboardEndToEndTests(TestCase):
             self.assertEqual(self.client.post(save_url, {"steering": "x"}).status_code, 404)
             self.assertEqual(
                 self.client.post(candidate_order_url, {"path": "x", "order": "0"}).status_code,
+                404,
+            )
+            self.assertEqual(
+                self.client.post(
+                    toggle_priority_url, {"path": "x", "candidate": "", "mark": "true"}
+                ).status_code,
                 404,
             )
             self.assertEqual(
@@ -16444,6 +16550,12 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                 f"{reverse('account_login')}?next={dashboard_url}",
             )
             self.assertRedirects(
+                self.client.post(
+                    toggle_priority_url, {"path": "x", "candidate": "", "mark": "true"}
+                ),
+                f"{reverse('account_login')}?next={dashboard_url}",
+            )
+            self.assertRedirects(
                 self.client.post(delete_goals_url, {"paths": "x"}),
                 f"{reverse('account_login')}?next={dashboard_url}",
             )
@@ -16457,6 +16569,12 @@ class OrchestrationDashboardEndToEndTests(TestCase):
             self.assertEqual(self.client.post(save_url, {"steering": "x"}).status_code, 403)
             self.assertEqual(
                 self.client.post(candidate_order_url, {"path": "x", "order": "0"}).status_code,
+                403,
+            )
+            self.assertEqual(
+                self.client.post(
+                    toggle_priority_url, {"path": "x", "candidate": "", "mark": "true"}
+                ).status_code,
                 403,
             )
             self.assertEqual(
@@ -16484,6 +16602,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         page = self.client.get(dashboard_url).content.decode()
                         for section in (
                             "Mindmap",
+                            "Top priorities",
                             "Candidate priorities",
                             "Memory",
                             "Rules",
@@ -16496,6 +16615,21 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         self.assertNotIn("Project tree", page)
                         overview = _DashboardSections()
                         overview.feed(page)
+                        nav_groups = _DashboardNav()
+                        nav_groups.feed(page)
+                        self.assertEqual(
+                            nav_groups.groups,
+                            [
+                                ("Planning", ["mindmap", "priorities"]),
+                                ("Operational", ["sessions", "steering"]),
+                                (
+                                    "Improving",
+                                    ["candidates", "memory", "rules", "contexts", "agents"],
+                                ),
+                            ],
+                            "The navigation groups the sections into the planning, operational,"
+                            " and improving modes; the top priorities belong to planning.",
+                        )
                         self.assertEqual(
                             [section_id for section_id, section in overview.sections.items() if section["active"]],
                             ["overview"],
@@ -17235,6 +17369,316 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             "Ship the dashboard polish first.",
                             self.client.get(dashboard_url).content.decode(),
                         )
+
+                        priorities_page = self.client.get(dashboard_url).content.decode()
+                        priorities_view = _DashboardSections()
+                        priorities_view.feed(priorities_page)
+                        self.assertIn(
+                            "No rules or candidates are marked as current-planning priorities yet",
+                            "".join(priorities_view.sections["priorities"]["text"]),
+                            "With nothing marked the top-priorities section says so.",
+                        )
+                        self.assertIn(
+                            "No rules or candidates are marked as current-planning priorities yet.",
+                            "".join(priorities_view.sections["overview"]["text"]),
+                            "A landing card whose source has no data must say so.",
+                        )
+                        unmarked_forms = _DashboardPriorityForms()
+                        unmarked_forms.feed(priorities_page)
+                        self.assertEqual(
+                            [form["section"] for form in unmarked_forms.forms if form["action"] != toggle_priority_url],
+                            [],
+                            "Every marking checkbox posts to the planning-priority endpoint.",
+                        )
+                        self.assertEqual(
+                            [(form["path"], form["candidate"]) for form in unmarked_forms.forms if form["section"] == "rules"],
+                            [("rules/probe-rule.md", "")],
+                            "Every rule file in rules/ carries a marking checkbox; the rules.md version log, a log and not a rule, carries none.",
+                        )
+                        self.assertEqual(
+                            [
+                                (form["path"], form["candidate"])
+                                for form in unmarked_forms.forms
+                                if form["section"] == "candidates"
+                            ],
+                            [
+                                (
+                                    "roadmap/dashboard-usability/memory-and-candidate-priorities/candidates.md",
+                                    "Probe second candidate",
+                                ),
+                                (
+                                    "roadmap/dashboard-usability/memory-and-candidate-priorities/candidates.md",
+                                    "Probe first candidate",
+                                ),
+                                ("done/dashboard-usability/candidates.md", "Delivered probe candidate"),
+                            ],
+                            "Every candidate row carries a marking checkbox.",
+                        )
+                        self.assertFalse(
+                            any(form["checked"] for form in unmarked_forms.forms),
+                            "Nothing renders marked before anything is marked.",
+                        )
+                        self.assertEqual(
+                            [form for form in unmarked_forms.forms if form["section"] == "priorities"],
+                            [],
+                            "The top-priorities section lists nothing while nothing is marked.",
+                        )
+
+                        marked_rule = self.client.post(
+                            toggle_priority_url,
+                            {"path": "rules/probe-rule.md", "candidate": "", "from": "rules", "mark": "true"},
+                        )
+                        self.assertEqual(marked_rule.status_code, 302)
+                        self.assertEqual(marked_rule["Location"], dashboard_url + "#rules")
+                        self.assertEqual(
+                            (working_repo / "rules" / "probe-rule.md").read_text(),
+                            "priority: current\nProbe: rule edited from the dashboard.",
+                            "Marking writes the standalone marker line into the rule's file.",
+                        )
+                        marked_candidate = self.client.post(
+                            toggle_priority_url,
+                            {
+                                "path": "roadmap/dashboard-usability/memory-and-candidate-priorities/candidates.md",
+                                "candidate": "Probe first candidate",
+                                "from": "candidates",
+                                "mark": "true",
+                            },
+                        )
+                        self.assertEqual(marked_candidate.status_code, 302)
+                        self.assertEqual(marked_candidate["Location"], dashboard_url + "#candidates")
+                        self.assertEqual(
+                            (
+                                working_repo
+                                / "roadmap"
+                                / "dashboard-usability"
+                                / "memory-and-candidate-priorities"
+                                / "candidates.md"
+                            ).read_text(),
+                            "# memory-and-candidate-priorities candidates\n\n"
+                            "## Probe second candidate\n"
+                            "- Pattern: probe pattern two.\n"
+                            "- Evidence: PR 41.\n"
+                            "## Probe first candidate\n"
+                            "priority: current\n"
+                            "- Pattern: probe pattern one.\n"
+                            "- Evidence: PR 40.\n\n",
+                            "Marking writes the standalone marker line beneath the candidate's own"
+                            " heading, leaving the file's candidate order and every other byte alone.",
+                        )
+
+                        marked_page = self.client.get(dashboard_url).content.decode()
+                        marked_sections = _DashboardSections()
+                        marked_sections.feed(marked_page)
+                        self.assertIn(
+                            "current planning",
+                            "".join(marked_sections.sections["priorities"]["text"]),
+                            "The top-priorities section identifies its items as current-planning priorities.",
+                        )
+                        marked_forms = _DashboardPriorityForms()
+                        marked_forms.feed(marked_page)
+                        self.assertEqual(
+                            [
+                                (form["candidate"], form["path"])
+                                for form in marked_forms.forms
+                                if form["section"] == "priorities"
+                            ],
+                            [
+                                ("", "rules/probe-rule.md"),
+                                (
+                                    "Probe first candidate",
+                                    "roadmap/dashboard-usability/memory-and-candidate-priorities/candidates.md",
+                                ),
+                            ],
+                            "The top-priorities section lists exactly the marked rule and candidate.",
+                        )
+                        self.assertTrue(
+                            all(
+                                form["checked"] and form["from"] == "priorities"
+                                for form in marked_forms.forms
+                                if form["section"] == "priorities"
+                            ),
+                            "A marked row's checkbox renders checked in the section it was marked from.",
+                        )
+                        self.assertIn(
+                            "rules/probe-rule.md",
+                            "".join(marked_sections.sections["priorities"]["text"]),
+                        )
+                        self.assertIn(
+                            "Probe first candidate",
+                            "".join(marked_sections.sections["priorities"]["text"]),
+                        )
+                        self.assertIn(
+                            "probe pattern one",
+                            "".join(marked_sections.sections["priorities"]["text"]),
+                            "The priorities view shows the marked candidate's own substance.",
+                        )
+                        rules_forms = [form for form in marked_forms.forms if form["section"] == "rules"]
+                        self.assertEqual(
+                            [form["path"] for form in rules_forms],
+                            ["rules/probe-rule.md"],
+                            "The rules view keeps every rule's checkbox.",
+                        )
+                        self.assertTrue(rules_forms[0]["checked"])
+                        candidates_forms = [form for form in marked_forms.forms if form["section"] == "candidates"]
+                        self.assertEqual(
+                            [(form["candidate"], form["checked"]) for form in candidates_forms],
+                            [
+                                ("Probe second candidate", False),
+                                ("Probe first candidate", True),
+                                ("Delivered probe candidate", False),
+                            ],
+                            "The candidates view keeps every candidate row's checkbox, only the marked one checked.",
+                        )
+                        self.assertIn(
+                            "Probe: version log of the rules.",
+                            "".join(marked_sections.sections["rules"]["text"]),
+                            "The rules view still shows the unmarkable version log beside the marked rule.",
+                        )
+                        self.assertIn(
+                            "The rules and rule candidates marked as needing extra attention for the current planning.",
+                            "".join(marked_sections.sections["overview"]["text"]),
+                            "The landing card reflects that something is marked.",
+                        )
+
+                        unmarked_rule = self.client.post(
+                            toggle_priority_url,
+                            {"path": "rules/probe-rule.md", "candidate": "", "from": "priorities", "mark": "false"},
+                        )
+                        self.assertEqual(unmarked_rule.status_code, 302)
+                        self.assertEqual(unmarked_rule["Location"], dashboard_url + "#priorities")
+                        self.assertEqual(
+                            (working_repo / "rules" / "probe-rule.md").read_text(),
+                            "Probe: rule edited from the dashboard.",
+                            "Unmarking removes the marker line and restores the rule's text exactly.",
+                        )
+                        unmarked_rule_forms = _DashboardPriorityForms()
+                        unmarked_rule_forms.feed(self.client.get(dashboard_url).content.decode())
+                        self.assertEqual(
+                            [
+                                (form["candidate"], form["path"])
+                                for form in unmarked_rule_forms.forms
+                                if form["section"] == "priorities"
+                            ],
+                            [
+                                (
+                                    "Probe first candidate",
+                                    "roadmap/dashboard-usability/memory-and-candidate-priorities/candidates.md",
+                                )
+                            ],
+                            "Unmarking from the top-priorities section removes the item from it.",
+                        )
+
+                        reordered_marked = self.client.post(
+                            candidate_order_url,
+                            {
+                                "path": "roadmap/dashboard-usability/memory-and-candidate-priorities/candidates.md",
+                                "order": "1,0",
+                            },
+                        )
+                        self.assertEqual(reordered_marked.status_code, 302)
+                        self.assertEqual(
+                            (
+                                working_repo
+                                / "roadmap"
+                                / "dashboard-usability"
+                                / "memory-and-candidate-priorities"
+                                / "candidates.md"
+                            ).read_text(),
+                            "# memory-and-candidate-priorities candidates\n\n"
+                            "## Probe first candidate\n"
+                            "priority: current\n"
+                            "- Pattern: probe pattern one.\n"
+                            "- Evidence: PR 40.\n\n"
+                            "## Probe second candidate\n"
+                            "- Pattern: probe pattern two.\n"
+                            "- Evidence: PR 41.\n",
+                            "A reorder moves the marked candidate section whole, its marker line with it.",
+                        )
+                        reordered_marked_forms = _DashboardPriorityForms()
+                        reordered_marked_forms.feed(self.client.get(dashboard_url).content.decode())
+                        self.assertEqual(
+                            [
+                                (form["candidate"], form["checked"])
+                                for form in reordered_marked_forms.forms
+                                if form["section"] == "candidates"
+                            ],
+                            [
+                                ("Probe first candidate", True),
+                                ("Probe second candidate", False),
+                                ("Delivered probe candidate", False),
+                            ],
+                            "The candidate view keeps showing every candidate, the marked one still checked.",
+                        )
+
+                        unmarked_candidate = self.client.post(
+                            toggle_priority_url,
+                            {
+                                "path": "roadmap/dashboard-usability/memory-and-candidate-priorities/candidates.md",
+                                "candidate": "Probe first candidate",
+                                "from": "priorities",
+                                "mark": "false",
+                            },
+                        )
+                        self.assertEqual(unmarked_candidate.status_code, 302)
+                        self.assertEqual(unmarked_candidate["Location"], dashboard_url + "#priorities")
+                        self.assertEqual(
+                            (
+                                working_repo
+                                / "roadmap"
+                                / "dashboard-usability"
+                                / "memory-and-candidate-priorities"
+                                / "candidates.md"
+                            ).read_text(),
+                            "# memory-and-candidate-priorities candidates\n\n"
+                            "## Probe first candidate\n"
+                            "- Pattern: probe pattern one.\n"
+                            "- Evidence: PR 40.\n\n"
+                            "## Probe second candidate\n"
+                            "- Pattern: probe pattern two.\n"
+                            "- Evidence: PR 41.\n",
+                            "Unmarking removes the marker line from the candidate's section alone.",
+                        )
+                        unmarked_candidate_sections = _DashboardSections()
+                        unmarked_candidate_sections.feed(self.client.get(dashboard_url).content.decode())
+                        self.assertIn(
+                            "No rules or candidates are marked as current-planning priorities yet",
+                            "".join(unmarked_candidate_sections.sections["priorities"]["text"]),
+                            "With everything unmarked the top-priorities section says so again.",
+                        )
+
+                        for rejected_mark in (
+                            {"path": "rules.md", "candidate": ""},
+                            {"path": "STEERING.md", "candidate": ""},
+                            {"path": "rules/no-such-rule.md", "candidate": ""},
+                            {"path": "../outside.md", "candidate": ""},
+                            {"path": "rules/probe-rule.md", "candidate": "Probe first candidate"},
+                            {
+                                "path": "roadmap/dashboard-usability/memory-and-candidate-priorities/candidates.md",
+                                "candidate": "No such candidate",
+                            },
+                            {
+                                "path": "done/dashboard-usability/candidates.md",
+                                "candidate": "",
+                            },
+                        ):
+                            self.assertEqual(
+                                self.client.post(
+                                    toggle_priority_url, {**rejected_mark, "from": "rules", "mark": "true"}
+                                ).status_code,
+                                400,
+                                "A mark outside the markable rules and candidates is rejected:"
+                                f" {rejected_mark}",
+                            )
+                        self.assertEqual(
+                            (working_repo / "rules.md").read_text(),
+                            "Probe: version log of the rules.",
+                        )
+                        self.assertEqual(
+                            (working_repo / "STEERING.md").read_text(),
+                            "Ship the dashboard polish first.",
+                        )
+                        self.assertFalse((working_repo / "rules" / "no-such-rule.md").exists())
+                        self.assertFalse((Path(scratch) / "outside.md").exists())
 
                         for rejected_deletion in (
                             "",

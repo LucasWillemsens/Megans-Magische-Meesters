@@ -58,6 +58,16 @@ body.dashboardPage {
     color: #ffffff;
 }
 
+.dashboardNavMode {
+    margin: 1rem 0 0.1rem 0;
+    padding: 0 0.75rem;
+    font-size: 0.68rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.09em;
+    color: var(--dashboard-muted);
+}
+
 .dashboardMain {
     flex: 1;
     padding: 1.25rem 1.5rem;
@@ -144,6 +154,73 @@ body.dashboardTabsEnabled .dashboardSection.active {
     border: 1px solid var(--dashboard-border);
     border-radius: 6px;
     margin-bottom: 0.5rem;
+}
+
+.dashboardItemRow {
+    display: flex;
+    align-items: flex-start;
+}
+
+.dashboardItemRow .dashboardItem {
+    flex: 1;
+    min-width: 0;
+}
+
+.dashboardItemRow .dashboardPriorityForm {
+    padding: 0.55rem 0 0 0.5rem;
+}
+
+.dashboardPriorityForm {
+    display: inline-flex;
+    align-items: center;
+    margin: 0;
+    padding: 0.1rem;
+}
+
+.dashboardPriorityToggle {
+    width: 0.95rem;
+    height: 0.95rem;
+    margin: 0;
+    accent-color: var(--dashboard-accent);
+    cursor: pointer;
+}
+
+.dashboardCandidateHead {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+}
+
+.dashboardPriorityItem {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    padding: 0.55rem 0.75rem;
+    margin-bottom: 0.5rem;
+    border: 1px solid var(--dashboard-accent);
+    border-radius: 6px;
+    background: var(--dashboard-accent-soft);
+    overflow-wrap: anywhere;
+}
+
+.dashboardPriorityHead {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+}
+
+.dashboardPriorityTitle {
+    font-weight: 700;
+    color: var(--dashboard-accent);
+}
+
+.dashboardPriorityItem .dashboardTreePath {
+    margin: 0;
+    padding: 0;
+}
+
+.dashboardPriorityItem .dashboardCandidateBody {
+    max-height: 8rem;
 }
 
 .dashboardItem summary {
