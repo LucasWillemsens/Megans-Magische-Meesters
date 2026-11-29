@@ -1,7 +1,10 @@
 const navLinks = Array.from(document.querySelectorAll('.dashboardNavLink'));
-const overviewCards = Array.from(document.querySelectorAll('.dashboardOverviewCard'));
+const overviewModes = Array.from(document.querySelectorAll('.dashboardModeSummary'));
+const overviewLinks = Array.from(document.querySelectorAll('.dashboardModeLink'));
+const overviewGoals = Array.from(document.querySelectorAll('.dashboardModeGoal'));
 const sections = Array.from(document.querySelectorAll('.dashboardSection'));
 let mindmapEnsureLayout = null;
+let mindmapOpenGoal = null;
 
 function ensureMindmapLayout() {
     if (mindmapEnsureLayout !== null) {
@@ -33,8 +36,25 @@ if (navLinks.length > 0 && sections.length > 0) {
         link.addEventListener('click', () => navigateTo(link.dataset.section));
     }
 
-    for (const card of overviewCards) {
-        card.addEventListener('click', () => navigateTo(card.dataset.section));
+    for (const link of overviewLinks) {
+        link.addEventListener('click', (event) => {
+            event.stopPropagation();
+            navigateTo(link.dataset.section);
+        });
+    }
+
+    for (const goal of overviewGoals) {
+        goal.addEventListener('click', (event) => {
+            event.stopPropagation();
+            navigateTo('mindmap');
+            if (mindmapOpenGoal !== null) {
+                mindmapOpenGoal(goal.dataset.goalPath);
+            }
+        });
+    }
+
+    for (const mode of overviewModes) {
+        mode.addEventListener('click', () => navigateTo(mode.dataset.section));
     }
 
     const requestedSection = location.hash.slice(1);
@@ -145,6 +165,8 @@ if (mindmap) {
         mindmapLaidOut = true;
         layoutMindmap();
     };
+
+    mindmapOpenGoal = openGoalDetail;
 
     function nodesUnderParent(parentPath) {
         return Array.from(mindmap.children).filter((element) =>

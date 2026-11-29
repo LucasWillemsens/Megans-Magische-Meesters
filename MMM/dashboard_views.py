@@ -1,18 +1,30 @@
 """The orchestration dashboard: one page aggregating the repo's planning
 artefacts and the OpenCode sessions recorded on this machine, served only
 where the deployment enables it and only to the designated admin account.
-Sessions lead the operational mode: the listing carries the repository's
-day-fresh sessions, newest first and concise — title, clock times,
-summary, and the read-only history each row opens — with the control
-beneath it widening the listing to every recorded session, and every
-goal's detail view linking the sessions of the last week whose titles
-name that goal. The dashboard's writes edit the root STEERING.md,
-reorder the candidates in a candidates.md file, reorder the subgoal
-lines of a level-1 goal description, delete the selected roadmap goals
-from the plan, write and clear the current-planning priority marks of
-rules and candidates, and save the edited content of any displayed
-file; the session history view beside them is a read, because session
-data is this machine's local storage, never a repository artefact.
+The page opens on the overview: three mode summaries as its whole
+content, each carrying what serves that mode's orchestration usage —
+planning its work streams in progress with their own state of play,
+the subgoals underway beside the ones already delivered, each opening
+the mindmap with that goal selected, beside the rules and candidates
+marked for the current planning; operational its latest day-fresh
+sessions, each opening its read-only history, beside the line the
+agents' steering currently carries; improving the status of the rules,
+the rule candidates, and the agents beside the newest lesson of every
+lessons.md — a click anywhere on a summary opens its mode's lead view,
+its block titles lead into the mode's own sections, and every detail
+stays in them. Sessions lead the operational mode's own section: the listing
+carries the repository's day-fresh sessions, newest first and concise
+— title, clock times, summary, and the read-only history each row
+opens — with the control beneath it widening the listing to every
+recorded session, and every goal's detail view linking the sessions of
+the last week whose titles name that goal. The dashboard's writes edit
+the root STEERING.md, reorder the candidates in a candidates.md file,
+reorder the subgoal lines of a level-1 goal description, delete the
+selected roadmap goals from the plan, write and clear the
+current-planning priority marks of rules and candidates, and save the
+edited content of any displayed file; the session history view beside
+them is a read, because session data is this machine's local storage,
+never a repository artefact.
 
 The mindmap's own detail view — the selected goal's description with
 breadcrumbs and its edit form — renders client-side from the goal
@@ -44,6 +56,10 @@ from django.urls import reverse
 from . import dashboard_data
 from .account_access import is_admin_account
 
+OVERVIEW_SESSIONS = 4
+
+OVERVIEW_WIP_GOALS = 6
+
 
 def dashboard(request):
     blocked = _dashboard_gate(request)
@@ -54,6 +70,11 @@ def dashboard(request):
     mindmap = dashboard_data.mindmap()
     planning_priorities = dashboard_data.planning_priorities()
     show_all_sessions = request.GET.get("sessions", "") == "all"
+    sessions = dashboard_data.opencode_sessions(
+        max_age_hours=None if show_all_sessions else dashboard_data.SESSION_LISTING_HOURS
+    )
+    for session in sessions:
+        session["url"] = reverse("MMM:sessionHistory", args=[session["id"]])
     goal_details = dashboard_data.details_with_recent_sessions(mindmap["details"])
     for detail in goal_details.values():
         for session in detail["sessions"]:
@@ -62,6 +83,9 @@ def dashboard(request):
     for item in done_items:
         for session in item["sessions"]:
             session["url"] = reverse("MMM:sessionHistory", args=[session["id"]])
+    rules = dashboard_data.rules_files()
+    steering_content = dashboard_data.steering_content()
+    wip_goals = dashboard_data.wip_goals(mindmap)
     saved_path = request.GET.get("saved", "")
     context = {
         "mindmap": mindmap,
@@ -69,24 +93,32 @@ def dashboard(request):
         "memoryFiles": dashboard_data.memory_files(),
         "doneItems": done_items,
         "candidateFiles": candidate_files,
-        "hasCandidates": any(file["candidates"] for file in candidate_files),
+        "wipGoals": wip_goals,
+        "overviewWipGoals": wip_goals[:OVERVIEW_WIP_GOALS],
         "planningPriorities": planning_priorities,
         "hasPlanningPriorities": bool(
             planning_priorities["rules"] or planning_priorities["candidates"]
         ),
-        "rules": dashboard_data.rules_files(),
+        "recentLessons": dashboard_data.recent_lessons(),
+        "rules": rules,
+        "ruleCount": sum(1 for entry in rules if entry["path"].startswith("rules/")),
+        "candidateCount": sum(len(file["candidates"]) for file in candidate_files),
+        "candidateFileCount": sum(1 for file in candidate_files if file["candidates"]),
         "contextFiles": dashboard_data.context_files(),
         "agents": dashboard_data.agent_definitions(),
-        "sessions": dashboard_data.opencode_sessions(
-            max_age_hours=None if show_all_sessions else dashboard_data.SESSION_LISTING_HOURS
-        ),
+        "sessions": sessions,
+        "overviewSessions": sessions[:OVERVIEW_SESSIONS],
         "sessionsShowAll": show_all_sessions,
         "olderSessionsExist": (
             not show_all_sessions and dashboard_data.has_older_sessions()
         ),
         "allSessionsUrl": reverse("MMM:dashboard") + "?sessions=all#sessions",
         "recentSessionsUrl": reverse("MMM:dashboard") + "#sessions",
-        "steeringContent": dashboard_data.steering_content(),
+        "steeringPreview": next(
+            (line.strip() for line in steering_content.splitlines() if line.strip()),
+            "",
+        ),
+        "steeringContent": steering_content,
         "steeringExists": dashboard_data.steering_path().exists(),
         "savedFile": saved_path if saved_path in displayed else "",
         "saveSteeringUrl": reverse("MMM:saveSteering"),

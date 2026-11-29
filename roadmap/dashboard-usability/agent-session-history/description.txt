@@ -1,16 +1,16 @@
-Let the user inspect message history for a listed OpenCode session associated with the working repository. The end-to-end check verifies selected-session attribution and readable history, including the empty-history case.
+Make sessions prominent in operational mode, with concise rows and recent-session access from matching goals. The end-to-end check verifies recent-session presentation, age filtering, history access, and goal links.
 
 Implementation:
-1. Extend the read-only SQLite access in `MMM/dashboard_data.py` to retrieve messages for an already-listed repository session from `session_v2` and `session_message`, using the existing local database path and read-only connection.
-2. Initially show a bounded summary of agent-relevant text messages per session, omitting tool/internal parts; when the user selects a session, load and show its complete message history, including all message types and parts.
-3. Add a session-specific history view in `MMM/dashboard_views.py` and `MMM/urls.py` or an equivalent dashboard interaction, maintaining `_dashboard_gate` and restricting queries to sessions associated with `settings.WORKING_REPO`.
-4. Render the summary and selected-session history in `MMM/jinja2/MMM/dashboard.jinja2` with session identity and agent context; use `var/www/static/dashboard.js` and `var/www/static/dashboard.css` as needed for selection and presentation.
-4. Handle a missing database, session with no messages, and unavailable history without breaking the dashboard.
+1. Give sessions prominent placement in operational mode. Remove the SessionID, Agent, Model, and Messages columns; show time-only date fields.
+2. Do not load sessions older than 24 hours initially. Provide lazy or filtered loading for older sessions.
+3. Add links from goal/project descriptions to recent sessions whose titles match those goals.
+4. Preserve read-only, repository-scoped session history access and graceful unavailable-history behavior.
 
 Acceptance criteria:
-- [ ] The dashboard lets the user inspect the message history for a listed local OpenCode session.
-- [ ] Before selection, each listed session shows a bounded summary containing agent-relevant text messages and omitting tool/internal parts.
-- [ ] Selecting a session loads and displays its complete history, including all message types and parts, in message order.
-- [ ] Session history is associated with the correct session and agent, and the dashboard remains usable when no local session history is available.
-- [ ] A session belonging to another repository cannot be opened through the dashboard history view.
-- [ ] Missing database or message history produces a clear empty state; message data is never editable as a repository artefact.
+- [ ] Sessions are a prominent part of operational mode, and SessionID, Agent, Model, and Messages are not table columns.
+- [ ] Created and updated date fields show only the time.
+- [ ] Initial session results exclude sessions older than 24 hours; older sessions become available through lazy or filtered loading.
+- [ ] A goal/project view links to recent sessions whose titles match that goal.
+- [ ] Session links open the correct read-only history and unavailable history has a clear empty state.
+
+Decided by user: a session is linked to a goal when the session title contains the goal's slug (directory or goal name); show only sessions updated within roughly the last 7 days.

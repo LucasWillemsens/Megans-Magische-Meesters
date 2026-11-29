@@ -53,13 +53,6 @@
     {% endfor %}
 {% endmacro %}
 
-{% macro overview_card(section_id, title, has_data, filled_hint, empty_hint) %}
-<button type="button" class="dashboardOverviewCard" data-section="{{ section_id }}">
-    <span class="dashboardOverviewTitle">{{ title }}</span>
-    <span class="dashboardOverviewHint">{% if has_data %}{{ filled_hint }}{% else %}{{ empty_hint }}{% endif %}</span>
-</button>
-{% endmacro %}
-
 {% macro mindmap_node(node, root_class='') %}
 <div class="dashboardMindmapNode{% if root_class %} {{ root_class }}{% endif %}" data-path="{{ node.path }}" data-state="{{ node.state }}"{% if node.orderable %} draggable="true" data-order-path="{{ node.orderPath }}"{% endif %}{% if node.scale %} data-size="{{ node.size }}" data-descendants="{{ node.descendantCount }}" style="--node-scale: {{ node.scale }};{% if node.color %} --node-color: {{ node.color }};{% endif %}"{% endif %}>
     {% if node.deletable %}<input type="checkbox" class="dashboardMindmapSelect" data-path="{{ node.path }}" title="Select {{ node.name }} for deletion">{% endif %}
@@ -107,32 +100,124 @@
         {% endif %}
         <section class="dashboardSection active" id="overview">
             <h2> Overview </h2>
-            <p>Open a section to read and edit its details.</p>
-            <div class="dashboardOverviewGrid">
-                {{ overview_card('mindmap', 'Mindmap', mindmap.goalCount,
-                    'The roadmap areas as one mindmap with the completed subgoals of the goals being worked on; drag a listed goal to set its priority, open a node to read its description in the sidebar, mark roadmap goals to delete them from the plan.',
-                    'No roadmap goal descriptions yet.') }}
-                {{ overview_card('priorities', 'Top priorities', hasPlanningPriorities,
-                    'The rules and rule candidates marked as needing extra attention for the current planning.',
-                    'No rules or candidates are marked as current-planning priorities yet.') }}
-                {{ overview_card('sessions', 'Sessions', sessions,
-                    'The OpenCode sessions recorded for this repository on this machine within the last day, each row summarized and opening its read-only history.',
-                    'No OpenCode sessions from the last day were found for this repository on this machine.') }}
-                {{ overview_card('steering', 'Steering', steeringExists,
-                    'The STEERING.md agents read before their next request.',
-                    'No STEERING.md yet; saving from the steering section creates it.') }}
-                {{ overview_card('candidates', 'Candidate priorities', hasCandidates,
-                    'The rule candidates from every candidates.md beneath roadmap/ and done/, as draggable priority lists.',
-                    'No rule candidates were found beneath roadmap/ or done/.') }}
-                {{ overview_card('memory', 'Memory', memoryFiles or doneItems,
-                    'The scratchpads, lessons, and candidates beneath roadmap/ and done/, beside the delivered root goals of done/ with the sessions their own descriptions attribute them to, the most recent first.',
-                    'No scratchpads, lessons, candidates, or done root goals were found.') }}
-                {{ overview_card('rules', 'Rules', rules,
-                    'The rules.md version log and every rule in rules/.',
-                    'No rules were found.') }}
-                {{ overview_card('agents', 'Agents', agents or contextFiles,
-                    'The agent definitions from .opencode/agents/ and the context files agents read at the repository root.',
-                    'No agent definitions or context files were found.') }}
+            <p>The three modes of orchestrating this repository, each
+            summarized at a glance: open a summary to enter its mode,
+            follow a block into its section, and keep every detail
+            there.</p>
+            <div class="dashboardOverviewModes">
+                <div class="dashboardModeSummary" data-section="mindmap">
+                    <header class="dashboardModeHead">
+                        <h3 class="dashboardModeTitle">Planning</h3>
+                        <span class="dashboardModeOpens">Opens the mindmap</span>
+                    </header>
+                    <div class="dashboardModeBlock">
+                        <button type="button" class="dashboardModeBlockTitle dashboardModeLink" data-section="mindmap">Goals in progress</button>
+                        {% if wipGoals %}
+                        <ul class="dashboardModeList">
+                            {% for goal in overviewWipGoals %}
+                            <li class="dashboardModeWipGoal">
+                                <button type="button" class="dashboardModeGoal" data-goal-path="{{ goal.path }}">{{ goal.name }}</button>
+                                {% if goal.underwayCount or goal.deliveredCount %} — <span class="dashboardModeCount">{% if goal.underwayCount %}{{ goal.underwayCount }} subgoal{% if goal.underwayCount != 1 %}s{% endif %} underway{% endif %}{% if goal.underwayCount and goal.deliveredCount %}, {% endif %}{% if goal.deliveredCount %}{{ goal.deliveredCount }} subgoal{% if goal.deliveredCount != 1 %}s{% endif %} delivered{% endif %}</span>{% endif %}
+                            </li>
+                            {% endfor %}
+                        </ul>
+                        {% if wipGoals|length > overviewWipGoals|length %}
+                        <p class="dashboardModeMore">… and {{ wipGoals|length - overviewWipGoals|length }} more in the mindmap.</p>
+                        {% endif %}
+                        {% else %}
+                        <p class="dashboardEmpty">No roadmap goals are in progress yet.</p>
+                        {% endif %}
+                    </div>
+                    <div class="dashboardModeBlock">
+                        <button type="button" class="dashboardModeBlockTitle dashboardModeLink" data-section="priorities">Current top priorities</button>
+                        {% if hasPlanningPriorities %}
+                        <ul class="dashboardModeList">
+                            {% for rule in planningPriorities.rules %}
+                            <li class="dashboardModePriorityRow">
+                                <span class="dashboardModeItem">{{ rule.name }}</span>
+                                {% if rule.name != rule.path %}
+                                <span class="dashboardModePath">{{ rule.path }}</span>
+                                {% endif %}
+                            </li>
+                            {% endfor %}
+                            {% for candidate in planningPriorities.candidates %}
+                            <li class="dashboardModePriorityRow">
+                                <span class="dashboardModeItem">{{ candidate.title }}</span>
+                                <span class="dashboardModePath">{{ candidate.path }}</span>
+                            </li>
+                            {% endfor %}
+                        </ul>
+                        {% else %}
+                        <p class="dashboardEmpty">No rules or candidates are marked as current-planning priorities yet.</p>
+                        {% endif %}
+                    </div>
+                </div>
+                <div class="dashboardModeSummary" data-section="sessions">
+                    <header class="dashboardModeHead">
+                        <h3 class="dashboardModeTitle">Operational</h3>
+                        <span class="dashboardModeOpens">Opens the sessions</span>
+                    </header>
+                    <div class="dashboardModeBlock">
+                        <button type="button" class="dashboardModeBlockTitle dashboardModeLink" data-section="sessions">Recent sessions</button>
+                        {% if overviewSessions %}
+                        <ul class="dashboardModeList">
+                            {% for session in overviewSessions %}
+                            <li class="dashboardModeSessionRow">
+                                <a class="dashboardModeSession" href="{{ session.url }}">{{ session.title }}</a>
+                                <span class="dashboardModeTime">{{ printClockTime(session.timeUpdated) }}</span>
+                            </li>
+                            {% endfor %}
+                        </ul>
+                        {% if sessions|length > overviewSessions|length %}
+                        <p class="dashboardModeMore">… and {{ sessions|length - overviewSessions|length }} more in the sessions view.</p>
+                        {% endif %}
+                        {% else %}
+                        <p class="dashboardEmpty">No OpenCode sessions from the last day were found for this repository on this machine.</p>
+                        {% endif %}
+                    </div>
+                    <div class="dashboardModeBlock">
+                        <button type="button" class="dashboardModeBlockTitle dashboardModeLink" data-section="steering">Steering</button>
+                        {% if steeringExists %}
+                        <p class="dashboardModeStatus">STEERING.md guides agents before their next request:</p>
+                        <p class="dashboardModeQuote">{{ steeringPreview }}</p>
+                        {% else %}
+                        <p class="dashboardEmpty">No STEERING.md yet; saving from the steering section creates it.</p>
+                        {% endif %}
+                    </div>
+                </div>
+                <div class="dashboardModeSummary" data-section="memory">
+                    <header class="dashboardModeHead">
+                        <h3 class="dashboardModeTitle">Improving</h3>
+                        <span class="dashboardModeOpens">Opens the memory</span>
+                    </header>
+                    <div class="dashboardModeBlock">
+                        <button type="button" class="dashboardModeBlockTitle dashboardModeLink" data-section="rules">Rules</button>
+                        <p class="dashboardModeStatus">{% if ruleCount %}{{ ruleCount }} rule{% if ruleCount != 1 %}s{% endif %} in rules/ beside the rules.md version log.{% else %}No rules were found.{% endif %}</p>
+                    </div>
+                    <div class="dashboardModeBlock">
+                        <button type="button" class="dashboardModeBlockTitle dashboardModeLink" data-section="candidates">Rule candidates</button>
+                        <p class="dashboardModeStatus">{% if candidateCount %}{{ candidateCount }} candidate{% if candidateCount != 1 %}s{% endif %} in {{ candidateFileCount }} candidates.md file{% if candidateFileCount != 1 %}s{% endif %}.{% else %}No rule candidates were found beneath roadmap/ or done/.{% endif %}</p>
+                    </div>
+                    <div class="dashboardModeBlock">
+                        <button type="button" class="dashboardModeBlockTitle dashboardModeLink" data-section="memory">Recent lessons</button>
+                        {% if recentLessons %}
+                        <ul class="dashboardModeList">
+                            {% for lesson in recentLessons %}
+                            <li class="dashboardModeLessonRow">
+                                <span class="dashboardModeItem">{{ lesson.heading }}</span>
+                                <span class="dashboardModePath">{{ lesson.path }}</span>
+                            </li>
+                            {% endfor %}
+                        </ul>
+                        {% else %}
+                        <p class="dashboardEmpty">No lessons were found beneath roadmap/ or done/.</p>
+                        {% endif %}
+                    </div>
+                    <div class="dashboardModeBlock">
+                        <button type="button" class="dashboardModeBlockTitle dashboardModeLink" data-section="agents">Agents and contexts</button>
+                        <p class="dashboardModeStatus">{% if agents or contextFiles %}{{ agents|length }} agent definition{% if agents|length != 1 %}s{% endif %} beside {{ contextFiles|length }} context file{% if contextFiles|length != 1 %}s{% endif %}.{% else %}No agent definitions or context files were found.{% endif %}</p>
+                    </div>
+                </div>
             </div>
         </section>
 

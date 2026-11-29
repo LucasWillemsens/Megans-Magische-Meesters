@@ -95,39 +95,152 @@ body.dashboardTabsEnabled .dashboardSection.active {
     margin-top: 0.25rem;
 }
 
-.dashboardOverviewGrid {
+.dashboardOverviewModes {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
-    gap: 0.75rem;
+    grid-template-columns: repeat(auto-fit, minmax(19rem, 1fr));
+    gap: 1rem;
     margin-top: 1rem;
+    align-items: stretch;
+    min-height: calc(100vh - 11rem);
 }
 
-.dashboardOverviewCard {
+.dashboardModeSummary {
     display: flex;
     flex-direction: column;
-    gap: 0.35rem;
-    padding: 0.9rem 1rem;
+    gap: 1rem;
+    padding: 1.1rem 1.25rem;
     border: 1px solid var(--dashboard-border);
-    border-radius: 6px;
+    border-radius: 8px;
     background: var(--dashboard-panel);
-    font: inherit;
-    text-align: left;
     cursor: pointer;
 }
 
-.dashboardOverviewCard:hover {
+.dashboardModeSummary:hover {
     border-color: var(--dashboard-accent);
     background: var(--dashboard-accent-soft);
 }
 
-.dashboardOverviewTitle {
+.dashboardModeHead {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding-bottom: 0.4rem;
+    border-bottom: 2px solid var(--dashboard-accent);
+}
+
+.dashboardModeTitle {
+    margin: 0;
+    font-size: 1.15rem;
     font-weight: 700;
     color: var(--dashboard-accent);
 }
 
-.dashboardOverviewHint {
+.dashboardModeOpens {
     color: var(--dashboard-muted);
-    font-size: 0.85rem;
+    font-size: 0.75rem;
+    white-space: nowrap;
+}
+
+.dashboardModeBlock {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+}
+
+.dashboardModeBlockTitle {
+    align-self: flex-start;
+    padding: 0;
+    border: none;
+    background: transparent;
+    font: inherit;
+    font-size: 0.8rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--dashboard-accent);
+    cursor: pointer;
+    text-align: left;
+}
+
+.dashboardModeBlockTitle:hover {
+    text-decoration: underline;
+}
+
+.dashboardModeList {
+    margin: 0;
+    padding-left: 1.1rem;
+}
+
+.dashboardModeList li {
+    margin-bottom: 0.3rem;
+    overflow-wrap: anywhere;
+}
+
+.dashboardModeGoal {
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: var(--dashboard-accent);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+    text-align: left;
+}
+
+.dashboardModeGoal:hover {
+    text-decoration: underline;
+}
+
+.dashboardModeCount {
+    color: var(--dashboard-muted);
+    font-size: 0.8rem;
+}
+
+.dashboardModeItem {
+    font-weight: 600;
+}
+
+.dashboardModePath {
+    margin-left: 0.35rem;
+    color: var(--dashboard-muted);
+    font-size: 0.75rem;
+    font-family: ui-monospace, monospace;
+}
+
+.dashboardModeSession {
+    color: var(--dashboard-accent);
+    font-weight: 600;
+}
+
+.dashboardModeSession:hover {
+    text-decoration: underline;
+}
+
+.dashboardModeTime {
+    margin-left: 0.4rem;
+    color: var(--dashboard-muted);
+    font-size: 0.75rem;
+}
+
+.dashboardModeMore {
+    margin: 0;
+    color: var(--dashboard-muted);
+    font-size: 0.8rem;
+}
+
+.dashboardModeStatus {
+    margin: 0;
+    color: var(--dashboard-muted);
+    font-size: 0.9rem;
+}
+
+.dashboardModeQuote {
+    margin: 0;
+    padding-left: 0.5rem;
+    border-left: 3px solid var(--dashboard-accent);
+    font-style: italic;
+    overflow-wrap: anywhere;
 }
 
 .dashboardEmpty {

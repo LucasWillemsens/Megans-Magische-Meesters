@@ -47,3 +47,9 @@
 - Consolidating a dashboard section keeps the data seam and moves only the section mapping: `context_files()` still feeds the page, `displayed_files()` points its entries at the section that shows them, so the save redirect follows the consolidation for free.
 - `_DashboardFileForms` records the section each edit form renders in, so a section consolidation is asserted as rendered structure — the forms' section id — rather than page-wide substring presence, which survives renames and proves the files live on the page their save lands on.
 
+## 2026-11-29 — dashboard-overview
+
+- Summarize work in progress as top-level streams with descendant counts — "N subgoals underway, M delivered", momentum-first, bounded with an explicit "… and N more" line: walking every wip mindmap node floods the summary on the real repository (23 rows), and a scratch fixture holding two wip goals hides that, so render the real repository read-only before trusting a summary's shape.
+- A summary row can open deeper than its section: the planning summary's goal rows call the mindmap block's `openGoalDetail` through a module-level `mindmapOpenGoal`, and every inner link button stops propagation, or the summary's own click handler navigates last and wins.
+- An overview block reuses its section's empty-state copy verbatim, so the empty-state assertions the sections already make keep holding for the landing view; the journeys' landing assertions move from hint text to a mode-summary parser that records each summary's title, the section it opens, its block links, and its rows.
+

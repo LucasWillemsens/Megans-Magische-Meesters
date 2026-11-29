@@ -59,3 +59,16 @@
 - Discovery: the uncommitted `roadmap/agent-loops/description.txt` change is itself a mindmap drag-save permutation from the user's session — evidence the save path fired on the real repo; left untouched per instructions.
 - Full suite (251 tests) and `manage.py check` pass.
 
+## 2026-11-29 — dashboard modes planning
+
+- **State:** Updated dashboard overview, roadmap mindmap, candidate-priorities, memory, and session-history descriptions; added separate mindmap selection/deletion and Agents/Contexts consolidation goals.
+- **Discovered:** Existing dashboard already has a unified tree/mindmap, candidate ordering, session summaries/history, memory-file discovery, and separate Rules, Contexts, Agents, Sessions, and Steering sections.
+- **Decided:** Reuse existing goals where their subject overlaps; keep independently buildable mindmap deletion and Agents/Contexts consolidation separate. Preserve existing editing and repository-scoped, read-only history contracts.
+- **Next:** Resolve deletion effect, current-planning priority marking, session-goal matching/window, done session-ID format and fallback ordering, and the detail level of each mode's overview summary.
+
+## 2026-11-29 — memory-and-candidate-priorities build
+
+- **State:** Implemented and verified; full suite (251 tests) and `manage.py check` pass; real-repo read shows the 10 done root goals ordered by file recency, their descriptions now editable through the memory section.
+- **Built:** `done_items()` in `MMM/dashboard_data.py` — every level-1 `done/` directory carrying a description.txt, its valid standalone `Sessions:` line parsed (comma-separated ids), ids resolved through the shared read-only session DB within the working repository, items with recorded sessions newest-session-first and the rest by their files' newest mtime; the memory section of `MMM/jinja2/MMM/dashboard.jinja2` leads with these items (session links, prose with the line stripped, `file_edit_form` so the line edits through the ordinary save), ladder files follow under their own heading; done root descriptions joined `displayed_files()` as memory-section files, so `saveFile` accepts them and a delivered subgoal's description (level-2, displayed nowhere) stays the rejection case.
+- **Decided:** one attribution line only (duplicate/empty lines stay visible as prose, mirroring `size: N`); unresolvable ids drop silently into the mtime group; done session stamps carry month-day-clock because past work reaches beyond the day; a done root without a description renders no item (nothing to show or edit).
+- **Next:** The real `done/` descriptions carry no `Sessions:` lines yet — populating them is now a dashboard edit (open the item's edit form, add `Sessions: <id>,<id>`); until then every real item orders by file recency.

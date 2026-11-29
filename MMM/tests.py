@@ -15352,6 +15352,148 @@ class _DashboardSections(HTMLParser):
             self._section_id = None
 
 
+class _DashboardOverviewModes(HTMLParser):
+    """Walks the rendered dashboard's overview section and records each
+    mode summary as the user reads it: the mode's title, the section a
+    click anywhere on the summary opens, every block title with the
+    section it links, the goals in progress with the goal each opens,
+    the recent sessions with the read-only history each links, the
+    steering line the summary quotes, and the recent lessons with the
+    lessons.md each came from — the landing view's whole text beside
+    them, so the summaries carrying each mode's live data, and opening
+    that mode, are asserted as rendered structure."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.modes = []
+        self._in_overview = False
+        self._mode = None
+        self._mode_div_depth = 0
+        self._title_chars = None
+        self._link_section = None
+        self._link_chars = None
+        self._row = None
+        self._row_kind = None
+        self._row_goal_path = None
+        self._text_field = None
+
+    def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        classes = (attributes.get('class') or '').split()
+        if not self._in_overview:
+            if tag == 'section' and attributes.get('id') == 'overview':
+                self._in_overview = True
+            return
+        if self._mode is None:
+            if tag == 'div' and 'dashboardModeSummary' in classes:
+                self._mode = {
+                    'title': None,
+                    'opens': attributes.get('data-section'),
+                    'links': [],
+                    'goals': [],
+                    'priorities': [],
+                    'sessions': [],
+                    'lessons': [],
+                    'quote': [],
+                    'text': [],
+                }
+                self._mode_div_depth = 1
+            return
+        if tag == 'div':
+            self._mode_div_depth += 1
+        elif tag == 'h3' and 'dashboardModeTitle' in classes:
+            self._title_chars = []
+        elif tag == 'button' and 'dashboardModeLink' in classes:
+            self._link_section = attributes.get('data-section')
+            self._link_chars = []
+        elif tag == 'p' and 'dashboardModeQuote' in classes:
+            self._text_field = ('mode', 'quote')
+        elif tag == 'li':
+            if 'dashboardModeWipGoal' in classes:
+                self._row_kind = 'goal'
+                self._row = {'text': [], 'path': None}
+            elif 'dashboardModePriorityRow' in classes:
+                self._row_kind = 'priority'
+                self._row = {'text': [], 'item': [], 'path': []}
+            elif 'dashboardModeSessionRow' in classes:
+                self._row_kind = 'session'
+                self._row = {'text': [], 'href': None, 'label': [], 'time': []}
+            elif 'dashboardModeLessonRow' in classes:
+                self._row_kind = 'lesson'
+                self._row = {'text': [], 'item': [], 'path': []}
+        elif self._row_kind == 'goal' and tag == 'button' and 'dashboardModeGoal' in classes:
+            self._row['path'] = attributes.get('data-goal-path')
+        elif self._row_kind == 'session' and tag == 'a' and 'dashboardModeSession' in classes:
+            self._row['href'] = attributes.get('href')
+            self._text_field = ('row', 'label')
+        elif tag == 'span':
+            if 'dashboardModeItem' in classes and self._row is not None:
+                self._text_field = ('row', 'item')
+            elif 'dashboardModePath' in classes and self._row is not None:
+                self._text_field = ('row', 'path')
+            elif 'dashboardModeTime' in classes and self._row is not None:
+                self._text_field = ('row', 'time')
+            elif 'dashboardModeQuote' in classes:
+                self._text_field = ('mode', 'quote')
+
+    def handle_data(self, data):
+        if self._mode is not None:
+            self._mode['text'].append(data)
+        if self._title_chars is not None:
+            self._title_chars.append(data)
+        elif self._link_chars is not None:
+            self._link_chars.append(data)
+        elif self._text_field is not None:
+            owner = self._row if self._text_field[0] == 'row' else self._mode
+            owner[self._text_field[1]].append(data)
+        elif self._row is not None:
+            self._row['text'].append(data)
+
+    def handle_endtag(self, tag):
+        if tag == 'section' and self._in_overview:
+            self._in_overview = False
+        elif self._mode is None:
+            return
+        elif tag == 'div':
+            self._mode_div_depth -= 1
+            if self._mode_div_depth == 0:
+                self._mode['quote'] = ' '.join(''.join(self._mode['quote']).split())
+                self.modes.append(self._mode)
+                self._mode = None
+        elif tag == 'h3' and self._title_chars is not None:
+            self._mode['title'] = ''.join(self._title_chars).strip()
+            self._title_chars = None
+        elif tag == 'button' and self._link_chars is not None:
+            self._mode['links'].append(
+                (''.join(self._link_chars).strip(), self._link_section)
+            )
+            self._link_chars = None
+        elif tag in ('span', 'p', 'a') and self._text_field is not None:
+            self._text_field = None
+        elif tag == 'li' and self._row is not None:
+            row_text = ' '.join(''.join(self._row['text']).split())
+            if self._row_kind == 'goal':
+                self._mode['goals'].append((row_text, self._row['path']))
+            elif self._row_kind == 'priority':
+                self._mode['priorities'].append(
+                    (' '.join(''.join(self._row['item']).split()),
+                     ' '.join(''.join(self._row['path']).split()))
+                )
+            elif self._row_kind == 'session':
+                self._mode['sessions'].append(
+                    {'href': self._row['href'],
+                     'label': ' '.join(''.join(self._row['label']).split()),
+                     'time': ' '.join(''.join(self._row['time']).split())}
+                )
+            elif self._row_kind == 'lesson':
+                self._mode['lessons'].append(
+                    (' '.join(''.join(self._row['item']).split()),
+                     ' '.join(''.join(self._row['path']).split()))
+                )
+            self._row = None
+            self._row_kind = None
+
+
 class _DashboardNav(HTMLParser):
     """Walks the rendered dashboard's navigation and records its entries
     in order — every mode label with the section links beneath it — so
@@ -16366,6 +16508,33 @@ assert(deleteCapture.action === HARNESS_DELETE_URL, 'the deletion posts to the d
 assert(deleteCapture.values.paths
         === 'roadmap/dashboard-usability/roadmap-done-mindmap,roadmap/dashboard-usability/unified-project-tree',
     'the posted deletion names exactly the marked goals');
+
+// The landing view's mode summaries open their modes at a click, a goal
+// in progress opens the mindmap with its own description, and a block
+// link opens its own section.
+const modeSummaries = document.querySelectorAll('.dashboardModeSummary');
+assert(modeSummaries.length === 3, 'the overview renders the three mode summaries');
+const activeSectionIds = () => document.querySelectorAll('.dashboardSection')
+    .filter((section) => section.classList.contains('active'))
+    .map((section) => section.id);
+for (const mode of modeSummaries) {
+    fireElement(mode, 'click');
+    assert(activeSectionIds().join() === mode.dataset.section,
+        'a click on the ' + mode.querySelector('.dashboardModeTitle').textContent
+            + ' summary opens ' + mode.dataset.section);
+}
+const wipGoalButton = document.querySelector('.dashboardModeGoal');
+assert(wipGoalButton !== null, 'the planning summary lists the goals in progress');
+fireElement(wipGoalButton, 'click', { stopPropagation() {} });
+assert(activeSectionIds().join() === 'mindmap',
+    'a goal in progress opens the planning mindmap');
+assert(detailName.textContent === wipGoalButton.textContent,
+    'the goal in progress opens with its own description in the sidebar');
+const candidatesLink = document.querySelector('.dashboardModeLink[data-section="candidates"]');
+assert(candidatesLink !== null, 'the improving summary links the candidate priorities');
+fireElement(candidatesLink, 'click', { stopPropagation() {} });
+assert(activeSectionIds().join() === 'candidates',
+    'a block link opens its own section, not the summary mode');
 console.log(JSON.stringify({
     path: capture.values.path,
     order: capture.values.order,
@@ -16382,9 +16551,20 @@ class OrchestrationDashboardEndToEndTests(TestCase):
     serves them to the designated admin account: a deployment without the
     flag serves nothing of it, every other account is denied, the admin
     landing page links the dashboard only where the deployment serves it
-    and the admin follows that link in — landing on an information-light
-    overview whose cards lead to every detailed section, never a count
-    among them, and a card whose source has no data says so — then reads
+    and the admin follows that link in — landing on the overview, whose
+    whole content is one summary per orchestration mode: the planning
+    summary listing the work streams in progress with their own state
+    of play, the subgoals underway beside the ones already delivered,
+    each opening the mindmap on its own goal, beside the rules and
+    candidates marked for the current planning; the operational summary
+    listing the day-fresh sessions,
+    each opening its read-only history, beside the line the agents'
+    steering currently carries, which a saved steering note updates; and
+    the improving summary counting the rules, the rule candidates, and
+    the agents beside the newest lesson of every lessons.md — a click
+    anywhere on a summary opening its mode, its block titles opening
+    their own sections, every section reachable from the landing view,
+    and a block whose source has no data saying so — then reads
     every section of the working repository the deployment reports on —
     production's is the canonical working repository, so uncommitted work
     shows there. The planning mindmap shows the roadmap the user plans
@@ -16626,7 +16806,20 @@ class OrchestrationDashboardEndToEndTests(TestCase):
             "Probe: scratchpad of the planned goal."
         )
         (repo_root / "roadmap" / "dashboard-usability" / "lessons.md").write_text(
-            "Probe: lesson distilled from the dashboard usability goals."
+            "Probe: lesson distilled from the dashboard usability goals.\n\n"
+            "## 2026-11-28 — Probe groundwork lesson\n"
+            "- Probe lesson body.\n\n"
+            "## 2026-11-29 — Probe latest lesson\n"
+            "- Probe newest lesson body.\n"
+        )
+        (repo_root / "done" / "dashboard-usability" / "lessons.md").write_text(
+            "## 2026-11-20 — Probe delivered lesson\n"
+            "- Probe delivered lesson body.\n"
+        )
+        older_lessons_time = time.time() - 5 * 86400
+        os.utime(
+            repo_root / "done" / "dashboard-usability" / "lessons.md",
+            (older_lessons_time, older_lessons_time),
         )
         (repo_root / "roadmap" / "dashboard-usability" / "memory-and-candidate-priorities").mkdir()
         (repo_root / "roadmap" / "dashboard-usability" / "memory-and-candidate-priorities" / "candidates.md").write_text(
@@ -16980,9 +17173,138 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             set(overview.sections) - {"overview"},
                             "Every detailed section must be navigable from the landing view.",
                         )
-                        self.assertFalse(
-                            any(character.isdigit() for character in "".join(overview.sections["overview"]["text"])),
-                            "The landing view stays information-light: no counts in its rendered text.",
+                        overview_modes = _DashboardOverviewModes()
+                        overview_modes.feed(page)
+                        self.assertEqual(
+                            [(mode["title"], mode["opens"]) for mode in overview_modes.modes],
+                            [
+                                ("Planning", "mindmap"),
+                                ("Operational", "sessions"),
+                                ("Improving", "memory"),
+                            ],
+                            "The landing view's main content is one summary per orchestration"
+                            " mode, and each opens its mode's lead view.",
+                        )
+                        planning_summary = overview_modes.modes[0]
+                        self.assertEqual(
+                            planning_summary["links"],
+                            [
+                                ("Goals in progress", "mindmap"),
+                                ("Current top priorities", "priorities"),
+                            ],
+                            "The planning summary's blocks link into the planning mode's sections.",
+                        )
+                        self.assertEqual(
+                            planning_summary["goals"],
+                            [
+                                (
+                                    "dashboard-usability — 1 subgoal underway, 1 subgoal"
+                                    " delivered",
+                                    "roadmap/dashboard-usability",
+                                ),
+                            ],
+                            "The planning summary lists the work streams in progress with"
+                            " their own state of play — the subgoals underway beside the ones"
+                            " already delivered — each opening the mindmap on its goal, the"
+                            " stream with the most underway first.",
+                        )
+                        self.assertEqual(
+                            planning_summary["priorities"],
+                            [],
+                            "Nothing is marked yet, so the planning summary lists no priorities.",
+                        )
+                        self.assertIn(
+                            "No rules or candidates are marked as current-planning priorities yet.",
+                            " ".join("".join(planning_summary["text"]).split()),
+                            "The planning summary's priorities block says so instead.",
+                        )
+                        operational_summary = overview_modes.modes[1]
+                        self.assertEqual(
+                            operational_summary["links"],
+                            [
+                                ("Recent sessions", "sessions"),
+                                ("Steering", "steering"),
+                            ],
+                            "The operational summary's blocks link into the operational mode's"
+                            " sections.",
+                        )
+                        self.assertEqual(
+                            [
+                                (session["label"], session["href"], session["time"])
+                                for session in operational_summary["sessions"]
+                            ],
+                            [
+                                (
+                                    "Recolor the roadmap-done-mindmap priority pills",
+                                    reverse("MMM:sessionHistory", args=["ses_goalprobe"]),
+                                    _expected_clock_text(session_times["ses_goalprobe"][1]),
+                                ),
+                                (
+                                    "Fix the trusted card hover zoom",
+                                    reverse("MMM:sessionHistory", args=["ses_dashboardprobe"]),
+                                    _expected_clock_text(session_times["ses_dashboardprobe"][1]),
+                                ),
+                                (
+                                    "Empty probe session",
+                                    reverse("MMM:sessionHistory", args=["ses_emptyprobe"]),
+                                    _expected_clock_text(session_times["ses_emptyprobe"][1]),
+                                ),
+                            ],
+                            "The operational summary lists the repository's day-fresh sessions,"
+                            " newest first, each opening its read-only history with the clock"
+                            " time it was last updated.",
+                        )
+                        self.assertEqual(
+                            operational_summary["quote"],
+                            "Probe: steering note from before.",
+                            "The operational summary shows the line the agents' steering"
+                            " currently carries.",
+                        )
+                        improving_summary = overview_modes.modes[2]
+                        self.assertEqual(
+                            improving_summary["links"],
+                            [
+                                ("Rules", "rules"),
+                                ("Rule candidates", "candidates"),
+                                ("Recent lessons", "memory"),
+                                ("Agents and contexts", "agents"),
+                            ],
+                            "The improving summary's blocks link into every improving section.",
+                        )
+                        improving_summary_text = " ".join(
+                            "".join(improving_summary["text"]).split()
+                        )
+                        self.assertIn(
+                            "1 rule in rules/ beside the rules.md version log.",
+                            improving_summary_text,
+                            "The improving summary counts the rules it watches over.",
+                        )
+                        self.assertIn(
+                            "3 candidates in 2 candidates.md files.",
+                            improving_summary_text,
+                            "The improving summary counts the rule candidates and the files"
+                            " that hold them.",
+                        )
+                        self.assertIn(
+                            "1 agent definition beside 2 context files.",
+                            improving_summary_text,
+                            "The improving summary counts the agents and the context files"
+                            " they read.",
+                        )
+                        self.assertEqual(
+                            improving_summary["lessons"],
+                            [
+                                (
+                                    "2026-11-29 — Probe latest lesson",
+                                    "roadmap/dashboard-usability/lessons.md",
+                                ),
+                                (
+                                    "2026-11-20 — Probe delivered lesson",
+                                    "done/dashboard-usability/lessons.md",
+                                ),
+                            ],
+                            "The improving summary lists the newest lesson of every lessons.md,"
+                            " the most recently distilled file first.",
                         )
                         goal_details = _DashboardMindmapDetails()
                         goal_details.feed(page)
@@ -17136,6 +17458,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             {
                                 "roadmap/dashboard-usability/unified-project-tree/scratchpad.md",
                                 "roadmap/dashboard-usability/lessons.md",
+                                "done/dashboard-usability/lessons.md",
                                 "roadmap/dashboard-usability/memory-and-candidate-priorities/candidates.md",
                                 "roadmap/dashboard-usability/unified-project-tree/candidates.md",
                                 "done/dashboard-usability/candidates.md",
@@ -17429,6 +17752,28 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             (dashboard_url + "#sessions", "Show only the last 24 hours"),
                             all_sessions_view.links,
                             "The widened listing carries the control back to the day-fresh one.",
+                        )
+                        all_overview_modes = _DashboardOverviewModes()
+                        all_overview_modes.feed(all_sessions.content.decode())
+                        self.assertEqual(
+                            [
+                                session["label"]
+                                for session in all_overview_modes.modes[1]["sessions"]
+                            ],
+                            [
+                                "Recolor the roadmap-done-mindmap priority pills",
+                                "Fix the trusted card hover zoom",
+                                "Empty probe session",
+                                "Implement the unified-project-tree goal",
+                            ],
+                            "A widened listing keeps the overview's recent sessions bounded to"
+                            " its own few, newest first.",
+                        )
+                        self.assertIn(
+                            "… and 1 more in the sessions view.",
+                            " ".join("".join(all_overview_modes.modes[1]["text"]).split()),
+                            "The overview names how many sessions its block leaves to the"
+                            " sessions view.",
                         )
                         old_history = self.client.get(
                             reverse("MMM:sessionHistory", args=["ses_oldprobe"])
@@ -18060,10 +18405,18 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             "".join(priorities_view.sections["priorities"]["text"]),
                             "With nothing marked the top-priorities section says so.",
                         )
+                        priorities_overview = _DashboardOverviewModes()
+                        priorities_overview.feed(priorities_page)
                         self.assertIn(
                             "No rules or candidates are marked as current-planning priorities yet.",
-                            "".join(priorities_view.sections["overview"]["text"]),
-                            "A landing card whose source has no data must say so.",
+                            " ".join("".join(priorities_overview.modes[0]["text"]).split()),
+                            "The planning summary says so too while nothing is marked.",
+                        )
+                        self.assertEqual(
+                            priorities_overview.modes[1]["quote"],
+                            "Ship the dashboard polish first.",
+                            "A saved steering note reaches the operational summary's steering"
+                            " line.",
                         )
                         unmarked_forms = _DashboardPriorityForms()
                         unmarked_forms.feed(priorities_page)
@@ -18216,10 +18569,20 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             "".join(marked_sections.sections["rules"]["text"]),
                             "The rules view still shows the unmarkable version log beside the marked rule.",
                         )
-                        self.assertIn(
-                            "The rules and rule candidates marked as needing extra attention for the current planning.",
-                            "".join(marked_sections.sections["overview"]["text"]),
-                            "The landing card reflects that something is marked.",
+                        marked_overview = _DashboardOverviewModes()
+                        marked_overview.feed(marked_page)
+                        self.assertEqual(
+                            marked_overview.modes[0]["priorities"],
+                            [
+                                ("rules/probe-rule.md", ""),
+                                (
+                                    "Probe first candidate",
+                                    "roadmap/dashboard-usability/memory-and-candidate-priorities/candidates.md",
+                                ),
+                            ],
+                            "The planning summary lists exactly the marked rule and candidate"
+                            " — a rule's name already its path, a candidate's title beside the"
+                            " candidates.md that holds it.",
                         )
 
                         unmarked_rule = self.client.post(
@@ -18558,13 +18921,65 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                                     done_only_page,
                                     "A repository with no roadmap goals says so instead of erroring.",
                                 )
-                                done_only_overview = _DashboardSections()
+                                done_only_overview = _DashboardOverviewModes()
                                 done_only_overview.feed(done_only_page)
-                                self.assertIn(
-                                    "No roadmap goal descriptions yet.",
-                                    "".join(done_only_overview.sections["overview"]["text"]),
-                                    "A landing card whose source has no data must say so.",
+                                self.assertEqual(
+                                    [
+                                        (mode["title"], mode["opens"])
+                                        for mode in done_only_overview.modes
+                                    ],
+                                    [
+                                        ("Planning", "mindmap"),
+                                        ("Operational", "sessions"),
+                                        ("Improving", "memory"),
+                                    ],
+                                    "The three mode summaries render even for a repository"
+                                    " with no roadmap at all.",
                                 )
+                                planning_only_text = " ".join(
+                                    "".join(done_only_overview.modes[0]["text"]).split()
+                                )
+                                self.assertIn(
+                                    "No roadmap goals are in progress yet.",
+                                    planning_only_text,
+                                    "A planning block whose source has no data must say so.",
+                                )
+                                self.assertIn(
+                                    "No rules or candidates are marked as current-planning"
+                                    " priorities yet.",
+                                    planning_only_text,
+                                    "A planning block whose source has no data must say so.",
+                                )
+                                operational_only_text = " ".join(
+                                    "".join(done_only_overview.modes[1]["text"]).split()
+                                )
+                                self.assertIn(
+                                    "No OpenCode sessions from the last day were found for"
+                                    " this repository on this machine.",
+                                    operational_only_text,
+                                    "An operational block whose source has no data must say so.",
+                                )
+                                self.assertIn(
+                                    "No STEERING.md yet; saving from the steering section"
+                                    " creates it.",
+                                    operational_only_text,
+                                    "An operational block whose source has no data must say so.",
+                                )
+                                improving_only_text = " ".join(
+                                    "".join(done_only_overview.modes[2]["text"]).split()
+                                )
+                                for empty_status in (
+                                    "No rules were found.",
+                                    "No rule candidates were found beneath roadmap/ or done/.",
+                                    "No lessons were found beneath roadmap/ or done/.",
+                                    "No agent definitions or context files were found.",
+                                ):
+                                    self.assertIn(
+                                        empty_status,
+                                        improving_only_text,
+                                        "An improving block whose source has no data must say"
+                                        " so.",
+                                    )
                                 done_only_items = _DashboardDoneItems()
                                 done_only_items.feed(done_only_page)
                                 self.assertEqual(
@@ -18576,12 +18991,6 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                                     "A done root goal renders in the memory view even when no"
                                     " recorded session of its repository exists, its description"
                                     " editable and no session linked.",
-                                )
-                                self.assertIn(
-                                    "delivered root goals of done/",
-                                    "".join(done_only_overview.sections["overview"]["text"]),
-                                    "The memory landing card reflects done work even when no"
-                                    " memory ladder file exists.",
                                 )
 
                         shutil.rmtree(working_repo / "roadmap")
@@ -18595,12 +19004,21 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             {},
                             "A repository with no goal descriptions renders an empty mindmap, not an error.",
                         )
-                        empty_sources_overview = _DashboardSections()
+                        empty_sources_overview = _DashboardOverviewModes()
                         empty_sources_overview.feed(empty_sources_page)
                         self.assertIn(
-                            "No roadmap goal descriptions yet.",
-                            "".join(empty_sources_overview.sections["overview"]["text"]),
-                            "A landing card whose source has no data must say so.",
+                            "No roadmap goals are in progress yet.",
+                            " ".join(
+                                "".join(empty_sources_overview.modes[0]["text"]).split()
+                            ),
+                            "A planning block whose source has no data must say so.",
+                        )
+                        self.assertIn(
+                            "No lessons were found beneath roadmap/ or done/.",
+                            " ".join(
+                                "".join(empty_sources_overview.modes[2]["text"]).split()
+                            ),
+                            "An improving block whose source has no data must say so.",
                         )
                         self.assertIn(
                             "No done root goals were found beneath done/.",
@@ -18643,7 +19061,10 @@ class OrchestrationDashboardEndToEndTests(TestCase):
         the area's plan text loses their entries, and the reloaded
         mindmap renders the plan without them while a deleted
         work-in-progress goal's delivered record surfaces as a
-        completed subgoal."""
+        completed subgoal. The overview's mode summaries work in the
+        same document: a click on a summary opens its mode, a goal in
+        progress opens the mindmap with its own description in the
+        sidebar, and a block link opens its own section."""
         dashboard_url = reverse("MMM:dashboard")
         goal_order_url = reverse("MMM:saveGoalOrder")
         delete_goals_url = reverse("MMM:deleteGoals")

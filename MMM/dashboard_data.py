@@ -8,7 +8,10 @@ view linking the sessions of the last week whose titles name that goal,
 and the delivered root goals beneath done/ — the improving mode's
 memory view — each carrying the sessions its own description's
 'Sessions:' line attributes its delivery to, its items ordered by
-those sessions' recency.
+those sessions' recency. The overview's mode summaries read from the
+same artefacts: the goals in progress from the mindmap the page
+already builds (wip_goals), and the newest lesson of every lessons.md,
+the files ordered by their own recency (recent_lessons).
 
 Every read and every write resolve against the working repository that
 settings.WORKING_REPO names, so a deployment can report on the canonical
@@ -52,6 +55,8 @@ SESSION_SUMMARY_EXCERPTS = 8
 SESSION_SUMMARY_EXCERPT_CHARS = 320
 
 SESSION_SUMMARY_CHARS = 640
+
+OVERVIEW_LESSONS = 3
 
 MESSAGE_TEXT_CHARS = 4000
 
@@ -304,8 +309,49 @@ def mindmap():
         "roots": roots,
         "edges": edges,
         "details": details,
-        "goalCount": len(details),
     }
+
+
+def wip_goals(mindmap):
+    """The roadmap's work streams currently in progress — the planning
+    mode's overview summary: every top-level mindmap node whose done
+    counterpart exists, each with how many of its descendant goals are
+    underway beside how many are already delivered beneath it — its own
+    state of play — the streams with the most underway first, where
+    the work's momentum is, and the delivered count, then the name,
+    breaking the ties. The mindmap already read every goal's state, so
+    this walks its nodes and reads nothing again."""
+
+    def descendant_states(node):
+        underway = 0
+        delivered = 0
+        for child in node["children"]:
+            if child["state"] == "wip":
+                underway += 1
+            elif child["state"] == "done":
+                delivered += 1
+            child_underway, child_delivered = descendant_states(child)
+            underway += child_underway
+            delivered += child_delivered
+        return underway, delivered
+
+    goals = []
+    for root in mindmap["roots"]:
+        if root["state"] != "wip":
+            continue
+        underway, delivered = descendant_states(root)
+        goals.append(
+            {
+                "name": root["name"],
+                "path": root["path"],
+                "underwayCount": underway,
+                "deliveredCount": delivered,
+            }
+        )
+    goals.sort(
+        key=lambda goal: (-goal["underwayCount"], -goal["deliveredCount"], goal["name"])
+    )
+    return goals
 
 
 def memory_files():
@@ -324,6 +370,32 @@ def memory_files():
             if path.name in MEMORY_FILE_NAMES:
                 files.append(_memory_entry(path, repo))
     return files
+
+
+def recent_lessons(limit=OVERVIEW_LESSONS):
+    """The most recently distilled lessons the improving mode's overview
+    summary lists: the newest lesson heading of every lessons.md
+    beneath roadmap/ and done/ — its last '## '-headed section, because
+    the ladder appends — the files ordered by their own last
+    modification, newest first, each with its repository-relative path.
+    A lessons.md that holds no lesson section yet contributes nothing."""
+    repo = working_repo()
+    lessons = []
+    for source in PROJECT_SOURCES:
+        source_root = repo / source
+        if not source_root.exists():
+            continue
+        for path in sorted(source_root.rglob("lessons.md")):
+            heading = _newest_lesson_heading(path.read_text())
+            if heading is not None:
+                lessons.append(
+                    (path.stat().st_mtime, heading, path.relative_to(repo).as_posix())
+                )
+    lessons.sort(key=lambda lesson: (-lesson[0], lesson[2]))
+    return [
+        {"heading": heading, "path": path}
+        for _, heading, path in lessons[:limit]
+    ]
 
 
 def done_items():
@@ -596,6 +668,17 @@ def _size_annotation(content):
     if value < 1:
         return None
     return value
+
+
+def _newest_lesson_heading(content):
+    """The heading of a lessons.md's newest lesson — its last '## '
+    section's heading text, because the ladder appends newest last — or
+    None when the file holds no lesson section yet."""
+    heading = None
+    for line in content.splitlines():
+        if line.startswith("## "):
+            heading = line[len("## "):].strip()
+    return heading
 
 
 def _sessions_annotation(content):

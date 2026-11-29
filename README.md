@@ -271,13 +271,18 @@ Data layer for players, cards, decks, games, and in-play card state. Django mode
 
 ### Dashboard Usability
 
-Improve the orchestration dashboard as the main project interaction surface, with one subgoal per requested capability.
+Make the dashboard a clear overview of its planning, operational, and improving modes, with mode-specific navigation and workflows.
 
-- [ ] Make the orchestration dashboard reachable from the admin page. The end-to-end test verifies that an administrator can follow a visible link from the admin page to the dashboard.
-- [ ] Provide insight into agents' session histories using the OpenCode session information stored locally. The end-to-end test verifies that a selected session's history is readable from the dashboard.
-- [ ] Allow the user to write all files displayed by the dashboard. The end-to-end test edits a displayed file, saves it, and verifies that the saved content is shown on reload.
-- [ ] Show the project's memory artefacts and make rule candidates reorderable by drag and drop. The end-to-end test verifies these files are discoverable and that moving a candidate changes its displayed priority order.
-- [ ] Present roadmap and done artefacts together in a navigable tree that makes the relationships between loaded files clear. The end-to-end test verifies that roadmap and done items appear in their directory hierarchy in a single view.
+- [ ] Make the orchestration dashboard discoverable from the existing admin landing page. The end-to-end check verifies the designated administrator can navigate to it while dashboard authorization remains enforced.
+- [ ] Make sessions prominent in operational mode, with concise rows and recent-session access from matching goals. The end-to-end check verifies recent-session presentation, age filtering, history access, and goal links.
+- [ ] Show rules and rule candidates that need extra priority for the current planning in a top-priorities section. The end-to-end check verifies the section's visible contents and that candidate priorities can be distinguished from the general rules and candidates views.
+- [ ] Allow the designated dashboard user to edit and save every repository file that the dashboard exposes as an artefact, including files added by the other dashboard-usability features. The end-to-end check edits a non-STEERING artefact and confirms the saved content on reload.
+- [ ] Replace the dashboard landing view with a full-screen overview of the planning, operational, and improving modes. The end-to-end check verifies that each mode is summarized at a glance and opens its corresponding section.
+- [ ] Incorporate the context files into the Agents page and remove the separate Contexts page. The end-to-end check verifies agent definitions and context files remain available after consolidation.
+- [ ] Make done work a useful memory view, ordered by the recency of its associated sessions. The end-to-end check verifies session attribution on done roots and newest-session-first presentation.
+- [ ] Let users select one or more planning mindmap items and delete the selected items. The end-to-end check verifies selection state and the user-visible result of deletion.
+- [ ] In planning, show a selectable and reorderable mindmap of roadmap goals and completed subgoals belonging to work-in-progress goals; selecting a goal opens its description in a breadcrumb sidebar. The end-to-end check verifies the visible hierarchy, selection/details, and saved ordering.
+- [ ] Present roadmap and done artefacts in one navigable project tree while keeping the source roots clear. The end-to-end check verifies hierarchy, source identity, and readable descriptions in one dashboard view.
 
 ### Game Mechanics
 

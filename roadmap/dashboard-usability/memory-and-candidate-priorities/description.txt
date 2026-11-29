@@ -1,14 +1,14 @@
-Show the repository's memory-ladder files and let the user order displayed rule candidates. The end-to-end check verifies file discovery and that a reordered candidate list persists across dashboard reloads.
+Make done work a useful memory view, ordered by the recency of its associated sessions. The end-to-end check verifies session attribution on done roots and newest-session-first presentation.
 
 Implementation:
-1. Extend artefact gathering in `MMM/dashboard_data.py` to find roadmap scratchpads, area-level lesson logs, and goal-level candidate files beneath the working repository's roadmap; preserve repository-relative paths and contents.
-2. Present these files in `MMM/jinja2/MMM/dashboard.jinja2` with their paths, and present candidate entries as an explicitly ordered list.
-3. Add an interaction in `var/www/static/dashboard.js` and matching styling in `var/www/static/dashboard.css` for candidate reordering; save the chosen order by writing the reordered list into that same `candidates.md` file.
-4. Keep this feature distinct from mindmap goal ordering and the agent-loops `priority-ordering` contract: this goal orders rule candidates within each `candidates.md` only. Mindmap goal priority is stored in level-1 goal descriptions, not root `STEERING.md`.
+1. Store session IDs in descriptions of root goals in `done/` so associated past-work information can be loaded.
+2. Show done items on the improving-mode Memory page, with items associated with the most recent sessions first.
+3. Keep existing scratchpad, lessons, and candidates discovery and editing behavior.
 
 Acceptance criteria:
-- [ ] Available scratchpad.md, lessons.md, and candidates.md files are shown with their paths and contents.
-- [ ] The dashboard presents available rule candidates in a visible order, and the user can move a candidate to a different position.
-- [ ] Each `candidates.md` file's list order is its priority order; reordering a candidate updates that file, and the selected order remains visible after reload.
-- [ ] Reordering candidates in one `candidates.md` does not change candidate order in another file.
-- [ ] The candidate-ordering interaction does not change the root `STEERING.md` roadmap-goal order.
+- [ ] Done root-goal descriptions can identify their associated session IDs.
+- [ ] The improving-mode Memory page shows done items and associated past-work information.
+- [ ] Done items with more recent associated sessions appear before items with older sessions.
+- [ ] Existing memory files remain discoverable and editable.
+
+Decided by user: a "Sessions:" line (comma-separated IDs) in the done root goal's description.txt identifies associated sessions; items without such a line order below those with sessions, otherwise by their files' last modification time.

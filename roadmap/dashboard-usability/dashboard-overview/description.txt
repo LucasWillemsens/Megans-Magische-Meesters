@@ -1,8 +1,10 @@
-Make the dashboard landing view a minimal, information-light navigation surface. The end-to-end check verifies that the dashboard opens on the landing view and that the user can navigate to detailed views.
+Replace the dashboard landing view with a full-screen overview of the planning, operational, and improving modes. The end-to-end check verifies that each mode is summarized at a glance and opens its corresponding section.
 
 Implementation:
-1. Replace the current default project-tree tab with a minimal landing view in `MMM/jinja2/MMM/dashboard.jinja2`; retain navigation to the dashboard's detailed sections.
+1. Present three mode summaries as the overview's primary full-screen content in `MMM/jinja2/MMM/dashboard.jinja2` and `var/www/static/dashboard.css`.
+User decision: the three summaries serve the user's actual orchestration usage of each mode — think about what assists each mode's usage most and include that, even if it is a lot of work. For planning: WIP goals and current priorities; for operational: last/recent sessions and steering state; for improving: rules/candidates status and recent lessons.
+2. Link each summary to the corresponding mode section; keep mode details in their dedicated sections.
 
 Acceptance criteria:
-- [ ] Opening the dashboard initially shows an information-light landing/navigation view, not a detail list.
-- [ ] The landing view provides navigation to the dashboard's detailed sections without presenting counts or status panels.
+- [ ] Opening the dashboard shows planning, operational, and improving summaries as the main content filling the available screen.
+- [ ] Each summary communicates meaningful information about its mode at a glance and opens that mode.
