@@ -16027,8 +16027,9 @@ class _BrowserDom:
 _MINDMAP_DOM_STUB_JS = r"""
 // A minimal DOM built from the browser-parsed page, enough for the real
 // dashboard.js to collect the mindmap, slice it by level, drill into its
-// goals, drag its areas and goals, save their order, and open a selected
-// goal in the detail sidebar.
+// goals, navigate the map from the selected goal's breadcrumb segments,
+// drag its areas and goals, save their order, and open a selected goal
+// in the detail sidebar.
 const HARNESS_GOAL_ORDER_URL = '__GOAL_ORDER_URL__';
 const HARNESS_DELETE_URL = '__DELETE_GOALS_URL__';
 const HARNESS_CREATE_URL = '__CREATE_GOAL_URL__';
@@ -16155,6 +16156,14 @@ class FakeElement {
     set textContent(value) {
         this.texts = [String(value)];
         this.children = [];
+    }
+
+    get className() {
+        return Array.from(this.classes).join(' ');
+    }
+
+    set className(value) {
+        this.classes = new Set(String(value).split(/\s+/).filter(Boolean));
     }
 
     get offsetWidth() {
@@ -16449,31 +16458,76 @@ assert(breadcrumbTexts().join('|') === '‹ Level 3|›|dashboard-usability|›|
 const leafNode = nodesByPath.get('roadmap/dashboard-usability/unified-project-tree/description-paths');
 fireElement(leafNode, 'click');
 assert(detailName.textContent === 'description-paths', 'selecting the leaf goal opens it');
-const detailJump = Array.from(detailBreadcrumbs.children).find(
-    (element) => element.tagName === 'BUTTON' && element.textContent === 'unified-project-tree');
-assert(detailJump !== undefined, 'the sidebar\'s breadcrumbs make the ancestor goal a jump');
-fireElement(detailJump, 'click');
-assert(detailName.textContent === 'unified-project-tree', 'a sidebar breadcrumb jump opens the ancestor goal');
-assert(!detailState.hidden && detailState.textContent === 'In progress',
-    'a goal delivered but not yet accepted is marked in progress');
-assert(visiblePaths().join('|') === [
+
+// The sidebar's breadcrumbs navigate the map's traversal: every goal
+// segment is a link that drills the view into that goal, making it the
+// current node with its children shown beneath it — the selected goal's
+// own segment included, a goal without subgoals visibly blocked with its
+// reason, and the sidebar keeping the selected goal open throughout.
+const areaChildrenPaths = [
     'roadmap/dashboard-usability/unified-project-tree',
     'roadmap/dashboard-usability/roadmap-done-mindmap',
     'roadmap/dashboard-usability/memory-and-candidate-priorities/candidate-evidence',
     'done/dashboard-usability/agent-session-history',
-].join('|'),
-    'opening a goal the drilled level hides shows the level it lives in');
-fireElement(unifiedNode.querySelector('.dashboardMindmapDeeper'), 'click', { stopPropagation() {} });
+];
+const detailSegment = (name) => Array.from(detailBreadcrumbs.children)
+    .find((element) => element.textContent === name);
+assert(detailSegment('roadmap').tagName === 'SPAN'
+        && detailSegment('dashboard-usability').tagName === 'BUTTON'
+        && detailSegment('unified-project-tree').tagName === 'BUTTON',
+    'every goal segment of the selected goal\'s path is a link');
+const blockedLeaf = detailSegment('description-paths');
+assert(blockedLeaf.tagName === 'BUTTON' && blockedLeaf.disabled === true
+        && blockedLeaf.classList.contains('dashboardBreadcrumbBlocked')
+        && blockedLeaf.getAttribute('title') === 'description-paths has no subgoals to show.',
+    'the selected leaf, with no subgoals to traverse to, is visibly blocked with its reason');
+fireElement(blockedLeaf, 'click');
+assert(visiblePaths().join('|') === 'roadmap/dashboard-usability/unified-project-tree/description-paths',
+    'the blocked segment navigates nowhere');
+const areaJump = detailSegment('dashboard-usability');
+assert(areaJump.getAttribute('title') === 'Show dashboard-usability\'s subgoals',
+    'the root-level goal segment names the view it opens');
+fireElement(areaJump, 'click');
+assert(visiblePaths().join('|') === areaChildrenPaths.join('|'),
+    'the root-level goal segment filters the view to that goal\'s children:'
+        + ' ' + visiblePaths().join('|'));
+assert(breadcrumbTexts().join('|') === '‹ Level 2|›|dashboard-usability',
+    'the root-level goal is the current node the map shows the children of');
+assert(detailName.textContent === 'description-paths',
+    'the sidebar keeps the selected goal open while its breadcrumbs navigate the map');
+const ancestorJump = detailSegment('unified-project-tree');
+assert(ancestorJump.getAttribute('title') === 'Show unified-project-tree\'s subgoals',
+    'the earlier goal segment names the view it opens');
+fireElement(ancestorJump, 'click');
+assert(visiblePaths().join('|') === 'roadmap/dashboard-usability/unified-project-tree/description-paths',
+    'the earlier segment navigates back to the view where that goal was the current node');
+assert(breadcrumbTexts().join('|') === '‹ Level 3|›|dashboard-usability|›|unified-project-tree',
+    'the traversed path the segment returns to leads the map: ' + breadcrumbTexts().join('|'));
+
+// A goal delivered but not yet accepted — its roadmap copy still in the
+// plan, its done counterpart delivered — opens marked in progress, and
+// its own breadcrumb segment drills the map into it.
+fireElement(areaJump, 'click');
+assert(visiblePaths().join('|') === areaChildrenPaths.join('|'),
+    'the root-level goal segment returns to its filtered view');
+fireElement(unifiedNode, 'click');
+assert(detailName.textContent === 'unified-project-tree', 'selecting the in-progress goal opens it');
+assert(!detailState.hidden && detailState.textContent === 'In progress',
+    'a goal delivered but not yet accepted is marked in progress');
+assert(visiblePaths().join('|') === areaChildrenPaths.join('|'),
+    'selecting a visible goal keeps the view where it is');
+assert(detailSegment('unified-project-tree').tagName === 'BUTTON',
+    'the selected goal\'s own segment is a link when it has subgoals');
+fireElement(detailSegment('unified-project-tree'), 'click');
+assert(visiblePaths().join('|') === 'roadmap/dashboard-usability/unified-project-tree/description-paths',
+    'the selected goal\'s own segment drills the map into that goal');
+assert(detailName.textContent === 'unified-project-tree',
+    'the sidebar keeps the selected goal open while the map drills into it');
 const mapJump = Array.from(breadcrumb.children).find(
     (element) => element.tagName === 'BUTTON' && element.textContent === 'dashboard-usability');
 assert(mapJump !== undefined, 'an ancestor of the traversed path is a map breadcrumb jump');
 fireElement(mapJump, 'click');
-assert(visiblePaths().join('|') === [
-    'roadmap/dashboard-usability/unified-project-tree',
-    'roadmap/dashboard-usability/roadmap-done-mindmap',
-    'roadmap/dashboard-usability/memory-and-candidate-priorities/candidate-evidence',
-    'done/dashboard-usability/agent-session-history',
-].join('|'),
+assert(visiblePaths().join('|') === areaChildrenPaths.join('|'),
     'the map breadcrumb jump reopens the ancestor\'s children');
 assert(breadcrumbTexts().join('|') === '‹ Level 2|›|dashboard-usability',
     'the traversed path shortens with the jump: ' + breadcrumbTexts().join('|'));
@@ -16750,7 +16804,11 @@ class OrchestrationDashboardEndToEndTests(TestCase):
     at, so the reloaded map reopens the same slice. Selecting a node
     opens its description as the editable field it always is in the
     sidebar beside the map with breadcrumbs that identify its
-    repository-relative path and lead back up the hierarchy — the
+    repository-relative path and navigate the map's traversal — every
+    goal segment drilling the view into that goal, making it the
+    current node with its children shown beneath it, the selected
+    goal's own segment included, a goal without subgoals visibly
+    blocked with its reason — the
     page ships every goal's details as one payload so selection needs
     no reload — and the sidebar saves edits to the description file
     and re-opens the saved goal, while descriptions the map does not
@@ -16879,8 +16937,13 @@ class OrchestrationDashboardEndToEndTests(TestCase):
     none, the depth-level selector shows every goal of one depth,
     and the breadcrumb's segments and leading level control lead
     back up the traversed path; selecting a node fills the sidebar
-    with its breadcrumbs and description field, a sidebar breadcrumb
-    jump selects the ancestor goal; dragging a listed area or goal
+    with its breadcrumbs and description field, whose segments
+    navigate the map's traversal — the root-level goal segment
+    filtering the view to that goal's children, an earlier segment
+    returning to the view where that goal was the current node, the
+    selected goal's own segment drilling the map into that goal as
+    well, and a goal without subgoals visibly blocked with its
+    reason; dragging a listed area or goal
     visibly moves it, posts its order — the areas into the roadmap's
     own listing — and each order round-trips into the listing
     description's lines, driving the node colors after reload while
@@ -19503,8 +19566,16 @@ class OrchestrationDashboardEndToEndTests(TestCase):
         depth across the areas. Selecting the completed subgoal of a
         work-in-progress goal shows its delivered description marked
         completed, its breadcrumbs naming its repository-relative path,
-        a sidebar breadcrumb jump selects the ancestor goal, and
-        exactly the open node is marked. The root areas themselves drag
+        and exactly the open node is marked. The sidebar's breadcrumbs
+        navigate the map's traversal, the selected goal staying open in
+        the sidebar throughout: the root-level goal segment filters the
+        view to that goal's children, an earlier segment navigates back
+        to the view where that goal was the current node with its
+        children shown, the selected goal's own segment drills the map
+        into that goal as well, and a goal without subgoals is visibly
+        blocked with its reason and navigates nowhere — while the map's
+        own breadcrumb jumps keep reopening the traversed ancestors'
+        children. The root areas themselves drag
         into a new saved order — posting the roadmap's own area listing
         — and a listed goal at a deeper level posts its area's own
         description; each save carries the level it happened at, and the

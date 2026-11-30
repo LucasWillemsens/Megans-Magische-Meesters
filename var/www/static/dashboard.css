@@ -594,6 +594,15 @@ button.dashboardBreadcrumbJump {
     cursor: pointer;
 }
 
+button.dashboardBreadcrumbBlocked {
+    border: none;
+    padding: 0;
+    background: transparent;
+    color: var(--dashboard-muted);
+    font: inherit;
+    cursor: not-allowed;
+}
+
 .dashboardBreadcrumbSeparator {
     color: var(--dashboard-muted);
 }

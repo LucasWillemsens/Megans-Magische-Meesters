@@ -423,21 +423,27 @@ if (mindmap) {
                 breadcrumbs.appendChild(separator);
             }
             const segmentPath = segments.slice(0, depth + 1).join('/');
-            const isGoalHere = segmentPath === path;
-            const isKnownGoal = goalDetails[segmentPath] !== undefined;
-            if (depth === 0 || isGoalHere || !isKnownGoal) {
+            const subgoalNodes = nodeChildren.get(segmentPath);
+            if (subgoalNodes === undefined) {
                 const label = document.createElement('span');
                 label.className = 'dashboardBreadcrumb';
                 label.textContent = segments[depth];
                 breadcrumbs.appendChild(label);
-            } else {
-                const jump = document.createElement('button');
-                jump.type = 'button';
-                jump.className = 'dashboardBreadcrumb dashboardBreadcrumbJump';
-                jump.textContent = segments[depth];
-                jump.addEventListener('click', () => openGoalDetail(segmentPath));
-                breadcrumbs.appendChild(jump);
+                continue;
             }
+            const jump = document.createElement('button');
+            jump.type = 'button';
+            jump.textContent = segments[depth];
+            if (subgoalNodes.length === 0) {
+                jump.className = 'dashboardBreadcrumb dashboardBreadcrumbBlocked';
+                jump.disabled = true;
+                jump.setAttribute('title', `${segments[depth]} has no subgoals to show.`);
+            } else {
+                jump.className = 'dashboardBreadcrumb dashboardBreadcrumbJump';
+                jump.setAttribute('title', `Show ${segments[depth]}'s subgoals`);
+                jump.addEventListener('click', () => drillInto(segmentPath));
+            }
+            breadcrumbs.appendChild(jump);
         }
     }
 

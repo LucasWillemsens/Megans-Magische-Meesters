@@ -52,8 +52,12 @@ displayed file.
 The mindmap's own detail view — the selected goal's description
 with breadcrumbs — renders client-side from the goal details the page
 ships as one JSON script payload, so selecting a goal opens instantly
-without a reload, while every save still round-trips through the
-server views below.
+without a reload; the view's breadcrumb segments navigate the map's
+traversal, every goal segment drilling the view into that goal — it
+becomes the current node with its children shown beneath it, the
+selected goal's own segment included, a goal without subgoals visibly
+blocked with its reason — while every save still round-trips through
+the server views below.
 
 The planned agent-loop controls (starting sessions, sending prompts
 to running agents) belong beside the save views here, reusing
