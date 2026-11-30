@@ -44,8 +44,135 @@ if (sections.length > 0) {
     }
 }
 
+const TOUCH_DRAG_SLOP_PX = 8;
+let touchDrag = null;
+
+function touchWithIdentifier(touchList, identifier) {
+    return Array.from(touchList ?? []).find((touch) => touch.identifier === identifier) ?? null;
+}
+
+function enableTouchOrdering(item, dropTargetsOf, liftDrag, dropHover, endDrag) {
+    item.addEventListener('touchstart', (event) => {
+        if (touchDrag !== null || !item.draggable) {
+            return;
+        }
+        const touch = event.changedTouches?.[0];
+        if (touch === undefined) {
+            return;
+        }
+        touchDrag = {
+            item,
+            identifier: touch.identifier,
+            startX: touch.clientX,
+            startY: touch.clientY,
+            clientX: touch.clientX,
+            clientY: touch.clientY,
+            lifted: false,
+            dropTargetsOf,
+            liftDrag,
+            dropHover,
+            endDrag,
+        };
+        document.addEventListener('touchmove', moveTouchOrdering, { passive: false });
+        document.addEventListener('touchend', endTouchOrdering);
+        document.addEventListener('touchcancel', cancelTouchOrdering);
+    }, { passive: true });
+}
+
+function clearTouchOrdering() {
+    touchDrag = null;
+    document.removeEventListener('touchmove', moveTouchOrdering);
+    document.removeEventListener('touchend', endTouchOrdering);
+    document.removeEventListener('touchcancel', cancelTouchOrdering);
+}
+
+function touchDropTarget(drag) {
+    for (const target of drag.dropTargetsOf()) {
+        if (target === drag.item || target.hidden) {
+            continue;
+        }
+        const targetBox = target.getBoundingClientRect();
+        if (drag.clientX >= targetBox.left && drag.clientX <= targetBox.right
+                && drag.clientY >= targetBox.top && drag.clientY <= targetBox.bottom) {
+            return target;
+        }
+    }
+    return null;
+}
+
+function moveTouchOrdering(event) {
+    const drag = touchDrag;
+    const touch = drag === null ? null : touchWithIdentifier(event.touches, drag.identifier);
+    if (touch === null) {
+        return;
+    }
+    drag.clientX = touch.clientX;
+    drag.clientY = touch.clientY;
+    if (!drag.lifted) {
+        const dx = touch.clientX - drag.startX;
+        const dy = touch.clientY - drag.startY;
+        if (Math.max(Math.abs(dx), Math.abs(dy)) < TOUCH_DRAG_SLOP_PX) {
+            return;
+        }
+        drag.lifted = true;
+        drag.liftDrag();
+    }
+    if (event.cancelable === false) {
+        clearTouchOrdering();
+        drag.endDrag(false);
+        return;
+    }
+    event.preventDefault();
+    const hovered = touchDropTarget(drag);
+    if (hovered !== null) {
+        drag.dropHover(hovered, drag.clientY);
+    }
+}
+
+function endTouchOrdering(event) {
+    const drag = touchDrag;
+    const touch = drag === null ? null : touchWithIdentifier(event.changedTouches, drag.identifier);
+    if (touch === null) {
+        return;
+    }
+    if (!drag.lifted) {
+        clearTouchOrdering();
+        return;
+    }
+    event.preventDefault();
+    drag.clientX = touch.clientX;
+    drag.clientY = touch.clientY;
+    const hovered = touchDropTarget(drag);
+    if (hovered !== null) {
+        drag.dropHover(hovered, drag.clientY);
+    }
+    drag.endDrag(true);
+    clearTouchOrdering();
+}
+
+function cancelTouchOrdering() {
+    const drag = touchDrag;
+    if (drag === null) {
+        return;
+    }
+    clearTouchOrdering();
+    if (drag.lifted) {
+        drag.endDrag(false);
+    }
+}
+
 const candidateForms = Array.from(document.querySelectorAll('.dashboardCandidateForm'));
 let draggedCandidate = null;
+
+function reorderDraggedCandidate(item, clientY) {
+    if (draggedCandidate === null || draggedCandidate === item) {
+        return false;
+    }
+    const itemBox = item.getBoundingClientRect();
+    const dropEarlier = clientY < itemBox.top + itemBox.height / 2;
+    item.parentNode.insertBefore(draggedCandidate, dropEarlier ? item : item.nextSibling);
+    return true;
+}
 
 for (const form of candidateForms) {
     const list = form.querySelector('.dashboardCandidateList');
@@ -58,13 +185,14 @@ for (const form of candidateForms) {
             draggedCandidate = null;
         });
         item.addEventListener('dragover', (event) => {
-            if (draggedCandidate === null || draggedCandidate === item) {
-                return;
+            if (reorderDraggedCandidate(item, event.clientY)) {
+                event.preventDefault();
             }
-            event.preventDefault();
-            const itemBox = item.getBoundingClientRect();
-            const dropEarlier = event.clientY < itemBox.top + itemBox.height / 2;
-            list.insertBefore(draggedCandidate, dropEarlier ? item : item.nextSibling);
+        });
+        enableTouchOrdering(item, () => Array.from(list.children), () => {
+            draggedCandidate = item;
+        }, reorderDraggedCandidate, () => {
+            draggedCandidate = null;
         });
     }
     form.addEventListener('submit', () => {
@@ -247,38 +375,50 @@ if (mindmap) {
             event.dataTransfer.effectAllowed = 'move';
         });
         node.addEventListener('dragover', (event) => {
-            if (draggedGoal === null || draggedGoal === node || !node.draggable) {
-                return;
+            if (reorderDraggedGoal(node, event.clientY)) {
+                event.preventDefault();
+                event.dataTransfer.dropEffect = 'move';
             }
-            if (nodeParents.get(node.dataset.path) !== nodeParents.get(draggedGoal.dataset.path)) {
-                return;
-            }
-            event.preventDefault();
-            event.dataTransfer.dropEffect = 'move';
-            const nodeBox = node.getBoundingClientRect();
-            const dropAbove = event.clientY < nodeBox.top + nodeBox.height / 2;
-            const reference = dropAbove ? node : node.nextSibling;
-            if (reference === draggedGoal || reference.previousElementSibling === draggedGoal) {
-                return;
-            }
-            const parentPath = nodeParents.get(draggedGoal.dataset.path);
-            mindmap.insertBefore(draggedGoal, reference);
-            nodeChildren.set(parentPath, nodesUnderParent(parentPath));
         });
-        node.addEventListener('dragend', () => {
-            if (draggedGoal !== node) {
-                return;
-            }
-            draggedGoal = null;
-            lastGoalDragAt = Date.now();
-            saveDraggedGoalOrder(node);
-        });
+        node.addEventListener('dragend', () => endDraggedGoal(node, true));
         node.addEventListener('click', () => {
             if (Date.now() - lastGoalDragAt < 400) {
                 return;
             }
             openGoalDetail(node.dataset.path);
         });
+        enableTouchOrdering(node, () => mindmapNodes, () => {
+            draggedGoal = node;
+        }, reorderDraggedGoal, (completed) => endDraggedGoal(node, completed));
+    }
+
+    function reorderDraggedGoal(node, clientY) {
+        if (draggedGoal === null || draggedGoal === node || !node.draggable
+                || nodeParents.get(node.dataset.path) !== nodeParents.get(draggedGoal.dataset.path)) {
+            return false;
+        }
+        const nodeBox = node.getBoundingClientRect();
+        const dropAbove = clientY < nodeBox.top + nodeBox.height / 2;
+        const reference = dropAbove ? node : node.nextSibling;
+        if (reference === draggedGoal || reference.previousElementSibling === draggedGoal) {
+            return true;
+        }
+        const parentPath = nodeParents.get(draggedGoal.dataset.path);
+        mindmap.insertBefore(draggedGoal, reference);
+        nodeChildren.set(parentPath, nodesUnderParent(parentPath));
+        return true;
+    }
+
+    function endDraggedGoal(node, completed) {
+        if (draggedGoal !== node) {
+            return;
+        }
+        draggedGoal = null;
+        if (!completed) {
+            return;
+        }
+        lastGoalDragAt = Date.now();
+        saveDraggedGoalOrder(node);
     }
 
     function nodesUnderParent(parentPath) {

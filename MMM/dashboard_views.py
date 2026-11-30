@@ -19,9 +19,12 @@ the rules and the agents.
 
 The planning page is the mindmap: the roadmap one level at a time,
 its drag reordering the subgoal lines of a level-1 goal description
-or of the roadmap's own area listing, its form creating a new goal
-beneath the roadmap root or the goal the map is drilled into, its
-checkboxes deleting the selected roadmap goals from the plan at one
+or of the roadmap's own area listing — with touch input as with the
+mouse: the touch drag lifts once the finger moves and holds the
+page's scrolling still while it lasts, and a plain tap still
+selects the goal — its form creating a new goal beneath the roadmap
+root or the goal the map is drilled into, its checkboxes deleting
+the selected roadmap goals from the plan at one
 click, and its sidebar showing the selected goal's description as
 the editable field it always is, saving through the same file save
 every displayed file uses. The operational page combines the
@@ -41,9 +44,10 @@ delivered subgoals nested collapsed inside it, each opening to its
 own description, the memory ladder files of the work beneath it
 placing themselves under the goal they belong to, and the rule
 candidates of every candidates.md that holds them, reorderable by
-drag; the improving page also links the rules page — the rules and
-their current-planning priority marks — and the agents page — the
-agent definitions beside the context files agents read. The
+mouse or touch drag; the improving page also links the rules
+page — the rules and their current-planning priority marks — and
+the agents page — the agent definitions beside the context files
+agents read. The
 dashboard's remaining writes reorder the candidates in a
 candidates.md file, write and clear the current-planning priority
 marks of rules and candidates, and save the edited content of any

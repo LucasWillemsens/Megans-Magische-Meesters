@@ -16028,8 +16028,8 @@ _MINDMAP_DOM_STUB_JS = r"""
 // A minimal DOM built from the browser-parsed page, enough for the real
 // dashboard.js to collect the mindmap, slice it by level, drill into its
 // goals, navigate the map from the selected goal's breadcrumb segments,
-// drag its areas and goals, save their order, and open a selected goal
-// in the detail sidebar.
+// drag its areas and goals by mouse or touch, save their order, and
+// open a selected goal in the detail sidebar.
 const HARNESS_GOAL_ORDER_URL = '__GOAL_ORDER_URL__';
 const HARNESS_DELETE_URL = '__DELETE_GOALS_URL__';
 const HARNESS_CREATE_URL = '__CREATE_GOAL_URL__';
@@ -16302,6 +16302,7 @@ const buildElement = (data, parent) => {
 };
 
 const documentRoot = buildElement(DOM, null);
+const documentListeners = {};
 const document = {
     body: null,
     querySelectorAll: (selector) => documentRoot.querySelectorAll(selector),
@@ -16309,6 +16310,16 @@ const document = {
     getElementById: (elementId) =>
         descendantsInOrder(documentRoot).find((element) => element.id === elementId) || null,
     createElement: (tag) => new FakeElement(tag),
+    addEventListener: (type, handler) => {
+        (documentListeners[type] = documentListeners[type] || []).push(handler);
+    },
+    removeEventListener: (type, handler) => {
+        const handlers = documentListeners[type] || [];
+        const position = handlers.indexOf(handler);
+        if (position !== -1) {
+            handlers.splice(position, 1);
+        }
+    },
 };
 document.body = descendantsInOrder(documentRoot).find((element) => element.tagName === 'BODY');
 
@@ -16681,6 +16692,119 @@ assert(deleteCapture.values.paths
 assert(deleteCapture.values.level === '2' && deleteCapture.values.focus === '',
     'the deletion carries the level it happened at');
 
+// Touch input orders the same goals the mouse drags order: the drag
+// lifts once the finger moves past a small slop — from then on it
+// blocks the page's scrolling — and it lands the reorder and posts
+// the order where the finger releases; a tap without movement keeps
+// the native click path that selects the goal; a cancelled or
+// scroll-losing gesture posts nothing, and the page's scrolling
+// returns once every gesture has ended.
+const documentTouch = (type, touch, cancelable) => {
+    const event = {
+        touches: [touch],
+        changedTouches: [touch],
+        cancelable: cancelable === undefined ? true : cancelable,
+        preventDefault() { this.prevented = true; },
+    };
+    for (const handler of documentListeners[type] || []) {
+        handler(event);
+    }
+    return event;
+};
+const realDateNow = Date.now;
+let harnessNow = realDateNow() + 500;
+Date.now = () => harnessNow;
+const secondLeafNode = nodesByPath.get('roadmap/second-area/second-leaf');
+const anotherLeafNode = nodesByPath.get('roadmap/second-area/another-leaf');
+secondLeafNode.style.top = '200px';
+anotherLeafNode.style.top = '300px';
+assert(secondLeafNode.draggable && anotherLeafNode.draggable,
+    'the second area\'s listed leaves are draggable');
+const anotherLeafFirst = () => visiblePaths().indexOf('roadmap/second-area/another-leaf')
+    < visiblePaths().indexOf('roadmap/second-area/second-leaf');
+assert(!anotherLeafFirst(), 'the leaves start in their listed order');
+const tapTouch = { identifier: 20, clientX: 10, clientY: 315 };
+fireElement(anotherLeafNode, 'touchstart', { changedTouches: [tapTouch] });
+const tapEnd = documentTouch('touchend', tapTouch);
+assert(!tapEnd.prevented, 'a plain tap keeps the default click path');
+fireElement(anotherLeafNode, 'click');
+assert(detailName.textContent === 'another-leaf',
+    'a tap selects the goal exactly as a mouse click does');
+submissionsBefore = window.__formSubmissions.length;
+const dragTouch = { identifier: 21, clientX: 10, clientY: 315 };
+fireElement(anotherLeafNode, 'touchstart', { changedTouches: [dragTouch] });
+const nudgeMove = documentTouch('touchmove', { ...dragTouch, clientY: 313 });
+assert(!nudgeMove.prevented && !anotherLeafFirst(),
+    'a finger moving within the slop drags nothing and blocks no scrolling yet');
+const dragMove = documentTouch('touchmove', { ...dragTouch, clientY: 210 });
+assert(dragMove.prevented && anotherLeafFirst(),
+    'the lifted drag blocks the page\'s scrolling and visibly reorders the goal');
+const dragEnd = documentTouch('touchend', { ...dragTouch, clientY: 210 });
+assert(dragEnd.prevented, 'the completed drag suppresses the click a drag would fire');
+const touchCapture = window.__formSubmissions[window.__formSubmissions.length - 1];
+assert(window.__formSubmissions.length === submissionsBefore + 1,
+    'the touch drag posts the new order');
+assert(touchCapture.action === HARNESS_GOAL_ORDER_URL,
+    'the touch drag posts to the goal-order endpoint');
+assert(touchCapture.values.path === 'roadmap/second-area/description.txt',
+    'the touch drag saves the dragged leaf\'s area listing');
+assert(touchCapture.values.order === 'another-leaf,second-leaf',
+    'the posted order is the order the finger left');
+assert(touchCapture.values.level === '2' && touchCapture.values.focus === '',
+    'the touch save carries the level it happened at');
+fireElement(secondLeafNode, 'click');
+assert(detailName.textContent === 'another-leaf',
+    'a click right after a completed touch drag opens nothing, as after a mouse drag');
+const strayMove = documentTouch('touchmove', { identifier: 22, clientX: 10, clientY: 100 });
+assert(!strayMove.prevented, 'after the gesture the page scrolls again');
+assert((documentListeners['touchmove'] || []).length === 0,
+    'the ended drag detaches its touch listeners');
+const cancelTouch = { identifier: 23, clientX: 10, clientY: 210 };
+fireElement(secondLeafNode, 'touchstart', { changedTouches: [cancelTouch] });
+documentTouch('touchmove', { ...cancelTouch, clientY: 190 });
+documentTouch('touchcancel', cancelTouch);
+assert(window.__formSubmissions.length === submissionsBefore + 1,
+    'a cancelled gesture posts no order');
+const scrollTouch = { identifier: 24, clientX: 10, clientY: 210 };
+fireElement(secondLeafNode, 'touchstart', { changedTouches: [scrollTouch] });
+const scrollMove = documentTouch('touchmove', { ...scrollTouch, clientY: 170 }, false);
+assert(!scrollMove.prevented && window.__formSubmissions.length === submissionsBefore + 1,
+    'a gesture the browser already gave to scrolling cancels the drag without saving');
+assert((documentListeners['touchmove'] || []).length === 0,
+    'the scroll-losing gesture detaches its touch listeners');
+Date.now = realDateNow;
+
+// The improving page's candidate lists share the same touch drag: a
+// finger reorders a rule candidate the same way, and the save button
+// posts the order the finger left.
+const candidateForm = document.querySelectorAll('.dashboardCandidateForm')
+    .find((form) => form.querySelectorAll('.dashboardCandidate').length === 2);
+assert(candidateForm !== undefined, 'the improving page renders a candidates list with two candidates');
+const candidateList = candidateForm.querySelector('.dashboardCandidateList');
+const firstCandidate = candidateList.children[0];
+const draggedCandidateItem = candidateList.children[1];
+assert(firstCandidate.dataset.candidateIndex === '0'
+        && draggedCandidateItem.dataset.candidateIndex === '1',
+    'the candidates render in their listed order');
+firstCandidate.style.top = '400px';
+draggedCandidateItem.style.top = '500px';
+const candidateTouch = { identifier: 25, clientX: 10, clientY: 515 };
+fireElement(draggedCandidateItem, 'touchstart', { changedTouches: [candidateTouch] });
+const candidateMove = documentTouch('touchmove', { ...candidateTouch, clientY: 405 });
+const candidateEnd = documentTouch('touchend', { ...candidateTouch, clientY: 405 });
+assert(candidateMove.prevented && candidateEnd.prevented
+        && candidateList.children[0] === draggedCandidateItem
+        && candidateList.children[1] === firstCandidate,
+    'the touch-dragged candidate visibly takes its new position');
+fireElement(candidateForm, 'submit');
+candidateForm.submit();
+const candidateCapture = window.__formSubmissions[window.__formSubmissions.length - 1];
+assert(candidateCapture.values.path
+        === 'roadmap/dashboard-usability/memory-and-candidate-priorities/candidates.md',
+    'the touch-dragged order saves to the candidates file the list belongs to');
+assert(candidateCapture.values.order === '1,0',
+    'the posted candidate order is the order the finger left');
+
 // The landing view's mode summaries open their modes at a click, a goal
 // in progress opens the mindmap with its own description, and the pages'
 // links open the overview, the sub pages, and back.
@@ -16748,6 +16872,8 @@ console.log(JSON.stringify({
     rootOrder: rootCapture.values.order,
     childPath: childCapture.values.path,
     childOrder: childCapture.values.order,
+    touchPath: touchCapture.values.path,
+    touchOrder: touchCapture.values.order,
     createParent: createCapture.values.parent,
     createName: createCapture.values.name,
     deletePaths: deleteCapture.values.paths,
@@ -16947,17 +17073,22 @@ class OrchestrationDashboardEndToEndTests(TestCase):
     visibly moves it, posts its order — the areas into the roadmap's
     own listing — and each order round-trips into the listing
     description's lines, driving the node colors after reload while
-    every other line and STEERING.md stay untouched; the new-goal
-    form posts the drilled goal as its parent, blocked with an
-    explanation on a level deeper than the top one. Marking a
-    roadmap goal's checkbox visibly selects it and wakes the blocked
-    delete control — a delivered subgoal carries no checkbox — and
-    the delete control posts the marked selection at one click,
-    whose deletion round-trips: the marked goals' directories and
-    their subgoals vanish from the roadmap, the area's plan text
-    loses their entries, their done records stay — a deleted
-    work-in-progress goal's delivered record surfacing as a
-    completed subgoal — and the reloaded map renders the plan
+    every other line and STEERING.md stay untouched; the same drag
+    works with touch input, lifting past the finger's slop, blocking
+    the page's scrolling while it lasts, saving the order where the
+    finger releases, a plain tap keeping the click path that selects
+    the goal and a cancelled or scroll-losing gesture saving nothing,
+    and the improving page's candidate lists sharing the same touch
+    reordering; the new-goal form posts the drilled goal as its
+    parent, blocked with an explanation on a level deeper than the
+    top one. Marking a roadmap goal's checkbox visibly selects it and
+    wakes the blocked delete control — a delivered subgoal carries no
+    checkbox — and the delete control posts the marked selection at
+    one click, whose deletion round-trips: the marked goals'
+    directories and their subgoals vanish from the roadmap, the
+    area's plan text loses their entries, their done records stay —
+    a deleted work-in-progress goal's delivered record surfacing as
+    a completed subgoal — and the reloaded map renders the plan
     without them; and the pages' links work in the same document —
     a mode summary opening its mode, a goal in progress opening the
     mindmap on its description, the planning page linking the top
@@ -19582,17 +19713,25 @@ class OrchestrationDashboardEndToEndTests(TestCase):
         posted orders round-trip: each file keeps every line but names
         its goals in the dragged order, STEERING.md stays untouched, and
         the reloaded mindmap paints the dragged goal or area with the
-        first priority color. The new-goal form posts the drilled goal
-        as its parent at one click, blocked with an explanation on a
-        level deeper than the top one. Marking a roadmap goal's
-        checkbox visibly selects it, unmarking clears the mark, the
-        delete control stays blocked with an explanation until a goal is
-        marked — a delivered subgoal carries no checkbox at all — and
-        the delete control posts the marked selection at one click: the
-        marked goals' directories and their subgoals vanish from the
-        roadmap, the area's plan text loses their entries, and the
-        reloaded mindmap renders the plan without them while a deleted
-        work-in-progress goal's delivered record surfaces as a
+        first priority color. Touch input orders the same goals: a drag
+        lifts once the finger moves past a small slop — blocking the
+        page's scrolling from then on — and posts the order where the
+        finger releases; a tap without movement keeps the native click
+        path that selects the goal; a cancelled or scroll-losing gesture
+        posts nothing and the page's scrolling returns, and the
+        improving page's candidate list shares the same touch
+        reordering, its save posting the finger's order. The new-goal
+        form posts the drilled goal as its parent at one click, blocked
+        with an explanation on a level deeper than the top one. Marking
+        a roadmap goal's checkbox visibly selects it, unmarking clears
+        the mark, the delete control stays blocked with an explanation
+        until a goal is marked — a delivered subgoal carries no
+        checkbox at all — and the delete control posts the marked
+        selection at one click: the marked goals' directories and
+        their subgoals vanish from the roadmap, the area's plan text
+        loses their entries, and the reloaded mindmap renders the
+        plan without them while a deleted work-in-progress goal's
+        delivered record surfaces as a
         completed subgoal. The overview's mode summaries work in the
         same document: a click on a summary opens its mode, a goal in
         progress opens the mindmap with its own description in the
@@ -19771,6 +19910,17 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         "The area the drag passed takes the next priority color after the save.",
                     )
 
+                    self.client.post(
+                        goal_order_url,
+                        {"path": captured["touchPath"], "order": captured["touchOrder"]},
+                    )
+                    self.assertEqual(
+                        (working_repo / "roadmap" / "second-area" / "description.txt").read_text(),
+                        "Probe: second roadmap area.\n\nSubgoals:\n- [ ] another-leaf\n- [ ] second-leaf\n",
+                        "The touch drag's save reorders the second area's plan lines into"
+                        " the order the finger left, every other line kept.",
+                    )
+
                     created = self.client.post(
                         create_goal_url,
                         {"parent": captured["createParent"], "name": captured["createName"]},
@@ -19796,9 +19946,9 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                     )
                     self.assertEqual(
                         (working_repo / "roadmap" / "second-area" / "description.txt").read_text(),
-                        "Probe: second roadmap area.\n\nSubgoals:\n- [ ] second-leaf\n- [ ] another-leaf\n"
+                        "Probe: second roadmap area.\n\nSubgoals:\n- [ ] another-leaf\n- [ ] second-leaf\n"
                         "- [ ] driver-created-goal\n",
-                        "The created goal joins the dragged plan line of the goal it belongs to.",
+                        "The created goal joins the plan listing after the touch-dragged order.",
                     )
 
                     self.client.post(delete_goals_url, {"paths": captured["deletePaths"]})
