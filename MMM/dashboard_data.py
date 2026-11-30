@@ -24,11 +24,12 @@ working repository's live files — uncommitted work included — instead of
 its own checkout: production passes that path through its deployment
 environment, while local and PR deployments default to their own checkout.
 
-This module is the single seam for dashboard data: every function returns
-plain data shaped for the template, so a later OpenCode server-API
-integration can replace the on-disk reading in opencode_sessions() and
-session_history() with the same data shape fetched from the API and the
-views and template keep working unchanged.
+This module is the repository-and-storage seam for dashboard data:
+every function returns plain data shaped for the template. The live
+OpenCode server's API has its own seam in opencode_server, which
+shapes what the server answers the same way; the DB reads here stay
+the record the dashboard falls back on, because they keep working
+when no server answers.
 
 The dashboard's writes — editing the root STEERING.md, reordering a
 candidates.md file's list, reordering the subgoal lines of a level-1

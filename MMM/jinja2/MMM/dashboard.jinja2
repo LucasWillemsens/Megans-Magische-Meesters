@@ -126,6 +126,7 @@
                     {% for session in overviewSessions %}
                     <li class="dashboardOverviewSessionRow">
                         <a class="dashboardModeSession" href="{{ session.url }}">{{ session.title }}</a>
+                        {% if session.running %}<span class="dashboardModeRunning" title="This session is running right now">running</span>{% endif %}
                         <span class="dashboardModeTime">{{ printClockTime(session.timeUpdated) }}</span>
                     </li>
                     {% endfor %}
@@ -269,6 +270,22 @@
             <textarea id="steeringText" name="steering" rows="18">{{ steeringContent }}</textarea>
             <button type="submit">Save</button>
         </form>
+        <h3>Running sessions</h3>
+        {% if runningSessions is none %}
+        <p class="dashboardEmpty">The OpenCode server is unreachable — it cannot say which sessions are running.</p>
+        {% elif runningSessions %}
+        <ul class="dashboardRunningSessions">
+            {% for session in runningSessions %}
+            <li class="dashboardRunningSession">
+                <a class="dashboardModeSession" href="{{ session.url }}">{{ session.title }}</a>
+                <span class="dashboardRunningSessionMeta">{{ session.agent }} · {{ session.model }} · {{ session.tokenCount }} tokens</span>
+                <span class="dashboardModeTime">{{ printClockTime(session.timeUpdated) }}</span>
+            </li>
+            {% endfor %}
+        </ul>
+        {% else %}
+        <p class="dashboardEmpty">No sessions are running right now.</p>
+        {% endif %}
         <h3>Sessions</h3>
         {% if sessions %}
         <div class="dashboardTableWrap">
@@ -300,6 +317,57 @@
         <p class="dashboardSessionsOlder"><a href="{{ allSessionsUrl }}">Show sessions older than 24 hours</a></p>
         {% elif sessionsShowAll %}
         <p class="dashboardSessionsOlder">Showing every recorded session. <a href="{{ recentSessionsUrl }}">Show only the last 24 hours</a></p>
+        {% endif %}
+        <h3>Token usage</h3>
+        {% if tokenUsage is none %}
+        <p class="dashboardEmpty">The OpenCode server is unreachable — it cannot report token usage.</p>
+        {% else %}
+        <div class="dashboardTableWrap">
+            <table class="dashboardUsage">
+                <thead>
+                    <tr>
+                        <th>Period</th>
+                        <th>Input</th>
+                        <th>Output</th>
+                        <th>Reasoning</th>
+                        <th>Cache read</th>
+                        <th>Cost</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for period in tokenUsage.periods %}
+                    <tr>
+                        <td>{{ period.label }}</td>
+                        <td>{{ period.input }}</td>
+                        <td>{{ period.output }}</td>
+                        <td>{{ period.reasoning }}</td>
+                        <td>{{ period.cacheRead }}</td>
+                        <td>{{ period.cost }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% if usageLimits is none %}
+        <p class="dashboardEmpty">Usage limits are unavailable right now.</p>
+        {% else %}
+        <div class="dashboardUsageLimits">
+            {% if usageLimits.workspace %}
+            <p class="dashboardUsageWorkspaceHead"><a class="dashboardUsageWorkspace" href="{{ usageLimits.usageUrl }}">{{ usageLimits.workspace }}</a></p>
+            {% endif %}
+            {% for meter in usageLimits.meters %}
+            <div class="dashboardUsageMeter{% if meter.limited %} dashboardUsageMeterLimited{% endif %}">
+                <span class="dashboardUsageMeterLabel">{{ meter.label }}</span>
+                <span class="dashboardUsageMeterBar"><span class="dashboardUsageMeterFill" style="--meter-fill: {{ meter.percent }}%"></span></span>
+                <span class="dashboardUsageMeterPercent">{{ meter.percent }}%</span>
+                <span class="dashboardUsageMeterResets">{% if meter.limited %}limit reached · {% endif %}resets {{ meter.resets }}</span>
+            </div>
+            {% endfor %}
+            {% for budget in usageLimits.budgets %}
+            <p class="dashboardUsageBudget">{{ budget.spent }} of {{ budget.limit }} spent · resets {{ budget.resets }}</p>
+            {% endfor %}
+        </div>
+        {% endif %}
         {% endif %}
     </section>
 

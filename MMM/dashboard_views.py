@@ -6,8 +6,9 @@ summary opening its mode's page — planning the goals in progress in
 the priority order the roadmap gives them, each followed by its top
 subgoals in the priority order its own description gives them, each
 name painted with its priority color and each opening the mindmap on
-its own goal; operational the day-fresh sessions, each opening its
-read-only history, beside the line the agents' steering currently
+its own goal; operational the day-fresh sessions — the running ones
+marked live — each opening its read-only history, beside the line
+the agents' steering currently
 carries, shown only while steering exists; improving the rule
 candidates as open points of criticism beside the newest entry of
 every recently written memory ladder file, so the user sees at a
@@ -29,14 +30,26 @@ click, and its sidebar showing the selected goal's description as
 the editable field it always is, saving through the same file save
 every displayed file uses. The operational page combines the
 steering edit at its top — the dashboard's write to the root
-STEERING.md — with the session listing beneath it: the repository's
+STEERING.md — with the running sessions the machine's OpenCode
+server reports live: which sessions run right now and what each
+works on — title, agent, model, tokens consumed — each opening the
+same read-only history the session listing opens, a running session
+of another repository rendering nowhere. The session listing follows
+beneath it: the repository's
 day-fresh sessions, newest first and concise — title, clock times,
 summary, and the read-only history each row opens — with the
 control beneath it widening the listing to every recorded session,
 and every goal's detail view linking the sessions of the last week
 whose titles name that goal; the session history view beside them is
 a read, because session data is this machine's local storage, never
-a repository artefact. The improving page is the memory view: the
+a repository artefact. The token usage follows the listing: the
+day's, the calendar week's, and the calendar month's tokens and
+cost, each the statistics the server totals for that range of the
+dashboard's local time, beside the signed-in workspace's usage
+limits — the Go meters' fills with their resets and the budgets'
+spends — and every one of these live blocks shows the server's
+unreachable state when no server answers, never breaking the page.
+The improving page is the memory view: the
 delivered root goals of done/, each carrying the description of its
 delivered work as the editable field it always is and the read-only
 histories of the sessions its own 'Sessions:' line names, its
@@ -66,8 +79,10 @@ the server views below.
 The planned agent-loop controls (starting sessions, sending prompts
 to running agents) belong beside the save views here, reusing
 _dashboard_gate, once the loop integration exists. All shown data
-comes from dashboard_data, the single seam a future OpenCode server
-API can plug into.
+comes from dashboard_data — the repository artefacts and the
+machine's recorded sessions — and from the live OpenCode server's
+API through opencode_server, whose unreachable state never breaks
+the page.
 """
 
 import json
@@ -79,7 +94,7 @@ from django.http import HttpResponseBadRequest, HttpResponseForbidden, HttpRespo
 from django.shortcuts import redirect, render
 from django.urls import reverse
 
-from . import dashboard_data
+from . import dashboard_data, opencode_server
 from .account_access import is_admin_account
 
 OVERVIEW_SESSIONS = 4
@@ -98,6 +113,13 @@ def dashboard(request):
         max_age_hours=None if show_all_sessions else dashboard_data.SESSION_LISTING_HOURS
     )
     for session in sessions:
+        session["url"] = reverse("MMM:sessionHistory", args=[session["id"]])
+    server_report = opencode_server.server_report()
+    running_sessions = server_report["runningSessions"]
+    running_session_ids = {session["id"] for session in running_sessions or []}
+    for session in sessions:
+        session["running"] = session["id"] in running_session_ids
+    for session in running_sessions or []:
         session["url"] = reverse("MMM:sessionHistory", args=[session["id"]])
     goal_details = dashboard_data.details_with_recent_sessions(mindmap["details"])
     for detail in goal_details.values():
@@ -130,6 +152,9 @@ def dashboard(request):
         "agents": dashboard_data.agent_definitions(),
         "sessions": sessions,
         "overviewSessions": sessions[:OVERVIEW_SESSIONS],
+        "runningSessions": running_sessions,
+        "tokenUsage": server_report["tokenUsage"],
+        "usageLimits": server_report["usageLimits"],
         "sessionsShowAll": show_all_sessions,
         "olderSessionsExist": (
             not show_all_sessions and dashboard_data.has_older_sessions()

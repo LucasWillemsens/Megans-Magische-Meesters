@@ -672,25 +672,30 @@ button.dashboardBreadcrumbBlocked {
     overflow-x: auto;
 }
 
-.dashboardSessions {
+.dashboardSessions,
+.dashboardUsage {
     border-collapse: collapse;
     width: 100%;
     font-size: 0.85rem;
 }
 
 .dashboardSessions th,
-.dashboardSessions td {
+.dashboardSessions td,
+.dashboardUsage th,
+.dashboardUsage td {
     padding: 0.45rem 0.6rem;
     border-bottom: 1px solid var(--dashboard-border);
     text-align: left;
     vertical-align: top;
 }
 
-.dashboardSessions th {
+.dashboardSessions th,
+.dashboardUsage th {
     background: var(--dashboard-accent-soft);
 }
 
-.dashboardSessions tr:last-child td {
+.dashboardSessions tr:last-child td,
+.dashboardUsage tr:last-child td {
     border-bottom: none;
 }
 
@@ -701,6 +706,112 @@ button.dashboardBreadcrumbBlocked {
 .dashboardSessionsOlder a {
     color: var(--dashboard-accent);
     font-weight: 600;
+}
+
+.dashboardRunningSessions {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+}
+
+.dashboardRunningSession {
+    overflow-wrap: anywhere;
+}
+
+.dashboardRunningSessionMeta {
+    margin-left: 0.4rem;
+    color: var(--dashboard-muted);
+    font-size: 0.75rem;
+}
+
+.dashboardModeRunning {
+    margin-left: 0.4rem;
+    padding: 0.05rem 0.4rem;
+    border-radius: 999px;
+    background: var(--dashboard-danger-soft);
+    color: var(--dashboard-danger);
+    font-size: 0.7rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+}
+
+.dashboardUsageLimits {
+    margin-top: 0.75rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+}
+
+.dashboardUsageWorkspaceHead {
+    margin: 0;
+}
+
+.dashboardUsageWorkspace {
+    color: var(--dashboard-accent);
+    font-weight: 600;
+}
+
+.dashboardUsageWorkspace:hover {
+    text-decoration: underline;
+}
+
+.dashboardUsageMeter {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.dashboardUsageMeterLabel {
+    min-width: 4.5rem;
+    font-weight: 600;
+    color: var(--dashboard-accent);
+}
+
+.dashboardUsageMeterBar {
+    flex: none;
+    width: 9rem;
+    height: 0.5rem;
+    border-radius: 999px;
+    background: var(--dashboard-nav);
+    overflow: hidden;
+}
+
+.dashboardUsageMeterFill {
+    display: block;
+    width: var(--meter-fill, 0%);
+    height: 100%;
+    border-radius: inherit;
+    background: var(--dashboard-accent);
+}
+
+.dashboardUsageMeterPercent {
+    font-weight: 700;
+}
+
+.dashboardUsageMeterResets {
+    color: var(--dashboard-muted);
+    font-size: 0.8rem;
+}
+
+.dashboardUsageMeterLimited .dashboardUsageMeterFill {
+    background: var(--dashboard-danger);
+}
+
+.dashboardUsageMeterLimited .dashboardUsageMeterPercent,
+.dashboardUsageMeterLimited .dashboardUsageMeterResets {
+    color: var(--dashboard-danger);
+    font-weight: 600;
+}
+
+.dashboardUsageBudget {
+    margin: 0;
+    color: var(--dashboard-muted);
+    font-size: 0.85rem;
 }
 
 .dashboardSummary {

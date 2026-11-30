@@ -1,4 +1,5 @@
 import importlib
+import base64
 import json
 import os
 import re
@@ -6,13 +7,16 @@ import shutil
 import sqlite3
 import sys
 import tempfile
+import threading
 import time
 from html.parser import HTMLParser
 from http.cookies import SimpleCookie
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import StringIO
 from types import SimpleNamespace
 from datetime import datetime, timedelta, timezone as clock_timezone
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 from unittest import mock
 
 import mysite.settings
@@ -31,6 +35,7 @@ from django.contrib.staticfiles import finders
 from . import views
 from . import battle_services
 from . import dashboard_data
+from . import opencode_server
 from . import api_docs
 from .band_views import NEWS_ITEMS
 from .demo_flow import (
@@ -15357,7 +15362,8 @@ class _DashboardOverviewModes(HTMLParser):
     click anywhere on the summary opens, the goals in progress with
     the priority color each carries and the subgoals that follow each
     of them — each subgoal's path, state, and color — the recent
-    sessions with the read-only history each links, the steering line
+    sessions with the read-only history each links and whether each is
+    marked running, the steering line
     the summary quotes, the open rule candidates with the file each
     lives in, and the memory ladder entries with the path and excerpt
     each shows — the landing view's whole text beside them, so the
@@ -15433,7 +15439,7 @@ class _DashboardOverviewModes(HTMLParser):
                     ),
                 }
             elif 'dashboardOverviewSessionRow' in classes:
-                self._session = {'label': [], 'time': [], 'href': None}
+                self._session = {'label': [], 'time': [], 'href': None, 'running': False}
             elif 'dashboardOverviewCandidate' in classes:
                 self._candidate = {'title': [], 'path': []}
         elif tag == 'button' and 'dashboardModeGoal' in classes:
@@ -15453,6 +15459,8 @@ class _DashboardOverviewModes(HTMLParser):
         elif tag == 'span':
             if 'dashboardModeTime' in classes and self._session is not None:
                 self._text_field = ('session', 'time')
+            elif 'dashboardModeRunning' in classes and self._session is not None:
+                self._session['running'] = True
             elif 'dashboardOverviewCandidateTitle' in classes and self._candidate is not None:
                 self._text_field = ('candidate', 'title')
             elif 'dashboardModePath' in classes and self._candidate is not None:
@@ -15525,6 +15533,7 @@ class _DashboardOverviewModes(HTMLParser):
                         'href': self._session['href'],
                         'label': ' '.join(''.join(self._session['label']).split()),
                         'time': ' '.join(''.join(self._session['time']).split()),
+                        'running': self._session['running'],
                     }
                 )
                 self._session = None
@@ -15602,6 +15611,7 @@ class _DashboardSessions(HTMLParser):
         self.emptyText = None
         self.links = []
         self._section = None
+        self._in_listing_table = False
         self._in_thead = False
         self._header_chars = None
         self._row = None
@@ -15619,7 +15629,15 @@ class _DashboardSessions(HTMLParser):
             return
         if self._section != 'sessions':
             return
-        if tag == 'thead':
+        if tag == 'table':
+            self._in_listing_table = 'dashboardSessions' in classes
+        elif not self._in_listing_table:
+            if tag == 'a':
+                self._link_href = attributes.get('href')
+                self._link_chars = []
+            elif tag == 'p' and 'dashboardEmpty' in classes:
+                self._empty_chars = []
+        elif tag == 'thead':
             self._in_thead = True
         elif tag == 'th':
             self._header_chars = []
@@ -15631,7 +15649,7 @@ class _DashboardSessions(HTMLParser):
         elif tag == 'a':
             self._link_href = attributes.get('href')
             self._link_chars = []
-            if self._row is not None and 'dashboardSessionLink' in classes:
+            if 'dashboardSessionLink' in classes:
                 self._history_href = self._link_href
         elif tag == 'p' and 'dashboardEmpty' in classes:
             self._empty_chars = []
@@ -15665,9 +15683,232 @@ class _DashboardSessions(HTMLParser):
             self._row = None
         elif tag == 'thead':
             self._in_thead = False
+        elif tag == 'table':
+            self._in_listing_table = False
         elif tag == 'p' and self._empty_chars is not None:
             self.emptyText = ''.join(self._empty_chars).strip()
             self._empty_chars = None
+        elif tag == 'section':
+            self._section = None
+
+
+class _DashboardRunningSessions(HTMLParser):
+    """Walks the rendered dashboard's sessions section and records the
+    running-sessions block: every running session's row — the title with
+    the read-only history it opens, the agent and model working it with
+    the tokens it has consumed, and the clock time it was last updated
+    — and the block's quiet note when nothing runs or the server does
+    not answer, so the live view of which sessions run right now is
+    asserted as rendered structure."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.rows = []
+        self.note = None
+        self._section = None
+        self._in_block = False
+        self._heading_chars = None
+        self._row = None
+        self._text_field = None
+        self._text_chars = None
+        self._note_chars = None
+
+    def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        classes = (attributes.get('class') or '').split()
+        if tag == 'section':
+            self._section = attributes.get('id')
+            return
+        if self._section != 'sessions':
+            return
+        if tag == 'h3':
+            self._heading_chars = []
+        elif self._heading_chars is not None or not self._in_block:
+            return
+        elif tag == 'li' and 'dashboardRunningSession' in classes:
+            self._row = {'title': [], 'href': None, 'meta': [], 'time': []}
+        elif tag == 'p' and 'dashboardEmpty' in classes and self._row is None:
+            self._note_chars = []
+        elif self._row is None:
+            return
+        elif tag == 'a' and 'dashboardModeSession' in classes:
+            self._row['href'] = attributes.get('href')
+            self._text_field = 'title'
+            self._text_chars = []
+        elif tag == 'span' and 'dashboardRunningSessionMeta' in classes:
+            self._text_field = 'meta'
+            self._text_chars = []
+        elif tag == 'span' and 'dashboardModeTime' in classes:
+            self._text_field = 'time'
+            self._text_chars = []
+
+    def handle_data(self, data):
+        if self._heading_chars is not None:
+            self._heading_chars.append(data)
+        elif self._text_chars is not None:
+            self._text_chars.append(data)
+        if self._note_chars is not None:
+            self._note_chars.append(data)
+
+    def handle_endtag(self, tag):
+        if tag == 'h3' and self._heading_chars is not None:
+            self._in_block = ''.join(self._heading_chars).strip() == 'Running sessions'
+            self._heading_chars = None
+        elif tag in ('span', 'a') and self._text_chars is not None:
+            self._row[self._text_field].extend(self._text_chars)
+            self._text_field = None
+            self._text_chars = None
+        elif tag == 'li' and self._row is not None:
+            self.rows.append(
+                {
+                    'title': ' '.join(''.join(self._row['title']).split()),
+                    'href': self._row['href'],
+                    'meta': ' '.join(''.join(self._row['meta']).split()),
+                    'time': ' '.join(''.join(self._row['time']).split()),
+                }
+            )
+            self._row = None
+        elif tag == 'p' and self._note_chars is not None:
+            self.note = ''.join(self._note_chars).strip()
+            self._note_chars = None
+        elif tag == 'section':
+            self._section = None
+
+
+class _DashboardUsage(HTMLParser):
+    """Walks the rendered dashboard's sessions section and records the
+    token-usage block: the usage table's column labels with one row per
+    period — its label with the token figures and cost the server's
+    statistics reported for that range — the workspace the usage limits
+    belong to with the activity page they open, every Go meter with how
+    full it is, whether it has limited the account, and when it resets,
+    the budgets with their spent figures, and the block's quiet note
+    when the limits are unavailable, so the consumption view is asserted
+    as rendered structure."""
+
+    ROW_FIELDS = ('label', 'input', 'output', 'reasoning', 'cacheRead', 'cost')
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.headers = []
+        self.rows = []
+        self.workspace = None
+        self.meters = []
+        self.budgets = []
+        self.note = None
+        self._section = None
+        self._in_block = False
+        self._heading_chars = None
+        self._in_thead = False
+        self._header_chars = None
+        self._row = None
+        self._cell_chars = None
+        self._meter = None
+        self._text_field = None
+        self._text_chars = None
+        self._budget_chars = None
+        self._note_chars = None
+
+    def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        classes = (attributes.get('class') or '').split()
+        if tag == 'section':
+            self._section = attributes.get('id')
+            return
+        if self._section != 'sessions':
+            return
+        if tag == 'h3':
+            self._heading_chars = []
+        elif self._heading_chars is not None or not self._in_block:
+            return
+        elif tag == 'thead':
+            self._in_thead = True
+        elif tag == 'th':
+            self._header_chars = []
+        elif tag == 'tr' and not self._in_thead:
+            self._row = {'cells': []}
+        elif tag == 'td' and self._row is not None:
+            self._cell_chars = []
+        elif tag == 'div' and 'dashboardUsageMeter' in classes:
+            self._meter = {
+                'limited': 'dashboardUsageMeterLimited' in classes,
+                'label': [],
+                'percent': [],
+                'resets': [],
+            }
+        elif tag == 'a' and 'dashboardUsageWorkspace' in classes:
+            self.workspace = {'label': [], 'href': attributes.get('href')}
+            self._text_field = ('label', self.workspace)
+            self._text_chars = []
+        elif tag == 'p' and 'dashboardUsageBudget' in classes:
+            self._budget_chars = []
+        elif tag == 'p' and 'dashboardEmpty' in classes:
+            self._note_chars = []
+        elif self._meter is not None and tag == 'span':
+            if 'dashboardUsageMeterLabel' in classes:
+                self._text_field = ('label', self._meter)
+                self._text_chars = []
+            elif 'dashboardUsageMeterPercent' in classes:
+                self._text_field = ('percent', self._meter)
+                self._text_chars = []
+            elif 'dashboardUsageMeterResets' in classes:
+                self._text_field = ('resets', self._meter)
+                self._text_chars = []
+
+    def handle_data(self, data):
+        if self._heading_chars is not None:
+            self._heading_chars.append(data)
+        elif self._header_chars is not None:
+            self._header_chars.append(data)
+        elif self._cell_chars is not None:
+            self._cell_chars.append(data)
+        elif self._text_chars is not None:
+            self._text_chars.append(data)
+        if self._budget_chars is not None:
+            self._budget_chars.append(data)
+        if self._note_chars is not None:
+            self._note_chars.append(data)
+
+    def handle_endtag(self, tag):
+        if tag == 'h3' and self._heading_chars is not None:
+            self._in_block = ''.join(self._heading_chars).strip() == 'Token usage'
+            self._heading_chars = None
+        elif tag == 'th' and self._header_chars is not None:
+            self.headers.append(''.join(self._header_chars).strip())
+            self._header_chars = None
+        elif tag == 'td' and self._cell_chars is not None:
+            self._row['cells'].append(''.join(self._cell_chars).strip())
+            self._cell_chars = None
+        elif tag == 'tr' and self._row is not None:
+            cells = self._row.pop('cells')
+            self.rows.append(dict(zip(self.ROW_FIELDS, cells)))
+            self._row = None
+        elif tag == 'thead':
+            self._in_thead = False
+        elif tag == 'span' and self._text_chars is not None:
+            self._text_field[1][self._text_field[0]].extend(self._text_chars)
+            self._text_field = None
+            self._text_chars = None
+        elif tag == 'a' and self._text_chars is not None:
+            self.workspace['label'] = ' '.join(''.join(self._text_chars).split())
+            self._text_field = None
+            self._text_chars = None
+        elif tag == 'div' and self._meter is not None:
+            self.meters.append(
+                {
+                    'label': ' '.join(''.join(self._meter['label']).split()),
+                    'percent': ' '.join(''.join(self._meter['percent']).split()),
+                    'limited': self._meter['limited'],
+                    'resets': ' '.join(''.join(self._meter['resets']).split()),
+                }
+            )
+            self._meter = None
+        elif tag == 'p' and self._budget_chars is not None:
+            self.budgets.append(' '.join(''.join(self._budget_chars).split()))
+            self._budget_chars = None
+        elif tag == 'p' and self._note_chars is not None:
+            self.note = ''.join(self._note_chars).strip()
+            self._note_chars = None
         elif tag == 'section':
             self._section = None
 
@@ -16894,7 +17135,8 @@ class OrchestrationDashboardEndToEndTests(TestCase):
     description's subgoal lines give them — a subgoal in progress
     emphasized, one delivered dimmed, an unlisted one muted — each
     name opening the mindmap on its own goal; operational the
-    day-fresh sessions, each opening its read-only history, beside
+    day-fresh sessions — the running ones marked live — each opening
+    its read-only history, beside
     the line the agents' steering currently carries, nothing at all
     while no steering exists; improving the rule candidates as open
     points of criticism, nothing while none exist, beside the newest
@@ -16977,9 +17219,15 @@ class OrchestrationDashboardEndToEndTests(TestCase):
     rejected without deleting anything.
 
     The operational page combines the steering edit at its top with
-    the session listing beneath it: the steering form's save edits
-    that repository's STEERING.md and lands back on the page, and the
-    listing carries the repository's day-fresh sessions, newest first
+    the machine's running sessions and the session listing: the
+    steering form's save edits
+    that repository's STEERING.md and lands back on the page; the
+    running sessions are the live OpenCode server's report of which
+    sessions run right now and what each works on — title, agent,
+    model, and the tokens consumed, each opening the same read-only
+    history the listing opens, a running session of another
+    repository rendering nowhere; and the listing beneath carries
+    the repository's day-fresh sessions, newest first
     and concise — no session id, agent, model, or message count
     among its columns, the created and updated fields nothing but
     the clock time, and each row's bounded summary of the session's
@@ -16987,7 +17235,15 @@ class OrchestrationDashboardEndToEndTests(TestCase):
     tool or internal parts — with the control beneath it, present
     exactly when the repository holds older sessions, widening the
     listing to every recorded session and carrying its own control
-    back to the day-fresh one. Every goal's view links the sessions
+    back to the day-fresh one. The token usage follows the listing:
+    the day's, the calendar week's, and the calendar month's token
+    figures and cost, each the statistics the server totals for that
+    range of the deployment's local time, beside the signed-in
+    workspace's usage limits — every Go meter's fill with when it
+    resets, the meter that has limited the account saying so, and
+    the budgets' spends — and a server that does not answer leaves
+    every live block showing its unreachable state while the page
+    keeps working. Every goal's view links the sessions
     of the last week whose titles name that goal, newest first and
     each opening its read-only history: a session older than the
     listing's day but inside that week still links from its goal, a
@@ -17418,6 +17674,167 @@ class OrchestrationDashboardEndToEndTests(TestCase):
         connection.close()
         return session_times
 
+    def _fake_opencode_server(self, scratch, working_repo, session_times):
+        """A local HTTP stand-in for the OpenCode server's API, serving
+        the probe payloads the dashboard's live blocks read: the running
+        sessions it reports — one of the working repository, one of
+        another directory — each running session's own info, the token
+        statistics for every range the dashboard asks for, and the
+        signed-in workspace's usage limits. It answers only the Basic
+        credentials the real server expects, records the ranges the
+        statistics requests carried, and writes the service discovery
+        file the dashboard reads the server's url and password from."""
+        probe_now_ms = int(time.time() * 1000)
+        hour_ms = 60 * 60 * 1000
+        day_ms = 24 * hour_ms
+        goalprobe_info = {
+            "id": "ses_goalprobe",
+            "projectID": "probe-project",
+            "agent": "coder",
+            "model": {"id": "glm-5.3", "providerID": "opencode-go", "variant": "max"},
+            "cost": 1.25,
+            "tokens": {
+                "input": 1234567,
+                "output": 234567,
+                "reasoning": 34567,
+                "cache": {"read": 45678901, "write": 123},
+            },
+            "time": {
+                "created": session_times["ses_goalprobe"][0],
+                "updated": session_times["ses_goalprobe"][1],
+                "busy": session_times["ses_goalprobe"][1],
+            },
+            "title": "Recolor the roadmap-done-mindmap priority pills",
+            "location": {"directory": str(working_repo)},
+        }
+        otherrepo_info = {
+            "id": "ses_otherrepoprobe",
+            "projectID": "other-project",
+            "agent": "coder",
+            "model": {"id": "glm-5.3", "providerID": "opencode-go", "variant": "max"},
+            "cost": 0,
+            "tokens": {"input": 10, "output": 20, "reasoning": 30, "cache": {"read": 40, "write": 0}},
+            "time": {
+                "created": probe_now_ms - 30 * 60 * 1000,
+                "updated": probe_now_ms - 20 * 60 * 1000,
+                "busy": probe_now_ms - 20 * 60 * 1000,
+            },
+            "title": "Unrelated other repo session",
+            "location": {"directory": "/home/lucas/other-repo"},
+        }
+        probe_stats = {
+            "sessions": 2,
+            "subagents": 0,
+            "prompts": 2,
+            "steps": 12,
+            "tokens": {
+                "input": 1234567,
+                "output": 234567,
+                "reasoning": 34567,
+                "cache": {"read": 45678901, "write": 123},
+            },
+            "cost": 1.25,
+            "tools": {"mode": "summary", "totals": {"calls": 12, "succeeded": 12, "failed": 0, "unfinished": 0}},
+            "activeDays": 1,
+            "streak": 1,
+            "activity": [],
+            "models": [],
+        }
+        limits_payload = {
+            "location": {"directory": "/home/lucas"},
+            "data": {
+                "workspace": {
+                    "id": "wrk_probe",
+                    "name": "Probe workspace",
+                    "usageURL": "https://opencode.ai/console/wrk_probe/activity/overview",
+                },
+                "go": {
+                    "rolling": {"percent": 13, "limited": False, "resetsAt": probe_now_ms + hour_ms},
+                    "weekly": {"percent": 58, "limited": False, "resetsAt": probe_now_ms + 5 * day_ms},
+                    "monthly": {"percent": 81, "limited": True, "resetsAt": probe_now_ms + 12 * day_ms},
+                },
+                "budgets": [
+                    {"id": "bud_probe", "limit": 10, "spent": 2.5, "resetsAt": probe_now_ms + day_ms}
+                ],
+            },
+        }
+        expected_authorization = "Basic " + base64.b64encode(b"opencode:probepassword").decode()
+        recorded_ranges = []
+
+        class _ProbeHandler(BaseHTTPRequestHandler):
+            def log_message(self, format, *args):
+                pass
+
+            def do_GET(self):
+                if self.headers.get("Authorization") != expected_authorization:
+                    self._answer(401, {"_tag": "UnauthorizedError", "message": "Authentication required"})
+                    return
+                parsed = urlsplit(self.path)
+                if parsed.path == "/api/session/active":
+                    payload = {
+                        "data": {
+                            "ses_goalprobe": {"type": "running"},
+                            "ses_otherrepoprobe": {"type": "running"},
+                        }
+                    }
+                elif parsed.path == "/api/session/ses_goalprobe":
+                    payload = {"data": goalprobe_info}
+                elif parsed.path == "/api/session/ses_otherrepoprobe":
+                    payload = {"data": otherrepo_info}
+                elif parsed.path == "/api/experimental/session/stats":
+                    query = parse_qs(parsed.query)
+                    range_from = int(query["from"][0])
+                    range_to = int(query["to"][0])
+                    recorded_ranges.append((range_from, range_to))
+                    payload = {
+                        "data": {
+                            **probe_stats,
+                            "range": {"from": range_from, "to": range_to},
+                        }
+                    }
+                elif parsed.path == "/api/experimental/usage/limits":
+                    payload = limits_payload
+                else:
+                    payload = None
+                if payload is None:
+                    self._answer(404, {"_tag": "NotFoundError"})
+                else:
+                    self._answer(200, payload)
+
+            def _answer(self, status, payload):
+                body = json.dumps(payload).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        http_server = ThreadingHTTPServer(("127.0.0.1", 0), _ProbeHandler)
+        service_path = Path(scratch) / "opencode-service.json"
+        service_path.write_text(
+            json.dumps(
+                {
+                    "id": "probe-service",
+                    "version": "2.4.3",
+                    "url": f"http://127.0.0.1:{http_server.server_address[1]}",
+                    "pid": 0,
+                    "password": "probepassword",
+                }
+            )
+        )
+        threading.Thread(target=http_server.serve_forever, daemon=True).start()
+
+        def close():
+            http_server.shutdown()
+            http_server.server_close()
+
+        return SimpleNamespace(
+            servicePath=service_path,
+            statsRanges=recorded_ranges,
+            probeNowMs=probe_now_ms,
+            close=close,
+        )
+
     def test_the_admin_reads_every_section_and_saves_a_steering_note(self):
         dashboard_url = reverse("MMM:dashboard")
         save_url = reverse("MMM:saveSteering")
@@ -17535,7 +17952,12 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                 working_repo = self._scratch_working_repo(Path(scratch) / "working-repo")
                 db_path = Path(scratch) / "opencode.db"
                 session_times = self._fake_opencode_db(db_path, working_repo)
-                with mock.patch.object(dashboard_data, "opencode_db_path", return_value=db_path):
+                server = self._fake_opencode_server(scratch, working_repo, session_times)
+                with mock.patch.object(
+                    dashboard_data, "opencode_db_path", return_value=db_path
+                ), mock.patch.object(
+                    opencode_server, "opencode_service_path", return_value=server.servicePath
+                ):
                     with override_settings(WORKING_REPO=working_repo):
                         page = self.client.get(dashboard_url).content.decode()
                         for section in (
@@ -17739,6 +18161,175 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             "The operational summary shows the line the agents' steering"
                             " currently carries.",
                         )
+                        self.assertEqual(
+                            [session["running"] for session in operational_summary["sessions"]],
+                            [True, False, False],
+                            "The operational summary marks the sessions the server reports"
+                            " running right now, so the landing view says which are live.",
+                        )
+                        running_view = _DashboardRunningSessions()
+                        running_view.feed(page)
+                        self.assertIsNone(running_view.note)
+                        self.assertEqual(
+                            running_view.rows,
+                            [
+                                {
+                                    "title": "Recolor the roadmap-done-mindmap priority pills",
+                                    "href": reverse("MMM:sessionHistory", args=["ses_goalprobe"]),
+                                    "meta": "coder · glm-5.3 · 1.5M tokens",
+                                    "time": _expected_clock_text(session_times["ses_goalprobe"][1]),
+                                }
+                            ],
+                            "The running-sessions block shows the sessions the server reports"
+                            " running right now — what each works on, opening the same read-only"
+                            " history the listing opens — while a running session of another"
+                            " repository renders nowhere.",
+                        )
+                        self.assertEqual(
+                            len(server.statsRanges),
+                            3,
+                            "The dashboard asks the server for the day's, the calendar week's,"
+                            " and the calendar month's statistics.",
+                        )
+                        requested_from_values = [range_from for range_from, _ in server.statsRanges]
+                        self.assertEqual(
+                            requested_from_values,
+                            sorted(requested_from_values, reverse=True),
+                            "Each period's range reaches back further than the one before it:"
+                            " today, then the calendar week, then the calendar month.",
+                        )
+                        now_ms = int(time.time() * 1000)
+                        for range_from, range_to in server.statsRanges:
+                            self.assertLess(range_from, range_to)
+                            self.assertLessEqual(range_to, now_ms + 60 * 1000)
+                            self.assertGreater(range_from, now_ms - 31 * 86400 * 1000)
+
+                        usage_view = _DashboardUsage()
+                        usage_view.feed(page)
+                        self.assertIsNone(usage_view.note)
+                        self.assertEqual(
+                            usage_view.headers,
+                            ["Period", "Input", "Output", "Reasoning", "Cache read", "Cost"],
+                            "The token usage table keeps one concise row per period.",
+                        )
+                        self.assertEqual(
+                            usage_view.rows,
+                            [
+                                {
+                                    "label": "Today",
+                                    "input": "1.2M",
+                                    "output": "234.6k",
+                                    "reasoning": "34.6k",
+                                    "cacheRead": "45.7M",
+                                    "cost": "$1.25",
+                                },
+                                {
+                                    "label": "This week",
+                                    "input": "1.2M",
+                                    "output": "234.6k",
+                                    "reasoning": "34.6k",
+                                    "cacheRead": "45.7M",
+                                    "cost": "$1.25",
+                                },
+                                {
+                                    "label": "This month",
+                                    "input": "1.2M",
+                                    "output": "234.6k",
+                                    "reasoning": "34.6k",
+                                    "cacheRead": "45.7M",
+                                    "cost": "$1.25",
+                                },
+                            ],
+                            "The token usage table carries the day's, the calendar week's, and"
+                            " the calendar month's token figures and cost, each the statistics"
+                            " the server reported for that range.",
+                        )
+                        self.assertEqual(
+                            usage_view.workspace,
+                            {
+                                "label": "Probe workspace",
+                                "href": "https://opencode.ai/console/wrk_probe/activity/overview",
+                            },
+                            "The usage limits name the workspace they belong to, opening the"
+                            " Console's own activity page.",
+                        )
+                        hour_ms = 60 * 60 * 1000
+                        day_ms = 24 * hour_ms
+                        self.assertEqual(
+                            usage_view.meters,
+                            [
+                                {
+                                    "label": "Rolling",
+                                    "percent": "13%",
+                                    "limited": False,
+                                    "resets": "resets "
+                                    + _expected_session_stamp(server.probeNowMs + hour_ms),
+                                },
+                                {
+                                    "label": "Weekly",
+                                    "percent": "58%",
+                                    "limited": False,
+                                    "resets": "resets "
+                                    + _expected_session_stamp(server.probeNowMs + 5 * day_ms),
+                                },
+                                {
+                                    "label": "Monthly",
+                                    "percent": "81%",
+                                    "limited": True,
+                                    "resets": "limit reached · resets "
+                                    + _expected_session_stamp(server.probeNowMs + 12 * day_ms),
+                                },
+                            ],
+                            "Each Go meter shows how full it is and when it resets, the one that"
+                            " has limited the account saying so beside its fill.",
+                        )
+                        self.assertEqual(
+                            usage_view.budgets,
+                            [
+                                "$2.50 of $10.00 spent · resets "
+                                + _expected_session_stamp(server.probeNowMs + day_ms)
+                            ],
+                            "Each budget shows how much of its spend limit is used and when"
+                            " that resets.",
+                        )
+
+                        with mock.patch.object(
+                            opencode_server,
+                            "opencode_service_path",
+                            return_value=Path(scratch) / "no-such-service.json",
+                        ):
+                            unreachable = self.client.get(dashboard_url)
+                            self.assertEqual(unreachable.status_code, 200)
+                            unreachable_page = unreachable.content.decode()
+                            self.assertIn(
+                                "The OpenCode server is unreachable — it cannot say which"
+                                " sessions are running.",
+                                unreachable_page,
+                                "A server that does not answer leaves the running-sessions"
+                                " block showing its unreachable state.",
+                            )
+                            self.assertIn(
+                                "The OpenCode server is unreachable — it cannot report token"
+                                " usage.",
+                                unreachable_page,
+                                "A server that does not answer leaves the token-usage block"
+                                " showing its unreachable state.",
+                            )
+                            unreachable_sessions = _DashboardSessions()
+                            unreachable_sessions.feed(unreachable_page)
+                            self.assertEqual(
+                                [row["title"] for row in unreachable_sessions.rows],
+                                [
+                                    "Recolor the roadmap-done-mindmap priority pills",
+                                    "Fix the trusted card hover zoom",
+                                    "Empty probe session",
+                                ],
+                                "A server that does not answer never breaks the dashboard: the"
+                                " local session listing keeps rendering beneath the"
+                                " unreachable notes.",
+                            )
+                            for live_content in ("Probe workspace", "$1.25", "limit reached"):
+                                self.assertNotIn(live_content, unreachable_page)
                         improving_summary = overview_modes.modes[2]
                         self.assertEqual(
                             improving_summary["candidates"],
@@ -19556,9 +20147,11 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                                 [],
                                 "A machine with no OpenCode database lists no sessions.",
                             )
-                            self.assertEqual(
-                                no_database_view.links,
-                                [],
+                            self.assertFalse(
+                                any(
+                                    "older than 24 hours" in label or "last 24 hours" in label
+                                    for _, label in no_database_view.links
+                                ),
                                 "With no session storage there is no control to older sessions.",
                             )
                             no_database_overview = _DashboardOverviewModes()
@@ -19679,6 +20272,8 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             " done work nowhere, no placeholder text.",
                         )
 
+                server.close()
+
     def test_the_mindmap_slices_levels_drills_and_saves_through_a_browser_dom(self):
         """The dashboard's mindmap works in a real browser's document, not
         only in Python's lenient parser: the served markup builds one
@@ -19758,6 +20353,10 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                     dashboard_data,
                     "opencode_db_path",
                     return_value=db_path,
+                ), mock.patch.object(
+                    opencode_server,
+                    "opencode_service_path",
+                    return_value=Path(scratch) / "no-such-service.json",
                 ):
                     page = self.client.get(dashboard_url).content.decode()
 
