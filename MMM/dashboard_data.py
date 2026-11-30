@@ -11,8 +11,12 @@ memory view — each carrying the sessions its own description's
 those sessions' recency, its delivered subgoals nested collapsed inside
 it, and the memory ladder files of the work beneath it placed under
 the goal they belong to, a file whose goal no delivered root carries
-left to the view's own trailing list. The overview's mode summaries
-read from the same artefacts: the goals in progress from the mindmap
+left to the view's own trailing list. The improving page's idea
+capture works on the same repository files: every idea the user
+captured into the roadmap's own ideas.md, each stored as one '##
+'-headed section the capture appends, listed back for later review.
+The overview's mode summaries read from the same artefacts: the goals
+in progress from the mindmap
 the page already builds (wip_goals), each with its top subgoals in
 their priority order, and the newest entry of the recently written
 scratchpad and lessons files, the files ordered by their own recency
@@ -31,7 +35,8 @@ shapes what the server answers the same way; the DB reads here stay
 the record the dashboard falls back on, because they keep working
 when no server answers.
 
-The dashboard's writes — editing the root STEERING.md, reordering a
+The dashboard's writes — editing the root STEERING.md, capturing an
+idea into the roadmap's own ideas.md, reordering a
 candidates.md file's list, reordering the subgoal lines of a level-1
 goal description or of the roadmap's own area listing, creating a new
 goal beneath the roadmap root or a drilled-into goal, deleting the
@@ -39,8 +44,9 @@ selected roadmap goals from the plan, writing and clearing the
 current-planning priority marks of rules and candidates, and saving
 the edited content of any displayed file — live
 here too, next to the reads, so every access to those files goes
-through steering_path(), _candidate_file_path(), _goal_order_file_path(),
-_rule_file_path(), create_goal(), delete_goals(), and displayed_files().
+through steering_path(), ideas_path(), _candidate_file_path(),
+_goal_order_file_path(), _rule_file_path(), create_goal(),
+delete_goals(), and displayed_files().
 """
 
 import json
@@ -78,7 +84,7 @@ PROJECT_SOURCES = ("roadmap", "done")
 
 MEMORY_FILE_NAMES = ("scratchpad.md", "lessons.md", "candidates.md")
 
-CANDIDATE_HEADING = "## "
+SECTION_HEADING = "## "
 
 PLANNING_PRIORITY_LINE = "priority: current"
 
@@ -118,6 +124,27 @@ def save_steering(content):
     steering_path().write_text(content)
 
 
+def ideas_path():
+    return working_repo() / "roadmap" / "ideas.md"
+
+
+def capture_idea(text):
+    """Appends the posted idea to the roadmap's own ideas.md as one new
+    '## '-headed section — the improving page's idea capture — the idea's
+    first line the section's heading and its remaining lines the body, so
+    the stored file carries the captured text verbatim; the file is
+    created when the repository holds no captured ideas yet."""
+    heading, _, body = text.partition("\n")
+    ideas_file = ideas_path()
+    ideas_file.parent.mkdir(exist_ok=True)
+    content = ideas_file.read_text() if ideas_file.is_file() else ""
+    if content and not content.endswith("\n"):
+        content += "\n"
+    ideas_file.write_text(
+        content + f"## {heading}\n" + (body + "\n" if body else "")
+    )
+
+
 def save_candidate_order(relative_path, order_text):
     """Rewrites a displayed candidates.md file with its candidate sections
     in the posted order: each '## '-headed section moves as a whole, its
@@ -126,7 +153,7 @@ def save_candidate_order(relative_path, order_text):
     path is not a displayed candidates.md file or the order does not match
     the file's current candidates."""
     file_path = _candidate_file_path(relative_path)
-    preamble, candidates = _candidate_file_parts(file_path.read_text())
+    preamble, candidates = _section_parts(file_path.read_text())
     order = _candidate_order(order_text)
     if sorted(order) != list(range(len(candidates))):
         raise ValueError("The candidate order does not match the file's current candidates.")
@@ -170,10 +197,10 @@ def set_candidate_planning_priority(relative_path, title, marked):
     holds no candidate of the posted name, or two of its candidates
     share the name."""
     file_path = _candidate_file_path(relative_path)
-    preamble, candidates = _candidate_file_parts(file_path.read_text())
+    preamble, candidates = _section_parts(file_path.read_text())
     matching = [
         index for index, section in enumerate(candidates)
-        if _candidate_title(section) == title
+        if _section_title(section) == title
     ]
     if not matching:
         raise ValueError("The candidates.md holds no candidate with this name.")
@@ -562,6 +589,22 @@ def candidate_files():
     path and its candidate entries in file order, the priority order the
     section's reorder writes back through save_candidate_order."""
     return [entry for entry in memory_files() if entry["kind"] == "candidates"]
+
+
+def ideas():
+    """The captured ideas the improving page lists beneath its capture
+    form: every '## '-headed section of the roadmap's own ideas.md, in
+    file order — the newest last, because the capture appends — each as
+    the heading text and the body it stored. A repository that holds no
+    ideas file yet has captured no ideas."""
+    ideas_file = ideas_path()
+    if not ideas_file.is_file():
+        return []
+    _, sections = _section_parts(ideas_file.read_text())
+    return [
+        {"title": _section_title(section), "body": section.partition("\n")[2]}
+        for section in sections
+    ]
 
 
 def planning_priorities():
@@ -1156,7 +1199,7 @@ def _memory_entry(path, repo):
         "content": path.read_text(),
     }
     if path.name == "candidates.md":
-        preamble, candidates = _candidate_file_parts(entry["content"])
+        preamble, candidates = _section_parts(entry["content"])
         entries = _candidate_entries(candidates)
         entry["preamble"] = preamble
         entry["candidates"] = entries
@@ -1201,26 +1244,27 @@ def _rule_file_path(relative_path):
     return file_path
 
 
-def _candidate_file_parts(content):
-    """A candidates.md split into its preamble — every line before the
-    first candidate heading — and its verbatim '## '-headed candidate
-    sections, so reordering rewrites the file with only the section order
-    changed."""
+def _section_parts(content):
+    """A '## '-headed memory file — a candidates.md or the roadmap's own
+    ideas.md — split into its preamble, every line before the first
+    heading, and its verbatim sections, so reordering rewrites the file
+    with only the section order changed and listing reads whole
+    sections."""
     preamble = []
-    candidates = []
-    candidate = None
+    sections = []
+    section = None
     for line in content.splitlines(keepends=True):
-        if line.startswith(CANDIDATE_HEADING):
-            if candidate is not None:
-                candidates.append("".join(candidate))
-            candidate = [line]
-        elif candidate is None:
+        if line.startswith(SECTION_HEADING):
+            if section is not None:
+                sections.append("".join(section))
+            section = [line]
+        elif section is None:
             preamble.append(line)
         else:
-            candidate.append(line)
-    if candidate is not None:
-        candidates.append("".join(candidate))
-    return "".join(preamble), candidates
+            section.append(line)
+    if section is not None:
+        sections.append("".join(section))
+    return "".join(preamble), sections
 
 
 def _candidate_entries(candidate_sections):
@@ -1231,7 +1275,7 @@ def _candidate_entries(candidate_sections):
     for section in candidate_sections:
         entries.append(
             {
-                "title": _candidate_title(section),
+                "title": _section_title(section),
                 "body": section.partition("\n")[2],
                 "planningPriority": _has_planning_priority(section),
             }
@@ -1239,10 +1283,10 @@ def _candidate_entries(candidate_sections):
     return entries
 
 
-def _candidate_title(section):
-    """The heading text one candidate section carries."""
+def _section_title(section):
+    """The heading text one '## '-headed section carries."""
     heading = section.partition("\n")[0]
-    return heading[len(CANDIDATE_HEADING):].strip()
+    return heading[len(SECTION_HEADING):].strip()
 
 
 def _candidate_section_with_planning_priority(section, marked):

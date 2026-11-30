@@ -16128,6 +16128,61 @@ class _DashboardDoneItems(HTMLParser):
             self._section = None
 
 
+class _DashboardIdeas(HTMLParser):
+    """Walks the rendered dashboard's memory section and records the idea
+    capture: the endpoint the capture form posts to and whether its
+    textarea is required, and every captured idea the list beneath the
+    form shows, in document order, with the heading text and body it
+    stored — so the improving page's idea capture and its captured-ideas
+    list are asserted as rendered structure."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.formAction = None
+        self.textareaRequired = False
+        self.ideas = []
+        self._section = None
+        self._idea = None
+        self._title_chars = None
+        self._body_chars = None
+
+    def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        classes = (attributes.get('class') or '').split()
+        if tag == 'section':
+            self._section = attributes.get('id')
+        elif self._section == 'memory':
+            if tag == 'form' and 'dashboardIdeaForm' in classes:
+                self.formAction = attributes.get('action')
+            elif tag == 'textarea' and attributes.get('name') == 'idea':
+                self.textareaRequired = 'required' in attributes
+            elif tag == 'li' and 'dashboardIdea' in classes:
+                self._idea = {'title': None, 'body': None}
+            elif self._idea is not None and tag == 'span' and 'dashboardIdeaTitle' in classes:
+                self._title_chars = []
+            elif self._idea is not None and tag == 'pre':
+                self._body_chars = []
+
+    def handle_data(self, data):
+        if self._title_chars is not None:
+            self._title_chars.append(data)
+        elif self._body_chars is not None:
+            self._body_chars.append(data)
+
+    def handle_endtag(self, tag):
+        if tag == 'span' and self._title_chars is not None:
+            self._idea['title'] = ''.join(self._title_chars)
+            self._title_chars = None
+        elif tag == 'pre' and self._body_chars is not None:
+            self._idea['body'] = ''.join(self._body_chars)
+            self._body_chars = None
+        elif tag == 'li' and self._idea is not None:
+            self.ideas.append(self._idea)
+            self._idea = None
+        elif tag == 'section':
+            self._section = None
+
+
 def _expected_clock_text(epoch_ms):
     """The clock time the dashboard renders for one session epoch: the
     hour and minute of that instant in the deployment's local time —
@@ -17360,7 +17415,15 @@ class OrchestrationDashboardEndToEndTests(TestCase):
     data is local storage, never a repository file, and stays
     read-only.
 
-    The improving page leads with the delivered root goals of done/:
+    The improving page leads with the idea capture: a text the user
+    types and saves appends as one new '## '-headed entry to the
+    roadmap's own ideas.md — created by the first capture, the idea's
+    first line the entry's heading and its remaining lines the body,
+    the text stored verbatim — and the captured ideas list beneath the
+    form shows every stored entry for later review, newest last, a
+    repository that captured none listing nothing for them; a text of
+    nothing but whitespace is answered with the validation message
+    rather than stored. The delivered root goals of done/ follow,
     each with the description of its delivered work as the editable
     field it always is — the raw text, attribution line included, so
     editing that line moves the item in the view's order — the
@@ -18010,6 +18073,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
     def test_the_admin_reads_every_section_and_saves_a_steering_note(self):
         dashboard_url = reverse("MMM:dashboard")
         save_url = reverse("MMM:saveSteering")
+        capture_idea_url = reverse("MMM:captureIdea")
         candidate_order_url = reverse("MMM:saveCandidateOrder")
         toggle_priority_url = reverse("MMM:togglePlanningPriority")
         goal_order_url = reverse("MMM:saveGoalOrder")
@@ -18024,6 +18088,10 @@ class OrchestrationDashboardEndToEndTests(TestCase):
         with override_settings(DASHBOARD_ENABLED=False):
             self.assertEqual(self.client.get(dashboard_url).status_code, 404)
             self.assertEqual(self.client.post(save_url, {"steering": "x"}).status_code, 404)
+            self.assertEqual(
+                self.client.post(capture_idea_url, {"idea": "x"}).status_code,
+                404,
+            )
             self.assertEqual(
                 self.client.post(candidate_order_url, {"path": "x", "order": "0"}).status_code,
                 404,
@@ -18069,6 +18137,10 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                 f"{reverse('account_login')}?next={dashboard_url}",
             )
             self.assertRedirects(
+                self.client.post(capture_idea_url, {"idea": "x"}),
+                f"{reverse('account_login')}?next={dashboard_url}",
+            )
+            self.assertRedirects(
                 self.client.post(send_prompt_url, {"prompt": "x"}),
                 f"{reverse('account_login')}?next={dashboard_url}",
             )
@@ -18098,6 +18170,10 @@ class OrchestrationDashboardEndToEndTests(TestCase):
             self.client.force_login(_verified_account("someone.else", "someone.else@gmail.com"))
             self.assertEqual(self.client.get(dashboard_url).status_code, 403)
             self.assertEqual(self.client.post(save_url, {"steering": "x"}).status_code, 403)
+            self.assertEqual(
+                self.client.post(capture_idea_url, {"idea": "x"}).status_code,
+                403,
+            )
             self.assertEqual(
                 self.client.post(candidate_order_url, {"path": "x", "order": "0"}).status_code,
                 403,
@@ -19356,6 +19432,92 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         self.assertEqual(
                             (working_repo / "STEERING.md").read_text(),
                             "Probe: steering note from before.",
+                        )
+
+                        idea_view = _DashboardIdeas()
+                        idea_view.feed(page)
+                        self.assertEqual(
+                            idea_view.formAction,
+                            capture_idea_url,
+                            "The improving page's capture form posts to the idea-capture endpoint.",
+                        )
+                        self.assertTrue(
+                            idea_view.textareaRequired,
+                            "The capture textarea is required, so an empty idea cannot be submitted.",
+                        )
+                        self.assertEqual(
+                            idea_view.ideas,
+                            [],
+                            "A repository that captured no ideas lists none — no placeholder text.",
+                        )
+                        captured_idea = self.client.post(
+                            capture_idea_url,
+                            {"idea": "Probe: an idea to pick up later, without a goal yet."},
+                        )
+                        self.assertEqual(captured_idea.status_code, 302)
+                        self.assertEqual(
+                            captured_idea["Location"],
+                            dashboard_url + "#memory",
+                            "An idea's capture lands back on the improving page that lists it.",
+                        )
+                        self.assertEqual(
+                            (working_repo / "roadmap" / "ideas.md").read_text(),
+                            "## Probe: an idea to pick up later, without a goal yet.\n",
+                            "The first captured idea creates the roadmap's own ideas.md holding"
+                            " the idea verbatim as one '## '-headed entry.",
+                        )
+                        captured_idea_page = self.client.get(dashboard_url).content.decode()
+                        captured_idea_view = _DashboardIdeas()
+                        captured_idea_view.feed(captured_idea_page)
+                        self.assertEqual(
+                            captured_idea_view.ideas,
+                            [
+                                {
+                                    "title": "Probe: an idea to pick up later, without a goal yet.",
+                                    "body": None,
+                                }
+                            ],
+                            "The captured idea lists beneath the capture form for later review.",
+                        )
+                        self.client.post(
+                            capture_idea_url,
+                            {"idea": "Probe: a bigger idea.\nIt needs a second line of detail."},
+                        )
+                        self.assertEqual(
+                            (working_repo / "roadmap" / "ideas.md").read_text(),
+                            "## Probe: an idea to pick up later, without a goal yet.\n"
+                            "## Probe: a bigger idea.\n"
+                            "It needs a second line of detail.\n",
+                            "Each further capture appends one entry after the earlier ideas, the"
+                            " multiline text stored verbatim.",
+                        )
+                        appended_idea_view = _DashboardIdeas()
+                        appended_idea_view.feed(self.client.get(dashboard_url).content.decode())
+                        self.assertEqual(
+                            appended_idea_view.ideas,
+                            [
+                                {
+                                    "title": "Probe: an idea to pick up later, without a goal yet.",
+                                    "body": None,
+                                },
+                                {
+                                    "title": "Probe: a bigger idea.",
+                                    "body": "It needs a second line of detail.\n",
+                                },
+                            ],
+                            "The captured-ideas list shows every stored entry, newest last.",
+                        )
+                        self.assertEqual(
+                            self.client.post(capture_idea_url, {"idea": "   "}).status_code,
+                            400,
+                            "An idea of nothing but whitespace is not captured.",
+                        )
+                        self.assertEqual(
+                            (working_repo / "roadmap" / "ideas.md").read_text(),
+                            "## Probe: an idea to pick up later, without a goal yet.\n"
+                            "## Probe: a bigger idea.\n"
+                            "It needs a second line of detail.\n",
+                            "A rejected capture writes nothing.",
                         )
 
                         mindmap_page = self.client.get(dashboard_url).content.decode()

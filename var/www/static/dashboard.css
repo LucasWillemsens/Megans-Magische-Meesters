@@ -851,6 +851,14 @@ button.dashboardBreadcrumbBlocked {
     max-width: 40rem;
 }
 
+.dashboardIdeaForm {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    max-width: 40rem;
+    margin-bottom: 0.6rem;
+}
+
 .dashboardPromptSend {
     display: flex;
     align-items: center;
@@ -873,6 +881,7 @@ button.dashboardBreadcrumbBlocked {
 }
 
 .dashboardSteeringForm textarea,
+.dashboardIdeaForm textarea,
 .dashboardPromptForm textarea {
     font: inherit;
     padding: 0.5rem;
@@ -881,6 +890,7 @@ button.dashboardBreadcrumbBlocked {
 }
 
 .dashboardSteeringForm button,
+.dashboardIdeaForm button,
 .dashboardCandidateForm button,
 .dashboardFileForm button,
 .dashboardMindmapNewGoalForm button,
@@ -895,6 +905,7 @@ button.dashboardBreadcrumbBlocked {
 }
 
 .dashboardSteeringForm button:hover,
+.dashboardIdeaForm button:hover,
 .dashboardCandidateForm button:hover,
 .dashboardFileForm button:hover,
 .dashboardMindmapNewGoalForm button:hover:not(:disabled),
@@ -979,6 +990,22 @@ button.dashboardBreadcrumbBlocked {
     overflow-y: auto;
     font-size: 0.85rem;
     font-family: ui-monospace, monospace;
+}
+
+.dashboardIdeaList {
+    margin: 0 0 1rem 0;
+    padding-left: 1.4rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+}
+
+.dashboardIdea {
+    overflow-wrap: anywhere;
+}
+
+.dashboardIdeaTitle {
+    font-weight: 600;
 }
 
 .dashboardHistory {

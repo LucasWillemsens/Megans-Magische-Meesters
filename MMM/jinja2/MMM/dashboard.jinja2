@@ -400,6 +400,23 @@
             {{ section_link('agents', 'Agents') }}
         </nav>
         <h2>Improving</h2>
+        <h3>Ideas</h3>
+        <form method="post" class="dashboardIdeaForm" action="{{ captureIdeaUrl }}">
+            {{ csrf_input }}
+            <label for="ideaText">roadmap/ideas.md</label>
+            <textarea id="ideaText" name="idea" rows="3" required placeholder="An idea to pick up later — no goal created yet."></textarea>
+            <button type="submit">Save idea</button>
+        </form>
+        {% if ideas %}
+        <ul class="dashboardIdeaList">
+            {% for idea in ideas %}
+            <li class="dashboardIdea">
+                <span class="dashboardIdeaTitle">{{ idea.title }}</span>
+                {% if idea.body %}<pre class="dashboardCandidateBody">{{ idea.body }}</pre>{% endif %}
+            </li>
+            {% endfor %}
+        </ul>
+        {% endif %}
         {% if doneItems %}
         <h3>Done work</h3>
         {% for item in doneItems %}

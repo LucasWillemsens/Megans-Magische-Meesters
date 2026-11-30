@@ -53,7 +53,12 @@ dashboard's local time, beside the signed-in workspace's usage
 limits — the Go meters' fills with their resets and the budgets'
 spends — and every one of these live blocks shows the server's
 unreachable state when no server answers, never breaking the page.
-The improving page is the memory view: the
+The improving page leads with the idea capture: one text the
+user types and saves appends as a new idea to the roadmap's own
+ideas.md — created by the first capture, the text stored verbatim —
+with every captured idea listed beneath the form for later review,
+newest last, and a text of nothing but whitespace answered with the
+validation message rather than stored. The memory view follows: the
 delivered root goals of done/, each carrying the description of its
 delivered work as the editable field it always is and the read-only
 histories of the sessions its own 'Sessions:' line names, its
@@ -61,14 +66,15 @@ delivered subgoals nested collapsed inside it, each opening to its
 own description, the memory ladder files of the work beneath it
 placing themselves under the goal they belong to, and the rule
 candidates of every candidates.md that holds them, reorderable by
-mouse or touch drag; the improving page also links the rules
+mouse or touch drag. The
+improving page also links the rules
 page — the rules and their current-planning priority marks — and
 the agents page — the agent definitions beside the context files
 agents read. The
 dashboard's remaining writes reorder the candidates in a
 candidates.md file, write and clear the current-planning priority
-marks of rules and candidates, and save the edited content of any
-displayed file.
+marks of rules and candidates, capture an idea into the roadmap's
+own ideas.md, and save the edited content of any displayed file.
 
 The mindmap's own detail view — the selected goal's description
 with breadcrumbs — renders client-side from the goal details the page
@@ -164,6 +170,7 @@ def dashboard(request):
         "memoryFiles": dashboard_data.unplaced_memory_files(),
         "doneItems": done_items,
         "candidateFiles": candidate_files,
+        "ideas": dashboard_data.ideas(),
         "overviewCandidates": overview_candidates,
         "wipGoals": dashboard_data.wip_goals(mindmap),
         "planningPriorities": planning_priorities,
@@ -192,6 +199,7 @@ def dashboard(request):
         "promptedSessionName": prompted_session_name,
         "promptError": prompt_error,
         "saveSteeringUrl": reverse("MMM:saveSteering"),
+        "captureIdeaUrl": reverse("MMM:captureIdea"),
         "saveCandidateOrderUrl": reverse("MMM:saveCandidateOrder"),
         "togglePlanningPriorityUrl": reverse("MMM:togglePlanningPriority"),
         "saveGoalOrderUrl": reverse("MMM:saveGoalOrder"),
@@ -211,6 +219,25 @@ def saveSteering(request):
         return redirect(reverse("MMM:dashboard"))
     dashboard_data.save_steering(request.POST.get("steering", ""))
     return redirect(reverse("MMM:dashboard") + "#sessions")
+
+
+def captureIdea(request):
+    """Appends the posted idea text to the roadmap's own ideas.md — the
+    improving page's idea capture, beside the steering write — after the
+    shared gate; a text of nothing but whitespace is answered with the
+    validation message rather than stored. The redirect lands back on
+    the improving page, where the captured-ideas list shows the new
+    idea at its end."""
+    blocked = _dashboard_gate(request)
+    if blocked:
+        return blocked
+    if request.method != "POST":
+        return redirect(reverse("MMM:dashboard"))
+    idea_text = request.POST.get("idea", "").strip()
+    if not idea_text:
+        return HttpResponseBadRequest("The idea is empty.")
+    dashboard_data.capture_idea(idea_text)
+    return redirect(reverse("MMM:dashboard") + "#memory")
 
 
 def saveCandidateOrder(request):
