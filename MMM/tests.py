@@ -15775,6 +15775,97 @@ class _DashboardRunningSessions(HTMLParser):
             self._section = None
 
 
+class _DashboardPromptForm(HTMLParser):
+    """Walks the rendered dashboard's sessions section and records the
+    prompt block: the confirmation note the last send left, the error
+    note a failed send left, and the form itself — the prompt textarea
+    with its required mark, the endpoint it posts to, the session
+    choices it offers with the running session each names, and its
+    submit button — so the agent-loop write is asserted as rendered
+    structure."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.savedNote = None
+        self.errorNote = None
+        self.action = None
+        self.textareaRequired = False
+        self.options = []
+        self.buttonLabel = []
+        self._section = None
+        self._in_block = False
+        self._heading_chars = None
+        self._saved_chars = None
+        self._error_chars = None
+        self._option_value = None
+        self._option_chars = None
+        self._button_chars = None
+
+    def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        classes = (attributes.get('class') or '').split()
+        if tag == 'section':
+            self._section = attributes.get('id')
+            return
+        if self._section != 'sessions':
+            return
+        if tag == 'h3':
+            self._heading_chars = []
+            return
+        if self._heading_chars is not None or not self._in_block:
+            return
+        if tag == 'p' and 'dashboardSavedNote' in classes:
+            self._saved_chars = []
+        elif tag == 'p' and 'dashboardErrorNote' in classes:
+            self._error_chars = []
+        elif tag == 'form' and 'dashboardPromptForm' in classes:
+            self.action = attributes.get('action')
+        elif tag == 'textarea' and attributes.get('name') == 'prompt':
+            self.textareaRequired = 'required' in attributes
+        elif tag == 'select' and attributes.get('name') == 'session':
+            self._option_value = ''
+        elif tag == 'option' and self._option_value is not None:
+            self._option_value = attributes.get('value')
+            self._option_chars = []
+        elif tag == 'button' and attributes.get('type') == 'submit':
+            self._button_chars = []
+
+    def handle_data(self, data):
+        if self._heading_chars is not None:
+            self._heading_chars.append(data)
+        elif self._option_chars is not None:
+            self._option_chars.append(data)
+        elif self._button_chars is not None:
+            self._button_chars.append(data)
+        if self._saved_chars is not None:
+            self._saved_chars.append(data)
+        elif self._error_chars is not None:
+            self._error_chars.append(data)
+
+    def handle_endtag(self, tag):
+        if tag == 'h3' and self._heading_chars is not None:
+            self._in_block = ''.join(self._heading_chars).strip() == 'Send a prompt'
+            self._heading_chars = None
+        elif tag == 'option' and self._option_chars is not None:
+            self.options.append(
+                (self._option_value, ' '.join(''.join(self._option_chars).split()))
+            )
+            self._option_chars = None
+        elif tag == 'select' and self._option_value is not None:
+            self._option_value = None
+        elif tag == 'button' and self._button_chars is not None:
+            self.buttonLabel = self._button_chars
+            self._button_chars = None
+        elif tag == 'p' and self._saved_chars is not None:
+            self.savedNote = ' '.join(''.join(self._saved_chars).split())
+            self._saved_chars = None
+        elif tag == 'p' and self._error_chars is not None:
+            self.errorNote = ' '.join(''.join(self._error_chars).split())
+            self._error_chars = None
+        elif tag == 'section':
+            self._section = None
+
+
 class _DashboardUsage(HTMLParser):
     """Walks the rendered dashboard's sessions section and records the
     token-usage block: the usage table's column labels with one row per
@@ -17226,7 +17317,14 @@ class OrchestrationDashboardEndToEndTests(TestCase):
     sessions run right now and what each works on — title, agent,
     model, and the tokens consumed, each opening the same read-only
     history the listing opens, a running session of another
-    repository rendering nowhere; and the listing beneath carries
+    repository rendering nowhere; the prompt form follows them,
+    offering a new session and every running one as its target: a
+    prompt to a new session has the server create it in the working
+    repository and deliver the typed text, a prompt to a running one
+    delivers the text without creating anything, both landing back
+    on the page with the confirmation naming the session the prompt
+    reached and the new session joining the running ones — and the
+    listing beneath carries
     the repository's day-fresh sessions, newest first
     and concise — no session id, agent, model, or message count
     among its columns, the created and updated fields nothing but
@@ -17243,7 +17341,11 @@ class OrchestrationDashboardEndToEndTests(TestCase):
     resets, the meter that has limited the account saying so, and
     the budgets' spends — and a server that does not answer leaves
     every live block showing its unreachable state while the page
-    keeps working. Every goal's view links the sessions
+    keeps working, a prompt it cannot take answered the same way:
+    the error note says the prompt went nowhere, a server that
+    rejects a prompt because its session no longer exists says so
+    too, and a prompt of nothing but whitespace is not sent at all.
+    Every goal's view links the sessions
     of the last week whose titles name that goal, newest first and
     each opening its read-only history: a session older than the
     listing's day but inside that week still links from its goal, a
@@ -17680,10 +17782,15 @@ class OrchestrationDashboardEndToEndTests(TestCase):
         sessions it reports — one of the working repository, one of
         another directory — each running session's own info, the token
         statistics for every range the dashboard asks for, and the
-        signed-in workspace's usage limits. It answers only the Basic
+        signed-in workspace's usage limits. It also takes the
+        dashboard's write: a session the prompt form creates in the
+        working repository starts reporting itself as running, its
+        prompt is admitted, and every prompt to an id it never created
+        or no longer holds is rejected. It answers only the Basic
         credentials the real server expects, records the ranges the
-        statistics requests carried, and writes the service discovery
-        file the dashboard reads the server's url and password from."""
+        statistics requests carried and the session creates and prompts
+        the dashboard sent, and writes the service discovery file the
+        dashboard reads the server's url and password from."""
         probe_now_ms = int(time.time() * 1000)
         hour_ms = 60 * 60 * 1000
         day_ms = 24 * hour_ms
@@ -17721,6 +17828,21 @@ class OrchestrationDashboardEndToEndTests(TestCase):
             },
             "title": "Unrelated other repo session",
             "location": {"directory": "/home/lucas/other-repo"},
+        }
+        promptprobe_info = {
+            "id": "ses_promptprobe",
+            "projectID": "probe-project",
+            "agent": "coder",
+            "model": {"id": "glm-5.3", "providerID": "opencode-go", "variant": "max"},
+            "cost": 0,
+            "tokens": {"input": 100, "output": 50, "reasoning": 10, "cache": {"read": 0, "write": 0}},
+            "time": {
+                "created": probe_now_ms,
+                "updated": probe_now_ms,
+                "busy": probe_now_ms,
+            },
+            "title": "Probe the dashboard prompt form",
+            "location": {"directory": str(working_repo)},
         }
         probe_stats = {
             "sessions": 2,
@@ -17760,6 +17882,8 @@ class OrchestrationDashboardEndToEndTests(TestCase):
         }
         expected_authorization = "Basic " + base64.b64encode(b"opencode:probepassword").decode()
         recorded_ranges = []
+        captured_posts = []
+        created_prompt_sessions = []
 
         class _ProbeHandler(BaseHTTPRequestHandler):
             def log_message(self, format, *args):
@@ -17775,10 +17899,16 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         "data": {
                             "ses_goalprobe": {"type": "running"},
                             "ses_otherrepoprobe": {"type": "running"},
+                            **{
+                                session_id: {"type": "running"}
+                                for session_id in created_prompt_sessions
+                            },
                         }
                     }
                 elif parsed.path == "/api/session/ses_goalprobe":
                     payload = {"data": goalprobe_info}
+                elif parsed.path == "/api/session/ses_promptprobe" and created_prompt_sessions:
+                    payload = {"data": promptprobe_info}
                 elif parsed.path == "/api/session/ses_otherrepoprobe":
                     payload = {"data": otherrepo_info}
                 elif parsed.path == "/api/experimental/session/stats":
@@ -17798,6 +17928,47 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                     payload = None
                 if payload is None:
                     self._answer(404, {"_tag": "NotFoundError"})
+                else:
+                    self._answer(200, payload)
+
+            def do_POST(self):
+                if self.headers.get("Authorization") != expected_authorization:
+                    self._answer(401, {"_tag": "UnauthorizedError", "message": "Authentication required"})
+                    return
+                parsed = urlsplit(self.path)
+                length = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(length).decode()) if length else {}
+                if parsed.path == "/api/session":
+                    captured_posts.append({"endpoint": "create", "body": body})
+                    created_prompt_sessions.append("ses_promptprobe")
+                    payload = {"data": promptprobe_info}
+                elif (
+                    parsed.path == "/api/session/ses_promptprobe/prompt"
+                    and "ses_promptprobe" in created_prompt_sessions
+                ):
+                    captured_posts.append({"endpoint": "prompt", "session": "ses_promptprobe", "body": body})
+                    payload = {
+                        "data": {
+                            "id": "msg_probe_newprompt",
+                            "sessionID": "ses_promptprobe",
+                            "type": "user",
+                            "payload": {"text": body.get("text", "")},
+                        }
+                    }
+                elif parsed.path == "/api/session/ses_goalprobe/prompt":
+                    captured_posts.append({"endpoint": "prompt", "session": "ses_goalprobe", "body": body})
+                    payload = {
+                        "data": {
+                            "id": "msg_probe_runningprompt",
+                            "sessionID": "ses_goalprobe",
+                            "type": "user",
+                            "payload": {"text": body.get("text", "")},
+                        }
+                    }
+                else:
+                    payload = None
+                if payload is None:
+                    self._answer(404, {"_tag": "SessionNotFoundError"})
                 else:
                     self._answer(200, payload)
 
@@ -17831,6 +18002,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
         return SimpleNamespace(
             servicePath=service_path,
             statsRanges=recorded_ranges,
+            capturedPosts=captured_posts,
             probeNowMs=probe_now_ms,
             close=close,
         )
@@ -17844,6 +18016,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
         delete_goals_url = reverse("MMM:deleteGoals")
         create_goal_url = reverse("MMM:createGoal")
         file_save_url = reverse("MMM:saveFile")
+        send_prompt_url = reverse("MMM:sendPrompt")
         session_history_url = reverse("MMM:sessionHistory", args=["ses_dashboardprobe"])
         admin = _verified_account("paintedpillars", ADMIN_ACCOUNT_EMAIL)
 
@@ -17877,6 +18050,10 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                 self.client.post(file_save_url, {"path": "x", "content": "y"}).status_code,
                 404,
             )
+            self.assertEqual(
+                self.client.post(send_prompt_url, {"prompt": "x"}).status_code,
+                404,
+            )
             self.assertEqual(self.client.get(session_history_url).status_code, 404)
             admin_landing = self.client.get(reverse("MMM:index")).content.decode()
             self.assertNotIn(f'href="{dashboard_url}"', admin_landing)
@@ -17889,6 +18066,10 @@ class OrchestrationDashboardEndToEndTests(TestCase):
             )
             self.assertRedirects(
                 self.client.post(file_save_url, {"path": "x", "content": "y"}),
+                f"{reverse('account_login')}?next={dashboard_url}",
+            )
+            self.assertRedirects(
+                self.client.post(send_prompt_url, {"prompt": "x"}),
                 f"{reverse('account_login')}?next={dashboard_url}",
             )
             self.assertRedirects(
@@ -17941,6 +18122,10 @@ class OrchestrationDashboardEndToEndTests(TestCase):
             )
             self.assertEqual(
                 self.client.post(file_save_url, {"path": "x", "content": "y"}).status_code,
+                403,
+            )
+            self.assertEqual(
+                self.client.post(send_prompt_url, {"prompt": "x"}).status_code,
                 403,
             )
             self.assertEqual(self.client.get(session_history_url).status_code, 403)
@@ -18293,11 +18478,183 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             " that resets.",
                         )
 
+                        prompt_view = _DashboardPromptForm()
+                        prompt_view.feed(page)
+                        self.assertEqual(
+                            prompt_view.action,
+                            send_prompt_url,
+                            "The prompt form posts to the prompt-send endpoint.",
+                        )
+                        self.assertTrue(
+                            prompt_view.textareaRequired,
+                            "The prompt textarea is required, so an empty prompt cannot be"
+                            " submitted.",
+                        )
+                        self.assertEqual(
+                            prompt_view.options,
+                            [
+                                ("", "A new session"),
+                                ("ses_goalprobe", "Recolor the roadmap-done-mindmap priority pills"),
+                            ],
+                            "The prompt form offers a new session and every running session of"
+                            " the working repository — a running session of another repository"
+                            " nowhere among the choices.",
+                        )
+                        self.assertEqual(
+                            " ".join("".join(prompt_view.buttonLabel).split()),
+                            "Send prompt",
+                        )
+                        self.assertIsNone(prompt_view.savedNote)
+                        self.assertIsNone(prompt_view.errorNote)
+
+                        sent_new = self.client.post(
+                            send_prompt_url,
+                            {"prompt": "Probe: greet the dashboard from a new agent session.", "session": ""},
+                        )
+                        self.assertEqual(sent_new.status_code, 302)
+                        self.assertEqual(
+                            sent_new["Location"],
+                            dashboard_url + "?prompted=ses_promptprobe#sessions",
+                            "A prompt to a new session lands back on the operational page"
+                            " naming the session the server started for it.",
+                        )
+                        self.assertEqual(
+                            server.capturedPosts[0],
+                            {
+                                "endpoint": "create",
+                                "body": {"location": {"directory": str(working_repo)}},
+                            },
+                            "The new-session send has the server create the session in the"
+                            " working repository the dashboard reports on.",
+                        )
+                        self.assertEqual(
+                            server.capturedPosts[1],
+                            {
+                                "endpoint": "prompt",
+                                "session": "ses_promptprobe",
+                                "body": {"text": "Probe: greet the dashboard from a new agent session."},
+                            },
+                            "The new session receives the typed prompt as its text.",
+                        )
+                        sent_new_page = self.client.get(sent_new["Location"]).content.decode()
+                        sent_new_view = _DashboardPromptForm()
+                        sent_new_view.feed(sent_new_page)
+                        self.assertEqual(
+                            sent_new_view.savedNote,
+                            "Prompt sent to Probe the dashboard prompt form",
+                            "The confirmation note names the session the prompt reached.",
+                        )
+                        self.assertIsNone(sent_new_view.errorNote)
+                        sent_new_running = _DashboardRunningSessions()
+                        sent_new_running.feed(sent_new_page)
+                        self.assertIn(
+                            "Probe the dashboard prompt form",
+                            [row["title"] for row in sent_new_running.rows],
+                            "The session a prompt started shows among the running sessions,"
+                            " so the user can watch the agent work it.",
+                        )
+
+                        sent_existing = self.client.post(
+                            send_prompt_url,
+                            {
+                                "prompt": "Probe: keep recoloring the priority pills.",
+                                "session": "ses_goalprobe",
+                            },
+                        )
+                        self.assertEqual(sent_existing.status_code, 302)
+                        self.assertEqual(
+                            sent_existing["Location"],
+                            dashboard_url + "?prompted=ses_goalprobe#sessions",
+                            "A prompt to a running session lands back on the operational page"
+                            " naming the session it reached.",
+                        )
+                        self.assertEqual(
+                            len([post for post in server.capturedPosts if post["endpoint"] == "create"]),
+                            1,
+                            "Prompting a running session starts no new one.",
+                        )
+                        self.assertEqual(
+                            server.capturedPosts[-1],
+                            {
+                                "endpoint": "prompt",
+                                "session": "ses_goalprobe",
+                                "body": {"text": "Probe: keep recoloring the priority pills."},
+                            },
+                            "The running session receives the typed prompt as its text.",
+                        )
+                        sent_existing_view = _DashboardPromptForm()
+                        sent_existing_view.feed(
+                            self.client.get(sent_existing["Location"]).content.decode()
+                        )
+                        self.assertEqual(
+                            sent_existing_view.savedNote,
+                            "Prompt sent to Recolor the roadmap-done-mindmap priority pills",
+                            "The confirmation names the running session the prompt reached.",
+                        )
+                        self.assertIsNone(sent_existing_view.errorNote)
+
+                        self.assertEqual(
+                            self.client.post(
+                                send_prompt_url, {"prompt": "   ", "session": ""}
+                            ).status_code,
+                            400,
+                            "A prompt of nothing but whitespace is not sent.",
+                        )
+
+                        rejected = self.client.post(
+                            send_prompt_url,
+                            {
+                                "prompt": "Probe: a session that no longer exists.",
+                                "session": "ses_vanishedprobe",
+                            },
+                        )
+                        self.assertEqual(rejected.status_code, 302)
+                        self.assertEqual(
+                            rejected["Location"],
+                            dashboard_url + "?promptError=rejected#sessions",
+                            "A prompt the server rejects lands back on the operational page"
+                            " carrying the error state instead of the confirmation.",
+                        )
+                        rejected_view = _DashboardPromptForm()
+                        rejected_view.feed(
+                            self.client.get(rejected["Location"]).content.decode()
+                        )
+                        self.assertIsNone(rejected_view.savedNote)
+                        self.assertEqual(
+                            rejected_view.errorNote,
+                            "The OpenCode server rejected the prompt — it was not sent.",
+                            "The error note says the prompt went nowhere.",
+                        )
+
                         with mock.patch.object(
                             opencode_server,
                             "opencode_service_path",
                             return_value=Path(scratch) / "no-such-service.json",
                         ):
+                            unsent = self.client.post(
+                                send_prompt_url,
+                                {"prompt": "Probe: no server to take this.", "session": ""},
+                            )
+                            self.assertEqual(unsent.status_code, 302)
+                            self.assertEqual(
+                                unsent["Location"],
+                                dashboard_url + "?promptError=unreachable#sessions",
+                                "A prompt no server answers for lands back on the"
+                                " operational page carrying the error state instead of the"
+                                " confirmation.",
+                            )
+                            unsent_view = _DashboardPromptForm()
+                            unsent_view.feed(
+                                self.client.get(unsent["Location"]).content.decode()
+                            )
+                            self.assertIsNone(unsent_view.savedNote)
+                            self.assertEqual(
+                                unsent_view.errorNote,
+                                "The OpenCode server is unreachable — the prompt was not"
+                                " sent.",
+                                "The error note says the prompt went nowhere.",
+                            )
+
                             unreachable = self.client.get(dashboard_url)
                             self.assertEqual(unreachable.status_code, 200)
                             unreachable_page = unreachable.content.decode()

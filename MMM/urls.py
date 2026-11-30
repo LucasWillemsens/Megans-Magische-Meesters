@@ -36,6 +36,7 @@ urlpatterns = [
     path("dashboard/delete-goals/", dashboard_views.deleteGoals, name="deleteGoals"),
     path("dashboard/create-goal/", dashboard_views.createGoal, name="createGoal"),
     path("dashboard/file/", dashboard_views.saveFile, name="saveFile"),
+    path("dashboard/prompt/", dashboard_views.sendPrompt, name="sendPrompt"),
     path(
         "dashboard/session/<str:session_id>/",
         dashboard_views.sessionHistory,

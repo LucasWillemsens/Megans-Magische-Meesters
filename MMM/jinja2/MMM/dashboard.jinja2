@@ -286,6 +286,28 @@
         {% else %}
         <p class="dashboardEmpty">No sessions are running right now.</p>
         {% endif %}
+        <h3>Send a prompt</h3>
+        {% if promptedSessionName %}
+        <p class="dashboardSavedNote">Prompt sent to {{ promptedSessionName }}</p>
+        {% elif promptError == "unreachable" %}
+        <p class="dashboardErrorNote">The OpenCode server is unreachable — the prompt was not sent.</p>
+        {% elif promptError == "rejected" %}
+        <p class="dashboardErrorNote">The OpenCode server rejected the prompt — it was not sent.</p>
+        {% endif %}
+        <form method="post" class="dashboardPromptForm" action="{{ sendPromptUrl }}">
+            {{ csrf_input }}
+            <textarea name="prompt" rows="4" required placeholder="What should an agent work on?"></textarea>
+            <div class="dashboardPromptSend">
+                <label for="promptSession">Send to</label>
+                <select name="session" id="promptSession">
+                    <option value="">A new session</option>
+                    {% for session in runningSessions or [] %}
+                    <option value="{{ session.id }}">{{ session.title }}</option>
+                    {% endfor %}
+                </select>
+                <button type="submit">Send prompt</button>
+            </div>
+        </form>
         <h3>Sessions</h3>
         {% if sessions %}
         <div class="dashboardTableWrap">

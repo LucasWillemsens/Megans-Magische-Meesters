@@ -255,6 +255,17 @@ body.dashboardTabsEnabled .dashboardSection.active {
     overflow-wrap: anywhere;
 }
 
+.dashboardErrorNote {
+    margin: 0 0 0.8rem 0;
+    padding: 0.6rem 0.9rem;
+    border: 1px solid var(--dashboard-danger);
+    border-radius: 6px;
+    background: var(--dashboard-danger-soft);
+    color: var(--dashboard-danger);
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
 .dashboardItem {
     background: var(--dashboard-panel);
     border: 1px solid var(--dashboard-border);
@@ -833,7 +844,36 @@ button.dashboardBreadcrumbBlocked {
     max-width: 40rem;
 }
 
-.dashboardSteeringForm textarea {
+.dashboardPromptForm {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    max-width: 40rem;
+}
+
+.dashboardPromptSend {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.dashboardPromptSend label {
+    color: var(--dashboard-muted);
+    font-size: 0.85rem;
+}
+
+.dashboardPromptSend select {
+    padding: 0.35rem 0.5rem;
+    border: 1px solid var(--dashboard-border);
+    border-radius: 6px;
+    background: var(--dashboard-panel);
+    font: inherit;
+    font-size: 0.85rem;
+    cursor: pointer;
+}
+
+.dashboardSteeringForm textarea,
+.dashboardPromptForm textarea {
     font: inherit;
     padding: 0.5rem;
     border: 1px solid var(--dashboard-border);
@@ -843,7 +883,8 @@ button.dashboardBreadcrumbBlocked {
 .dashboardSteeringForm button,
 .dashboardCandidateForm button,
 .dashboardFileForm button,
-.dashboardMindmapNewGoalForm button {
+.dashboardMindmapNewGoalForm button,
+.dashboardPromptSend button {
     align-self: flex-start;
     padding: 0.5rem 1rem;
     border: 1px solid var(--dashboard-border);
@@ -856,7 +897,8 @@ button.dashboardBreadcrumbBlocked {
 .dashboardSteeringForm button:hover,
 .dashboardCandidateForm button:hover,
 .dashboardFileForm button:hover,
-.dashboardMindmapNewGoalForm button:hover:not(:disabled) {
+.dashboardMindmapNewGoalForm button:hover:not(:disabled),
+.dashboardPromptSend button:hover {
     background: var(--dashboard-accent);
     color: #ffffff;
 }

@@ -1,8 +1,9 @@
 """The local OpenCode server's HTTP API: the dashboard's live window into
-what runs on this machine right now and what it consumes. The server
+what runs on this machine right now and what it consumes, and its one
+write — the prompt the dashboard's user sends an agent. The server
 publishes its own url and password in the user-level state directory's
 service.json, the password travels as the Basic credential the API
-expects, and every read here is a GET — nothing writes through the API.
+expects, and every read here is a GET.
 
 The operational page shows three reads: the sessions the server reports
 running, each identified by what its own session info carries — title,
@@ -16,6 +17,15 @@ context directly: each part is None when the server did not deliver it
 — this machine holds no service.json, no server answers it, or an
 answer is not the JSON the API promises — so the dashboard renders its
 unreachable state for that part and the page keeps working.
+
+The one write is send_prompt: the prompt the dashboard's user typed,
+delivered to the running session it names or to a new session the
+server creates in the working repository. The prompt endpoint admits
+the text and schedules the session's agent loop, answering before the
+agent starts working, so the sending request never waits on the agent;
+a server that does not answer, or answers with an error, raises out
+of it and the dashboard renders its error state instead of the
+confirmation.
 """
 
 import base64
@@ -23,7 +33,7 @@ import json
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 from django.utils.timezone import localtime, now
 
@@ -61,19 +71,48 @@ def server_report():
     return report
 
 
-def _fetch_json(path, query=None):
-    """One GET the local OpenCode server answers with JSON: the service
-    discovery file names the server and its password, the password
-    travels as the Basic credential the server's API expects, and no
-    proxy can stand between this machine and its own localhost. Raises
-    OSError when no server answers within the timeout, ValueError when
-    the answer is not JSON."""
+def send_prompt(prompt_text, session_id=""):
+    """Delivers one prompt to an OpenCode agent session — the
+    dashboard's only write through the API: the running session the
+    posted id names, or a new session the server creates in the
+    working repository when the id is empty. The prompt endpoint
+    admits the text and schedules the session's agent loop, answering
+    before the agent starts working, so the sending request never
+    waits on the agent. Answers the id of the session the prompt went
+    to; raises OSError when no server answers, and surfaces every
+    non-2xx answer as the urllib HTTPError it is."""
+    if not session_id:
+        session_id = _request_json(
+            "/api/session",
+            "POST",
+            payload={"location": {"directory": str(working_repo())}},
+        )["data"]["id"]
+    _request_json(
+        f"/api/session/{quote(session_id, safe='')}/prompt",
+        "POST",
+        payload={"text": prompt_text},
+    )
+    return session_id
+
+
+def _request_json(path, method="GET", query=None, payload=None):
+    """One request the local OpenCode server answers with JSON: the
+    service discovery file names the server and its password, the
+    password travels as the Basic credential the server's API expects,
+    a payload travels as the JSON body of the request, and no proxy can
+    stand between this machine and its own localhost. Raises OSError
+    when no server answers within the timeout, ValueError when the
+    answer is not JSON."""
     service = json.loads(opencode_service_path().read_text())
     url = f"{service['url'].rstrip('/')}{path}"
     if query is not None:
         url += "?" + urlencode(query)
     credentials = base64.b64encode(f"opencode:{service['password']}".encode()).decode()
-    request = urllib.request.Request(url, headers={"Authorization": f"Basic {credentials}"})
+    data = json.dumps(payload).encode() if payload is not None else None
+    headers = {"Authorization": f"Basic {credentials}"}
+    if data is not None:
+        headers["Content-Type"] = "application/json"
+    request = urllib.request.Request(url, data=data, method=method, headers=headers)
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     with opener.open(request, timeout=SERVER_TIMEOUT_SECONDS) as response:
         return json.loads(response.read().decode())
@@ -88,11 +127,11 @@ def _running_sessions():
     repository; a running session of another directory renders nowhere,
     and an id the server reports running but names no session info for
     stays absent."""
-    running_ids = _fetch_json("/api/session/active")["data"]
+    running_ids = _request_json("/api/session/active")["data"]
     briefs = []
     for session_id in sorted(running_ids):
         try:
-            info = _fetch_json(f"/api/session/{session_id}")["data"]
+            info = _request_json(f"/api/session/{session_id}")["data"]
         except (OSError, ValueError, KeyError, TypeError):
             continue
         if (info.get("location") or {}).get("directory") != str(working_repo()):
@@ -122,9 +161,9 @@ def _token_usage():
     operational page's usage table per range."""
     periods = []
     for label, range_from, range_to in _usage_ranges():
-        stats = _fetch_json(
+        stats = _request_json(
             "/api/experimental/session/stats",
-            {"from": _epoch_ms(range_from), "to": _epoch_ms(range_to), "tools": "none"},
+            query={"from": _epoch_ms(range_from), "to": _epoch_ms(range_to), "tools": "none"},
         )["data"]
         tokens = stats["tokens"]
         periods.append(
@@ -146,7 +185,7 @@ def _usage_limits():
     full it is, whether it has limited the account, and when it resets
     — and the workspace's budgets, each how much of its spend limit is
     used and when that resets."""
-    payload = _fetch_json("/api/experimental/usage/limits")["data"]
+    payload = _request_json("/api/experimental/usage/limits")["data"]
     go = payload.get("go") or {}
     meters = []
     for label, key in USAGE_METER_KEYS:

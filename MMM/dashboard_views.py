@@ -34,8 +34,12 @@ STEERING.md — with the running sessions the machine's OpenCode
 server reports live: which sessions run right now and what each
 works on — title, agent, model, tokens consumed — each opening the
 same read-only history the session listing opens, a running session
-of another repository rendering nowhere. The session listing follows
-beneath it: the repository's
+of another repository rendering nowhere. The prompt form follows
+the running sessions: one prompt the user types, delivered to a new
+session the server starts in the working repository or to a
+running session the form names, its send never waiting on the
+agent and its confirmation naming the session it reached. The
+session listing follows beneath it: the repository's
 day-fresh sessions, newest first and concise — title, clock times,
 summary, and the read-only history each row opens — with the
 control beneath it widening the listing to every recorded session,
@@ -76,16 +80,21 @@ selected goal's own segment included, a goal without subgoals visibly
 blocked with its reason — while every save still round-trips through
 the server views below.
 
-The planned agent-loop controls (starting sessions, sending prompts
-to running agents) belong beside the save views here, reusing
-_dashboard_gate, once the loop integration exists. All shown data
-comes from dashboard_data — the repository artefacts and the
-machine's recorded sessions — and from the live OpenCode server's
-API through opencode_server, whose unreachable state never breaks
-the page.
+The agent-loop write sits beside the save views, reusing
+_dashboard_gate: sendPrompt posts one prompt to the OpenCode server
+— a new session the server starts in the working repository, or a
+running session the posted id names — and lands back on the
+operational page, the confirmation note naming the session the
+prompt reached, an unreachable or rejecting server landing the
+error state instead, so the prompt's fate is always visible. All
+shown data comes from dashboard_data — the repository artefacts and
+the machine's recorded sessions — and from the live OpenCode
+server's API through opencode_server, whose unreachable state never
+breaks the page.
 """
 
 import json
+import urllib.error
 from urllib.parse import quote
 
 from django.conf import settings
@@ -137,6 +146,18 @@ def dashboard(request):
         for candidate in file["candidates"]
     ]
     saved_path = request.GET.get("saved", "")
+    prompted_session_id = request.GET.get("prompted", "")
+    prompted_session_name = next(
+        (
+            session["title"]
+            for session in (running_sessions or []) + sessions
+            if session["id"] == prompted_session_id
+        ),
+        prompted_session_id,
+    )
+    prompt_error = request.GET.get("promptError", "")
+    if prompt_error not in ("unreachable", "rejected"):
+        prompt_error = ""
     context = {
         "mindmap": mindmap,
         "mindmapDetailsJson": _json_script_payload(goal_details),
@@ -168,6 +189,8 @@ def dashboard(request):
         "steeringContent": steering_content,
         "steeringExists": dashboard_data.steering_path().exists(),
         "savedFile": saved_path if saved_path in displayed else "",
+        "promptedSessionName": prompted_session_name,
+        "promptError": prompt_error,
         "saveSteeringUrl": reverse("MMM:saveSteering"),
         "saveCandidateOrderUrl": reverse("MMM:saveCandidateOrder"),
         "togglePlanningPriorityUrl": reverse("MMM:togglePlanningPriority"),
@@ -175,6 +198,7 @@ def dashboard(request):
         "deleteGoalsUrl": reverse("MMM:deleteGoals"),
         "createGoalUrl": reverse("MMM:createGoal"),
         "saveFileUrl": reverse("MMM:saveFile"),
+        "sendPromptUrl": reverse("MMM:sendPrompt"),
     }
     return render(request, "MMM/dashboard.jinja2", context)
 
@@ -342,6 +366,37 @@ def saveFile(request):
     except ValueError as error:
         return HttpResponseBadRequest(str(error))
     return redirect(f"{reverse('MMM:dashboard')}?saved={quote(path)}#{section}")
+
+
+def sendPrompt(request):
+    """Delivers the prompt the dashboard's user typed to an OpenCode
+    agent session — the operational page's agent-loop write — after the
+    shared gate: a new session the server starts in the working
+    repository when no session was posted, or the running session the
+    posted id names. An empty prompt is answered with the validation
+    message rather than sent. The send returns as soon as the server
+    has taken the prompt — the agent works after the request already
+    finished — and the redirect lands back on the operational page
+    carrying the sent session for the confirmation note; a server that
+    does not answer, or answers with an error, lands back carrying
+    the error state instead, so the prompt's fate is always visible."""
+    blocked = _dashboard_gate(request)
+    if blocked:
+        return blocked
+    if request.method != "POST":
+        return redirect(reverse("MMM:dashboard"))
+    prompt_text = request.POST.get("prompt", "").strip()
+    if not prompt_text:
+        return HttpResponseBadRequest("The prompt is empty.")
+    try:
+        sent_session_id = opencode_server.send_prompt(
+            prompt_text, request.POST.get("session", "")
+        )
+    except urllib.error.HTTPError:
+        return redirect(reverse("MMM:dashboard") + "?promptError=rejected#sessions")
+    except (OSError, ValueError, KeyError, TypeError):
+        return redirect(reverse("MMM:dashboard") + "?promptError=unreachable#sessions")
+    return redirect(f"{reverse('MMM:dashboard')}?prompted={quote(sent_session_id)}#sessions")
 
 
 def sessionHistory(request, session_id):
