@@ -8,6 +8,7 @@ function showSection(sectionId) {
     for (const section of sections) {
         section.classList.toggle('active', section.id === sectionId);
     }
+    document.body.classList.toggle('dashboardPlanningBoard', sectionId === 'mindmap');
 }
 
 function navigateTo(sectionId) {

@@ -1118,3 +1118,29 @@ button.dashboardBreadcrumbBlocked {
 .dashboardMessagePart.tool .dashboardPartText {
     background: var(--dashboard-nav);
 }
+
+/* touch planning fit: while the mindmap is the shown mode the page stays
+   pinned so a finger's drag is never given to page scrolling — the board
+   area and the description sidebar scroll inside the pinned page instead */
+@media (pointer: coarse) {
+    body.dashboardPlanningBoard {
+        overflow: hidden;
+    }
+
+    #mindmap {
+        max-height: calc(100dvh - 2.5rem);
+        overflow-y: auto;
+        overscroll-behavior: contain;
+    }
+
+    #mindmap .dashboardGoalDetail {
+        max-height: calc(100dvh - 3.5rem);
+    }
+}
+
+/* a touch that starts on an orderable node belongs to its drag: the
+   browser may never take it over for scrolling or zooming */
+.dashboardMindmapNode[draggable="true"] {
+    touch-action: none;
+    -webkit-touch-callout: none;
+}

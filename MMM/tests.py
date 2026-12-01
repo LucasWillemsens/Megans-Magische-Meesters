@@ -16805,6 +16805,8 @@ assert(allNodes.filter((node) => node.classList.contains('dashboardMindmapOpen')
         && nodesByPath.get('roadmap/dashboard-usability/roadmap-done-mindmap')
             .classList.contains('dashboardMindmapOpen'),
     'exactly the re-opened goal is marked open');
+assert(document.body.classes.has('dashboardPlanningBoard'),
+    'the planning view pins the page against touch scrolling while it is shown');
 
 // The selected goal links the sessions of the last week whose titles name it.
 const sessionsBlock = document.querySelector('.dashboardGoalSessions');
@@ -17206,11 +17208,15 @@ for (const mode of modeSummaries) {
         'a click on the ' + mode.querySelector('.dashboardModeTitle').textContent
             + ' summary opens ' + mode.dataset.section);
 }
+assert(!document.body.classes.has('dashboardPlanningBoard'),
+    'another mode frees the page\'s touch scrolling');
 const wipGoalButton = document.querySelector('.dashboardModeGoal');
 assert(wipGoalButton !== null, 'the planning summary lists the goals in progress');
 fireElement(wipGoalButton, 'click', { stopPropagation() {} });
 assert(activeSectionIds().join() === 'mindmap',
     'a goal in progress opens the planning mindmap');
+assert(document.body.classes.has('dashboardPlanningBoard'),
+    'the planning mindmap pins the page against touch scrolling');
 assert(detailName.textContent === wipGoalButton.textContent,
     'the goal in progress opens with its own description in the sidebar');
 assert(visiblePaths().join('|') === 'roadmap/second-area|roadmap/dashboard-usability',
@@ -17234,11 +17240,15 @@ assert(prioritiesLink !== null,
 fireElement(prioritiesLink, 'click');
 assert(activeSectionIds().join() === 'priorities',
     'the link opens the top priorities page');
+assert(!document.body.classes.has('dashboardPlanningBoard'),
+    'the top priorities page frees the page\'s touch scrolling');
 const prioritiesBack = linkInside('priorities', 'mindmap');
 assert(prioritiesBack !== null, 'the top priorities page links back to the planning page');
 fireElement(prioritiesBack, 'click');
 assert(activeSectionIds().join() === 'mindmap',
     'the back link returns to the planning page');
+assert(document.body.classes.has('dashboardPlanningBoard'),
+    'returning to the planning page pins the page against touch scrolling again');
 const rulesLink = linkInside('memory', 'rules');
 assert(rulesLink !== null, 'the improving page links the rules page');
 fireElement(rulesLink, 'click');
@@ -18453,11 +18463,24 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             " and the calendar month's statistics.",
                         )
                         requested_from_values = [range_from for range_from, _ in server.statsRanges]
+                        local_midnight = timezone.localtime().replace(
+                            hour=0, minute=0, second=0, microsecond=0
+                        )
                         self.assertEqual(
                             requested_from_values,
-                            sorted(requested_from_values, reverse=True),
-                            "Each period's range reaches back further than the one before it:"
-                            " today, then the calendar week, then the calendar month.",
+                            [
+                                int(local_midnight.timestamp() * 1000),
+                                int(
+                                    (
+                                        local_midnight
+                                        - timedelta(days=local_midnight.weekday())
+                                    ).timestamp()
+                                    * 1000
+                                ),
+                                int(local_midnight.replace(day=1).timestamp() * 1000),
+                            ],
+                            "Each period reaches back to its own calendar boundary: this"
+                            " morning's midnight, this week's Monday, the first of the month.",
                         )
                         now_ms = int(time.time() * 1000)
                         for range_from, range_to in server.statsRanges:
@@ -20834,7 +20857,12 @@ class OrchestrationDashboardEndToEndTests(TestCase):
         path that selects the goal; a cancelled or scroll-losing gesture
         posts nothing and the page's scrolling returns, and the
         improving page's candidate list shares the same touch
-        reordering, its save posting the finger's order. The new-goal
+        reordering, its save posting the finger's order. While the
+        planning view is the shown mode its body carries the
+        touch-scroll lock: the page itself cannot scroll under a
+        finger — the board area and the description sidebar scroll
+        inside the pinned page — and every other mode frees the
+        page's scrolling again. The new-goal
         form posts the drilled goal as its parent at one click, blocked
         with an explanation on a level deeper than the top one. Marking
         a roadmap goal's checkbox visibly selects it, unmarking clears
