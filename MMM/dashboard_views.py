@@ -34,11 +34,22 @@ STEERING.md — with the running sessions the machine's OpenCode
 server reports live: which sessions run right now and what each
 works on — title, agent, model, tokens consumed — each opening the
 same read-only history the session listing opens, a running session
-of another repository rendering nowhere. The prompt form follows
-the running sessions: one prompt the user types, delivered to a new
-session the server starts in the working repository or to a
-running session the form names, its send never waiting on the
-agent and its confirmation naming the session it reached. The
+of another repository rendering nowhere. The parked-questions queue
+follows them: every 'Parked question:' line of the roadmap goals'
+scratchpads and the roadmap's own ideas.md — the marker the devops
+agent leaves when a prompt is too vague to interpret, a decided one
+rewritten 'Resolved question:' — each row opening the mindmap on the
+goal that holds it and, when a day-fresh session's last message
+states the question, carrying the reply link that opens the prompt
+form with that session chosen, the queue quiet while nothing parks a
+question. The prompt form follows the queue: one prompt the user
+types, delivered to a new session the server starts in the working
+repository — under the title the form carries and the agent its
+picker names, the repository's agent definitions, when they name
+either — or to any day-fresh session the form names, a running one
+or an idle one the server resumes with the prompt, its send never
+waiting on the agent and its confirmation naming the session it
+reached. The
 session listing follows beneath it: the repository's
 day-fresh sessions, newest first and concise — title, clock times,
 summary, and the read-only history each row opens — with the
@@ -88,10 +99,12 @@ the server views below.
 
 The agent-loop write sits beside the save views, reusing
 _dashboard_gate: sendPrompt posts one prompt to the OpenCode server
-— a new session the server starts in the working repository, or a
-running session the posted id names — and lands back on the
-operational page, the confirmation note naming the session the
-prompt reached, an unreachable or rejecting server landing the
+— a new session the server starts in the working repository, under
+the posted agent and title when the form carried them, or the
+day-fresh session the posted id names, which the server resumes
+when it ended its turn idle — and lands back on the operational
+page, the confirmation note naming the session the prompt reached,
+an unreachable or rejecting server landing the
 error state instead, so the prompt's fate is always visible. All
 shown data comes from dashboard_data — the repository artefacts and
 the machine's recorded sessions — and from the live OpenCode
@@ -140,6 +153,13 @@ def dashboard(request):
     for detail in goal_details.values():
         for session in detail["sessions"]:
             session["url"] = reverse("MMM:sessionHistory", args=[session["id"]])
+    parked_questions = dashboard_data.parked_questions()
+    for question in parked_questions:
+        question["replyUrl"] = (
+            reverse("MMM:dashboard") + "?reply=" + quote(question["sessionId"]) + "#sessions"
+            if question["sessionId"]
+            else ""
+        )
     done_items = dashboard_data.done_items()
     for item in done_items:
         for session in item["sessions"]:
@@ -181,6 +201,8 @@ def dashboard(request):
         "sessions": sessions,
         "overviewSessions": sessions[:OVERVIEW_SESSIONS],
         "runningSessions": running_sessions,
+        "parkedQuestions": parked_questions,
+        "replySessionId": request.GET.get("reply", ""),
         "tokenUsage": server_report["tokenUsage"],
         "usageLimits": server_report["usageLimits"],
         "sessionsShowAll": show_all_sessions,
@@ -398,15 +420,18 @@ def saveFile(request):
 def sendPrompt(request):
     """Delivers the prompt the dashboard's user typed to an OpenCode
     agent session — the operational page's agent-loop write — after the
-    shared gate: a new session the server starts in the working
-    repository when no session was posted, or the running session the
-    posted id names. An empty prompt is answered with the validation
-    message rather than sent. The send returns as soon as the server
-    has taken the prompt — the agent works after the request already
-    finished — and the redirect lands back on the operational page
-    carrying the sent session for the confirmation note; a server that
-    does not answer, or answers with an error, lands back carrying
-    the error state instead, so the prompt's fate is always visible."""
+    shared gate: the day-fresh session the posted id names, a running
+    one or an idle one the server resumes with the prompt, or a new
+    session the server creates in the working repository when no
+    session was posted, running the posted agent under the posted
+    title, both of which the create leaves out when the form carries
+    neither. An empty prompt is answered with the validation message
+    rather than sent. The send returns as soon as the server has taken
+    the prompt — the agent works after the request already finished —
+    and the redirect lands back on the operational page carrying the
+    sent session for the confirmation note; a server that does not
+    answer, or answers with an error, lands back carrying the error
+    state instead, so the prompt's fate is always visible."""
     blocked = _dashboard_gate(request)
     if blocked:
         return blocked
@@ -417,7 +442,10 @@ def sendPrompt(request):
         return HttpResponseBadRequest("The prompt is empty.")
     try:
         sent_session_id = opencode_server.send_prompt(
-            prompt_text, request.POST.get("session", "")
+            prompt_text,
+            request.POST.get("session", ""),
+            request.POST.get("agent", "").strip(),
+            request.POST.get("title", "").strip(),
         )
     except urllib.error.HTTPError:
         return redirect(reverse("MMM:dashboard") + "?promptError=rejected#sessions")

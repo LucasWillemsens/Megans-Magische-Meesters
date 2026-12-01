@@ -1,12 +1,15 @@
-Provide the agent-loop dashboard on the test environment, surfacing PR status, decisions, problems, and concise agent-health signals from existing artefacts and integrations.
+Provide the agent-loop dashboard on production with GitHub integration linking to live test environments, surfacing PR status, decisions, problems, and concise agent-health signals from existing artefacts and integrations.
 
 Implementation:
-1. Add a dashboard route/view/template to the Django app, reusing `mysite/settings.py` and existing Jinja2 conventions; restrict access to the intended user and do not expose credentials.
+1. Add a route/view/template to the Django app production dashboard on both monitoring, improving and planning, reusing `mysite/settings.py` and existing Jinja2 conventions; restrict access to the intended user and do not expose credentials.
 2. Read latest decisions from PR descriptions/commits; list open PRs and their environment links; surface open problems from evidenced rule candidates, failing environments, and reopened review comments.
 3. Show concise current/trend measures: merge rate, rework per PR, failing-test rate, time per goal, and quota used. Use the read-only integration data produced by `integrations`.
 4. Link to the opencode go console and GitHub; show when review availability can be derived once Calendar integration exists. Do not create a separate preference/insights file.
+5. Extend the operational page's prompt form so a remote prompt lands well and can be answered from the dashboard: a picker naming the agent a new session runs and a title the session carries — the server's session-create accepts both — and a send-to list covering the day-fresh sessions, not only the running ones, so an idle session that ended its turn with a question resumes with the reply sent to it. Add a parked-questions queue listing every open `Parked question:` line from the goals' scratchpads and `roadmap/ideas.md` — the marker the devops agent uses when a prompt is too vague to interpret — each entry linked to the session that parked it so a reply from the queue resumes that session; a resolved line is rewritten `Resolved question: <decision>` so it stops matching the queue.
 
 Acceptance criteria:
-- [ ] Dashboard displays latest decisions, evidenced open problems, open PRs and environment links, plus the five specified health measures and trends.
+- [ ] Dashboard displays latest decisions, evidenced open problems, open PRs and environment links
 - [ ] Dashboard links to GitHub and the opencode go console and uses existing PR/memory artefacts rather than a new user-preferences file.
 - [ ] Unauthenticated or unauthorized requests cannot access dashboard data; secrets are not rendered.
+- [ ] A prompt sent from the dashboard starts a session running the chosen agent under the given title, and the send-to list offers the day-fresh idle sessions, resuming the session it names.
+- [ ] The parked-questions queue lists every open `Parked question:` from the goals' scratchpads and roadmap/ideas.md, and a reply from the queue resumes the session that parked it.

@@ -286,6 +286,25 @@
         {% else %}
         <p class="dashboardEmpty">No sessions are running right now.</p>
         {% endif %}
+        <h3>Parked questions</h3>
+        {% if parkedQuestions %}
+        <ul class="dashboardParkedQuestions">
+            {% for question in parkedQuestions %}
+            <li class="dashboardParkedQuestion">
+                {% if question.goalPath %}
+                <button type="button" class="dashboardModeGoal dashboardParkedGoal" data-goal-path="{{ question.goalPath }}" title="Show {{ question.goalName }} in the mindmap">{{ question.goalName }}</button>
+                {% endif %}
+                <p class="dashboardTreePath">{{ question.path }}</p>
+                <pre class="dashboardParkedQuestionText">{{ question.text }}</pre>
+                {% if question.replyUrl %}
+                <a class="dashboardParkedReply" href="{{ question.replyUrl }}">Reply to {{ question.sessionTitle }} — it resumes that session</a>
+                {% endif %}
+            </li>
+            {% endfor %}
+        </ul>
+        {% else %}
+        <p class="dashboardEmpty">No questions are parked right now.</p>
+        {% endif %}
         <h3>Send a prompt</h3>
         {% if promptedSessionName %}
         <p class="dashboardSavedNote">Prompt sent to {{ promptedSessionName }}</p>
@@ -301,10 +320,19 @@
                 <label for="promptSession">Send to</label>
                 <select name="session" id="promptSession">
                     <option value="">A new session</option>
-                    {% for session in runningSessions or [] %}
-                    <option value="{{ session.id }}">{{ session.title }}</option>
+                    {% for session in sessions %}
+                    <option value="{{ session.id }}"{% if session.id == replySessionId %} selected{% endif %}>{{ session.title }}</option>
                     {% endfor %}
                 </select>
+                <label for="promptAgent">Agent</label>
+                <select name="agent" id="promptAgent">
+                    <option value="">The default agent</option>
+                    {% for agent in agents %}
+                    <option value="{{ agent.name }}">{{ agent.name }}</option>
+                    {% endfor %}
+                </select>
+                <label for="promptTitle">Title</label>
+                <input type="text" name="title" id="promptTitle" placeholder="A title for the new session">
                 <button type="submit">Send prompt</button>
             </div>
         </form>

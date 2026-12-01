@@ -20,7 +20,12 @@ in progress from the mindmap
 the page already builds (wip_goals), each with its top subgoals in
 their priority order, and the newest entry of the recently written
 scratchpad and lessons files, the files ordered by their own recency
-(recent_memory_entries).
+(recent_memory_entries). The operational page's parked-questions
+queue reads the same ladder: every 'Parked question:' line of the
+roadmap goals' scratchpads and the roadmap's own ideas.md — a decided
+one rewritten 'Resolved question:' — each linking to the goal that
+holds it and to the day-fresh session whose last message states it
+(parked_questions).
 
 Every read and every write resolve against the working repository that
 settings.WORKING_REPO names, so a deployment can report on the canonical
@@ -79,6 +84,8 @@ OVERVIEW_MEMORY_ENTRIES = 6
 MEMORY_ENTRY_CHARS = 200
 
 MEMORY_ENTRY_FILES = ("scratchpad.md", "lessons.md")
+
+PARKED_QUESTION_MARKER = re.compile(r"(?:#{1,6}\s*|[-*]\s*)?parked question:", re.IGNORECASE)
 
 PROJECT_SOURCES = ("roadmap", "done")
 
@@ -493,6 +500,69 @@ def recent_memory_entries(limit=OVERVIEW_MEMORY_ENTRIES):
     ]
 
 
+def parked_questions(max_age_hours=SESSION_LISTING_HOURS):
+    """The parked agent questions the operational page's queue lists:
+    every line a roadmap goal's scratchpad — or the roadmap's own
+    ideas.md, where a prompt that names no goal context parks — opens
+    with the 'Parked question:' marker, the line the devops agent
+    leaves when a prompt is too vague to interpret, each verbatim and
+    bounded with the repository-relative path of the file and the goal
+    that holds it, so every row links to the goal the question
+    belongs to and an ideas row links none. A question once decided
+    is rewritten 'Resolved question:' and stops matching, and the
+    files order themselves by their own recency, newest first, each
+    one's parked lines in the file's own order. Every parked line also
+    carries the day-fresh session whose last message states its
+    question — the session that parked it, because the parking agent
+    ends its turn on the question — identified and titled, so a reply
+    sent to that session resumes it; a machine with no session storage
+    or a question no day-fresh session states carries no session."""
+    repo = working_repo()
+    roadmap_root = repo / "roadmap"
+    ideas_file = roadmap_root / "ideas.md"
+    question_files = []
+    if roadmap_root.is_dir():
+        question_files.extend(sorted(roadmap_root.rglob("scratchpad.md")))
+        if ideas_file.is_file():
+            question_files.append(ideas_file)
+    with _session_db() as connection:
+        if connection is None:
+            question_sessions = []
+        else:
+            question_sessions = _sessions_stating_questions(
+                connection, _session_age_cutoff_ms(max_age_hours)
+            )
+    questions = []
+    for path in question_files:
+        for line in _parked_question_lines(path.read_text()):
+            question_text = _stated_question_text(line)
+            stating_session = next(
+                (
+                    session
+                    for session in question_sessions
+                    if question_text and question_text in session["lastMessageText"]
+                ),
+                None,
+            )
+            goal_path = None if path == ideas_file else path.parent.relative_to(repo).as_posix()
+            questions.append(
+                (
+                    path.stat().st_mtime,
+                    len(questions),
+                    {
+                        "text": _bounded_text(line, MEMORY_ENTRY_CHARS),
+                        "path": path.relative_to(repo).as_posix(),
+                        "goalPath": goal_path,
+                        "goalName": goal_path.rsplit("/", 1)[-1] if goal_path else "",
+                        "sessionId": stating_session["id"] if stating_session else "",
+                        "sessionTitle": stating_session["title"] if stating_session else "",
+                    },
+                )
+            )
+    questions.sort(key=lambda question: (-question[0], question[1]))
+    return [question for _, _, question in questions]
+
+
 def done_items():
     """The delivered root goals the improving mode's memory view lists:
     every level-1 directory beneath done/ that carries a description.txt,
@@ -809,6 +879,37 @@ def _newest_memory_section(content):
     if section_start is None:
         return None
     return "".join(lines[section_start:]).replace("## ", "", 1)
+
+
+def _parked_question_lines(content):
+    """The lines of one memory file that park a question — each a line
+    that opens with the 'Parked question:' marker, its heading or list
+    marker aside — in the file's own order, verbatim; a question once
+    decided is rewritten 'Resolved question:' and matches nothing."""
+    return [
+        line
+        for line in content.splitlines()
+        if PARKED_QUESTION_MARKER.match(line.strip()) is not None
+    ]
+
+
+def _stated_question_text(line):
+    """The question one parked-question line states — the line's own
+    text after its marker, whitespace collapsed and case folded, the
+    form the parking session's last message ends with, so the queue
+    can find that session whatever casing either statement carries."""
+    stripped = line.strip()
+    match = PARKED_QUESTION_MARKER.match(stripped)
+    if match is None:
+        return ""
+    return _collapsed_text(stripped[match.end():]).casefold()
+
+
+def _collapsed_text(text):
+    """One text with every run of whitespace collapsed to a single
+    space, so two statements of the same question match regardless of
+    how either file kept its line breaks."""
+    return " ".join(text.split())
 
 
 def _sessions_annotation(content):
@@ -1423,6 +1524,49 @@ def _recorded_sessions_by_id(connection, session_ids):
         }
         for session_id, title, updated_ms in rows
     }
+
+
+def _sessions_stating_questions(connection, cutoff_ms):
+    """The working repository's sessions updated after the cutoff epoch,
+    newest first, each with its title and the case-folded text of its
+    final message — the message the agent that parked a question ends
+    its turn on, so a parked question finds the session that states it
+    and a reply sent to that session resumes it. A session whose final
+    message carries no text states nothing."""
+    briefs = _session_briefs(connection, cutoff_ms)
+    if not briefs:
+        return []
+    age_filter, age_parameters = _session_age_filter(cutoff_ms)
+    message_rows = connection.execute(
+        f"""
+        SELECT sid, data FROM (
+            SELECT m.session_id AS sid, m.data AS data,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY m.session_id ORDER BY m.seq DESC
+                   ) AS rn
+            FROM session_message AS m
+            WHERE m.session_id IN (SELECT id FROM session_v2 WHERE directory = ?{age_filter})
+        )
+        WHERE rn = 1
+        """,
+        (str(working_repo()), *age_parameters),
+    ).fetchall()
+    last_message_texts = {}
+    for session_id, data in message_rows:
+        payload = json.loads(data)
+        text_pieces = [payload.get("text") or ""]
+        for part in payload.get("content") or []:
+            if isinstance(part, dict):
+                text_pieces.append(part.get("text") or "")
+        last_message_texts[session_id] = _collapsed_text("\n".join(text_pieces)).casefold()
+    return [
+        {
+            "id": brief["id"],
+            "title": brief["title"],
+            "lastMessageText": last_message_texts.get(brief["id"], ""),
+        }
+        for brief in briefs
+    ]
 
 
 def _clock_time(moment):

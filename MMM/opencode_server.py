@@ -19,13 +19,14 @@ answer is not the JSON the API promises — so the dashboard renders its
 unreachable state for that part and the page keeps working.
 
 The one write is send_prompt: the prompt the dashboard's user typed,
-delivered to the running session it names or to a new session the
-server creates in the working repository. The prompt endpoint admits
-the text and schedules the session's agent loop, answering before the
-agent starts working, so the sending request never waits on the agent;
-a server that does not answer, or answers with an error, raises out
-of it and the dashboard renders its error state instead of the
-confirmation.
+delivered to the session it names — a running one, or an idle one the
+server resumes with the prompt — or to a new session the server
+creates in the working repository, running the agent and carrying the
+title the caller chose. The prompt endpoint admits the text and
+schedules the session's agent loop, answering before the agent starts
+working, so the sending request never waits on the agent; a server
+that does not answer, or answers with an error, raises out of it and
+the dashboard renders its error state instead of the confirmation.
 """
 
 import base64
@@ -71,22 +72,26 @@ def server_report():
     return report
 
 
-def send_prompt(prompt_text, session_id=""):
+def send_prompt(prompt_text, session_id="", agent="", title=""):
     """Delivers one prompt to an OpenCode agent session — the
-    dashboard's only write through the API: the running session the
-    posted id names, or a new session the server creates in the
-    working repository when the id is empty. The prompt endpoint
-    admits the text and schedules the session's agent loop, answering
-    before the agent starts working, so the sending request never
-    waits on the agent. Answers the id of the session the prompt went
-    to; raises OSError when no server answers, and surfaces every
+    dashboard's only write through the API: the session the posted id
+    names — a running one, or an idle one the server resumes with the
+    prompt — or a new session the server creates in the working
+    repository when the id is empty, the posted agent running it and
+    the posted title naming it, each omitted from the session the
+    server creates when the caller carries neither. The prompt
+    endpoint admits the text and schedules the session's agent loop,
+    answering before the agent starts working, so the sending request
+    never waits on the agent. Answers the id of the session the prompt
+    went to; raises OSError when no server answers, and surfaces every
     non-2xx answer as the urllib HTTPError it is."""
     if not session_id:
-        session_id = _request_json(
-            "/api/session",
-            "POST",
-            payload={"location": {"directory": str(working_repo())}},
-        )["data"]["id"]
+        payload = {"location": {"directory": str(working_repo())}}
+        if agent:
+            payload["agent"] = agent
+        if title:
+            payload["title"] = title
+        session_id = _request_json("/api/session", "POST", payload=payload)["data"]["id"]
     _request_json(
         f"/api/session/{quote(session_id, safe='')}/prompt",
         "POST",

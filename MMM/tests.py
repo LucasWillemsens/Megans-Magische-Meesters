@@ -15779,9 +15779,11 @@ class _DashboardPromptForm(HTMLParser):
     """Walks the rendered dashboard's sessions section and records the
     prompt block: the confirmation note the last send left, the error
     note a failed send left, and the form itself — the prompt textarea
-    with its required mark, the endpoint it posts to, the session
-    choices it offers with the running session each names, and its
-    submit button — so the agent-loop write is asserted as rendered
+    with its required mark, the endpoint it posts to, the send-to
+    choices it offers with the day-fresh session each names, the agent
+    choices its picker offers with the default each surrounds them,
+    the optional title field with the hint it carries, and its submit
+    button — so the agent-loop write is asserted as rendered
     structure."""
 
     def __init__(self):
@@ -15791,12 +15793,17 @@ class _DashboardPromptForm(HTMLParser):
         self.action = None
         self.textareaRequired = False
         self.options = []
+        self.selectedSession = None
+        self.agentOptions = []
+        self.titlePlaceholder = None
+        self.titleRequired = False
         self.buttonLabel = []
         self._section = None
         self._in_block = False
         self._heading_chars = None
         self._saved_chars = None
         self._error_chars = None
+        self._select_name = None
         self._option_value = None
         self._option_chars = None
         self._button_chars = None
@@ -15822,11 +15829,17 @@ class _DashboardPromptForm(HTMLParser):
             self.action = attributes.get('action')
         elif tag == 'textarea' and attributes.get('name') == 'prompt':
             self.textareaRequired = 'required' in attributes
-        elif tag == 'select' and attributes.get('name') == 'session':
+        elif tag == 'select' and attributes.get('name') in ('session', 'agent'):
+            self._select_name = attributes.get('name')
             self._option_value = ''
         elif tag == 'option' and self._option_value is not None:
             self._option_value = attributes.get('value')
+            if 'selected' in attributes and self._select_name == 'session':
+                self.selectedSession = self._option_value
             self._option_chars = []
+        elif tag == 'input' and attributes.get('name') == 'title':
+            self.titlePlaceholder = attributes.get('placeholder')
+            self.titleRequired = 'required' in attributes
         elif tag == 'button' and attributes.get('type') == 'submit':
             self._button_chars = []
 
@@ -15847,12 +15860,14 @@ class _DashboardPromptForm(HTMLParser):
             self._in_block = ''.join(self._heading_chars).strip() == 'Send a prompt'
             self._heading_chars = None
         elif tag == 'option' and self._option_chars is not None:
-            self.options.append(
-                (self._option_value, ' '.join(''.join(self._option_chars).split()))
+            option = (self._option_value, ' '.join(''.join(self._option_chars).split()))
+            (self.options if self._select_name == 'session' else self.agentOptions).append(
+                option
             )
             self._option_chars = None
         elif tag == 'select' and self._option_value is not None:
             self._option_value = None
+            self._select_name = None
         elif tag == 'button' and self._button_chars is not None:
             self.buttonLabel = self._button_chars
             self._button_chars = None
@@ -15862,6 +15877,104 @@ class _DashboardPromptForm(HTMLParser):
         elif tag == 'p' and self._error_chars is not None:
             self.errorNote = ' '.join(''.join(self._error_chars).split())
             self._error_chars = None
+        elif tag == 'section':
+            self._section = None
+
+
+class _DashboardParkedQuestions(HTMLParser):
+    """Walks the rendered dashboard's sessions section and records the
+    parked-questions queue: one row per 'Parked question:' line — the
+    goal's name with the mindmap path its button opens, absent for an
+    ideas.md row, the file's repository path, the question text it
+    parks, and the reply link that opens the prompt form on the
+    session whose last message states the question, absent when no
+    day-fresh session states it — in queue order, with the quiet note
+    that renders while no question is parked, so the queue is
+    asserted as rendered structure."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.rows = []
+        self.note = None
+        self._section = None
+        self._in_block = False
+        self._heading_chars = None
+        self._row = None
+        self._goal_chars = None
+        self._path_chars = None
+        self._text_chars = None
+        self._reply_chars = None
+        self._note_chars = None
+
+    def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        classes = (attributes.get('class') or '').split()
+        if tag == 'section':
+            self._section = attributes.get('id')
+            return
+        if self._section != 'sessions':
+            return
+        if tag == 'h3':
+            self._heading_chars = []
+            return
+        if self._heading_chars is not None or not self._in_block:
+            return
+        if tag == 'li' and 'dashboardParkedQuestion' in classes:
+            self._row = {
+                'goal': None,
+                'goalPath': None,
+                'path': None,
+                'text': None,
+                'replyHref': None,
+                'replyLabel': None,
+            }
+            self.rows.append(self._row)
+        elif tag == 'button' and self._row is not None and 'dashboardParkedGoal' in classes:
+            self._row['goalPath'] = attributes.get('data-goal-path')
+            self._goal_chars = []
+        elif tag == 'p' and self._row is not None and 'dashboardTreePath' in classes:
+            self._path_chars = []
+        elif tag == 'pre' and self._row is not None and 'dashboardParkedQuestionText' in classes:
+            self._text_chars = []
+        elif tag == 'a' and self._row is not None and 'dashboardParkedReply' in classes:
+            self._row['replyHref'] = attributes.get('href')
+            self._reply_chars = []
+        elif tag == 'p' and 'dashboardEmpty' in classes:
+            self._note_chars = []
+
+    def handle_data(self, data):
+        if self._heading_chars is not None:
+            self._heading_chars.append(data)
+        elif self._goal_chars is not None:
+            self._goal_chars.append(data)
+        elif self._path_chars is not None:
+            self._path_chars.append(data)
+        elif self._text_chars is not None:
+            self._text_chars.append(data)
+        elif self._reply_chars is not None:
+            self._reply_chars.append(data)
+        if self._note_chars is not None:
+            self._note_chars.append(data)
+
+    def handle_endtag(self, tag):
+        if tag == 'h3' and self._heading_chars is not None:
+            self._in_block = ''.join(self._heading_chars).strip() == 'Parked questions'
+            self._heading_chars = None
+        elif tag == 'button' and self._goal_chars is not None:
+            self._row['goal'] = ''.join(self._goal_chars)
+            self._goal_chars = None
+        elif tag == 'p' and self._path_chars is not None:
+            self._row['path'] = ''.join(self._path_chars)
+            self._path_chars = None
+        elif tag == 'pre' and self._text_chars is not None:
+            self._row['text'] = ''.join(self._text_chars)
+            self._text_chars = None
+        elif tag == 'a' and self._reply_chars is not None:
+            self._row['replyLabel'] = ' '.join(''.join(self._reply_chars).split())
+            self._reply_chars = None
+        elif tag == 'p' and self._note_chars is not None:
+            self.note = ' '.join(''.join(self._note_chars).split())
+            self._note_chars = None
         elif tag == 'section':
             self._section = None
 
@@ -17375,18 +17488,33 @@ class OrchestrationDashboardEndToEndTests(TestCase):
     rejected without deleting anything.
 
     The operational page combines the steering edit at its top with
-    the machine's running sessions and the session listing: the
+    the machine's running sessions, the parked-questions queue, the
+    prompt form, and the session listing: the
     steering form's save edits
     that repository's STEERING.md and lands back on the page; the
     running sessions are the live OpenCode server's report of which
     sessions run right now and what each works on — title, agent,
     model, and the tokens consumed, each opening the same read-only
     history the listing opens, a running session of another
-    repository rendering nowhere; the prompt form follows them,
-    offering a new session and every running one as its target: a
-    prompt to a new session has the server create it in the working
-    repository and deliver the typed text, a prompt to a running one
-    delivers the text without creating anything, both landing back
+    repository rendering nowhere; the parked-questions queue follows
+    them, listing every open 'Parked question:' line of the roadmap
+    goals' scratchpads and the roadmap's own ideas.md — the marker
+    the devops agent leaves when a prompt is too vague to interpret,
+    a decided one rewritten 'Resolved question:' and gone — the most
+    recently written file first, each row opening the mindmap on the
+    goal that holds it, an ideas row linking none, and, when a
+    day-fresh session's last message states the question, carrying
+    the reply link that opens the prompt form with that session
+    chosen; no parked question leaves the queue quiet; the prompt
+    form follows the queue, offering a new session and every
+    day-fresh one as its target, an idle one resuming with the
+    prompt: a prompt to a new session has the server create it in
+    the working repository — under the title the form carries and
+    the agent its picker names, the repository's agent definitions,
+    both of which the create leaves out when the form carries
+    neither — and deliver the typed text, a prompt to a named
+    session delivers the text without creating anything, both
+    landing back
     on the page with the confirmation naming the session the prompt
     reached and the new session joining the running ones — and the
     listing beneath carries
@@ -17548,7 +17676,13 @@ class OrchestrationDashboardEndToEndTests(TestCase):
         sessions beside an id this machine never recorded, and two
         naming no sessions whose files the fixture dates apart —
         standing in for the canonical working repository a production
-        deployment reports on."""
+        deployment reports on. Its scratchpads park the questions the
+        operational page's queue lists under the 'Parked question:'
+        marker: one goal's thread parks beside a resolved line the
+        queue leaves out, another parks the question the
+        message-filled session's last message states — the row the
+        reply link belongs to — and a delivered goal's scratchpad
+        parks one the queue never reaches."""
         (repo_root / "roadmap" / "dashboard-usability").mkdir(parents=True)
         (repo_root / "roadmap" / "description.txt").write_text(
             "Probe: the roadmap's own area listing, drag-ordered from the top level.\n\n"
@@ -17584,7 +17718,10 @@ class OrchestrationDashboardEndToEndTests(TestCase):
             "Probe: leaf of the second area."
         )
         (repo_root / "roadmap" / "second-area" / "second-leaf" / "scratchpad.md").write_text(
-            "Probe: scratchpad of a goal no done root carries."
+            "Probe: scratchpad of a goal no done root carries.\n\n"
+            "## 2026-11-26 — Probe parked question thread\n"
+            "- Parked question: should the second leaf fold its probe"
+            " into the area?\n"
         )
         (repo_root / "roadmap" / "second-area" / "another-leaf").mkdir()
         (repo_root / "roadmap" / "second-area" / "another-leaf" / "description.txt").write_text(
@@ -17604,6 +17741,11 @@ class OrchestrationDashboardEndToEndTests(TestCase):
         (repo_root / "done" / "dashboard-usability" / "agent-session-history").mkdir()
         (repo_root / "done" / "dashboard-usability" / "agent-session-history" / "description.txt").write_text(
             "Probe: delivered session history."
+        )
+        (repo_root / "done" / "dashboard-usability" / "agent-session-history" / "scratchpad.md").write_text(
+            "## 2026-11-21 — Probe delivered parked thread\n"
+            "- Parked question: does the delivered history keep its"
+            " probe sessions?\n"
         )
         (repo_root / "done" / "unrelated-done-area" / "stray-delivered").mkdir(parents=True)
         (
@@ -17634,8 +17776,22 @@ class OrchestrationDashboardEndToEndTests(TestCase):
         for unattributed_file, file_time in unattributed_file_times.items():
             os.utime(unattributed_file, (file_time, file_time))
         (repo_root / "roadmap" / "dashboard-usability" / "unified-project-tree" / "scratchpad.md").write_text(
-            "Probe: scratchpad of the planned goal."
+            "Probe: scratchpad of the planned goal.\n\n"
+            "## 2026-11-27 — Probe earlier parked thread\n"
+            "- Parked question: should the earlier probe thread keep"
+            " its probe shape?\n"
+            "- Resolved question: the earlier probe thread keeps its probe shape.\n\n"
+            "## 2026-11-28 — Probe planned-goal thread\n"
+            "- Parked question: which probe colour should the planned"
+            " goal's pills carry?\n"
         )
+        parked_file_times = {
+            repo_root / "roadmap" / "second-area" / "second-leaf" / "scratchpad.md": time.time() - 1 * 3600,
+            repo_root / "roadmap" / "dashboard-usability" / "unified-project-tree" / "scratchpad.md": time.time() - 2 * 3600,
+            repo_root / "done" / "dashboard-usability" / "agent-session-history" / "scratchpad.md": time.time() - 30 * 3600,
+        }
+        for parked_file, file_time in parked_file_times.items():
+            os.utime(parked_file, (file_time, file_time))
         (repo_root / "roadmap" / "dashboard-usability" / "lessons.md").write_text(
             "Probe: lesson distilled from the dashboard usability goals.\n\n"
             "## 2026-11-28 — Probe groundwork lesson\n"
@@ -17687,7 +17843,10 @@ class OrchestrationDashboardEndToEndTests(TestCase):
     def _fake_opencode_db(self, db_path, directory):
         """A copy of the storage shape the dashboard reads from OpenCode's
         local database, holding for the given working repository one
-        message-filled session, one recent session whose title names a
+        message-filled session — whose final message ends on the
+        question a roadmap scratchpad parks, so the parked-questions
+        queue finds the session to reply to — one recent session whose
+        title names a
         mindmap goal, one session with no messages, one session older
         than the listing's day but inside the goal links' week, and one
         older than that week — every age counted from the moment the
@@ -17812,6 +17971,18 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                     }
                 )),
                 ("msg_probe_idle", "ses_dashboardprobe", "idle", 6, json.dumps({"outcome": "succeeded"})),
+                ("msg_probe_parked", "ses_dashboardprobe", "assistant", 7, json.dumps(
+                    {
+                        "agent": "coder",
+                        "content": [
+                            {
+                                "type": "text",
+                                "text": "The zoom fix holds. Which probe colour should the"
+                                        " planned goal's pills carry?",
+                            }
+                        ],
+                    }
+                )),
                 ("msg_goal_user", "ses_goalprobe", "user", 1, json.dumps(
                     {"text": "Recolor the priority pills so the first goal stands out."}
                 )),
@@ -17857,13 +18028,16 @@ class OrchestrationDashboardEndToEndTests(TestCase):
         statistics for every range the dashboard asks for, and the
         signed-in workspace's usage limits. It also takes the
         dashboard's write: a session the prompt form creates in the
-        working repository starts reporting itself as running, its
-        prompt is admitted, and every prompt to an id it never created
-        or no longer holds is rejected. It answers only the Basic
-        credentials the real server expects, records the ranges the
-        statistics requests carried and the session creates and prompts
-        the dashboard sent, and writes the service discovery file the
-        dashboard reads the server's url and password from."""
+        working repository starts reporting itself as running under the
+        agent and title the create carried, its prompt is admitted, a
+        prompt to the day-fresh idle session the picker offers is
+        admitted too — the server resuming it — and every prompt to an
+        id it never created or no longer holds is rejected. It answers
+        only the Basic credentials the real server expects, records
+        the ranges the statistics requests carried and the session
+        creates and prompts the dashboard sent, and writes the service
+        discovery file the dashboard reads the server's url and
+        password from."""
         probe_now_ms = int(time.time() * 1000)
         hour_ms = 60 * 60 * 1000
         day_ms = 24 * hour_ms
@@ -17957,6 +18131,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
         recorded_ranges = []
         captured_posts = []
         created_prompt_sessions = []
+        created_session_infos = []
 
         class _ProbeHandler(BaseHTTPRequestHandler):
             def log_message(self, format, *args):
@@ -17980,8 +18155,8 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                     }
                 elif parsed.path == "/api/session/ses_goalprobe":
                     payload = {"data": goalprobe_info}
-                elif parsed.path == "/api/session/ses_promptprobe" and created_prompt_sessions:
-                    payload = {"data": promptprobe_info}
+                elif parsed.path == "/api/session/ses_promptprobe" and created_session_infos:
+                    payload = {"data": created_session_infos[-1]}
                 elif parsed.path == "/api/session/ses_otherrepoprobe":
                     payload = {"data": otherrepo_info}
                 elif parsed.path == "/api/experimental/session/stats":
@@ -18014,7 +18189,11 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                 if parsed.path == "/api/session":
                     captured_posts.append({"endpoint": "create", "body": body})
                     created_prompt_sessions.append("ses_promptprobe")
-                    payload = {"data": promptprobe_info}
+                    created_info = dict(promptprobe_info)
+                    created_info["agent"] = body.get("agent") or promptprobe_info["agent"]
+                    created_info["title"] = body.get("title") or promptprobe_info["title"]
+                    created_session_infos.append(created_info)
+                    payload = {"data": created_info}
                 elif (
                     parsed.path == "/api/session/ses_promptprobe/prompt"
                     and "ses_promptprobe" in created_prompt_sessions
@@ -18034,6 +18213,18 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         "data": {
                             "id": "msg_probe_runningprompt",
                             "sessionID": "ses_goalprobe",
+                            "type": "user",
+                            "payload": {"text": body.get("text", "")},
+                        }
+                    }
+                elif parsed.path == "/api/session/ses_dashboardprobe/prompt":
+                    captured_posts.append(
+                        {"endpoint": "prompt", "session": "ses_dashboardprobe", "body": body}
+                    )
+                    payload = {
+                        "data": {
+                            "id": "msg_probe_idleprompt",
+                            "sessionID": "ses_dashboardprobe",
                             "type": "user",
                             "payload": {"text": body.get("text", "")},
                         }
@@ -18456,6 +18647,50 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             " history the listing opens — while a running session of another"
                             " repository renders nowhere.",
                         )
+                        parked_view = _DashboardParkedQuestions()
+                        parked_view.feed(page)
+                        self.assertIsNone(parked_view.note)
+                        self.assertEqual(
+                            parked_view.rows,
+                            [
+                                {
+                                    "goal": "second-leaf",
+                                    "goalPath": "roadmap/second-area/second-leaf",
+                                    "path": "roadmap/second-area/second-leaf/scratchpad.md",
+                                    "text": "- Parked question: should the second leaf fold its probe"
+                                    " into the area?",
+                                    "replyHref": None,
+                                    "replyLabel": None,
+                                },
+                                {
+                                    "goal": "unified-project-tree",
+                                    "goalPath": "roadmap/dashboard-usability/unified-project-tree",
+                                    "path": "roadmap/dashboard-usability/unified-project-tree"
+                                    "/scratchpad.md",
+                                    "text": "- Parked question: should the earlier probe thread keep"
+                                    " its probe shape?",
+                                    "replyHref": None,
+                                    "replyLabel": None,
+                                },
+                                {
+                                    "goal": "unified-project-tree",
+                                    "goalPath": "roadmap/dashboard-usability/unified-project-tree",
+                                    "path": "roadmap/dashboard-usability/unified-project-tree"
+                                    "/scratchpad.md",
+                                    "text": "- Parked question: which probe colour should the"
+                                    " planned goal's pills carry?",
+                                    "replyHref": dashboard_url
+                                    + "?reply=ses_dashboardprobe#sessions",
+                                    "replyLabel": "Reply to Fix the trusted card hover zoom — it"
+                                    " resumes that session",
+                                },
+                            ],
+                            "The parked-questions queue lists every open 'Parked question:' line"
+                            " of the roadmap goals' scratchpads, the most recently written file"
+                            " first and each file's lines in their own order, every row linking"
+                            " the goal it belongs to — a resolved line rewritten 'Resolved"
+                            " question:' and a delivered goal's scratchpad stay out of it.",
+                        )
                         self.assertEqual(
                             len(server.statsRanges),
                             3,
@@ -18594,10 +18829,28 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             [
                                 ("", "A new session"),
                                 ("ses_goalprobe", "Recolor the roadmap-done-mindmap priority pills"),
+                                ("ses_dashboardprobe", "Fix the trusted card hover zoom"),
+                                ("ses_emptyprobe", "Empty probe session"),
                             ],
-                            "The prompt form offers a new session and every running session of"
-                            " the working repository — a running session of another repository"
-                            " nowhere among the choices.",
+                            "The prompt form offers a new session and every day-fresh session of"
+                            " the working repository, the idle ones among them — a running"
+                            " session of another repository nowhere among the choices.",
+                        )
+                        self.assertEqual(
+                            prompt_view.agentOptions,
+                            [("", "The default agent"), ("probe-agent", "probe-agent")],
+                            "The prompt form's agent picker names every agent definition the"
+                            " repository carries, beside the default it falls back to.",
+                        )
+                        self.assertFalse(
+                            prompt_view.titleRequired,
+                            "The title field is optional — a prompt without one still names a"
+                            " session of the server's own choosing.",
+                        )
+                        self.assertIn(
+                            "title",
+                            (prompt_view.titlePlaceholder or "").lower(),
+                            "The title field's hint names what it carries.",
                         )
                         self.assertEqual(
                             " ".join("".join(prompt_view.buttonLabel).split()),
@@ -18606,9 +18859,26 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         self.assertIsNone(prompt_view.savedNote)
                         self.assertIsNone(prompt_view.errorNote)
 
+                        reply_open = self.client.get(parked_view.rows[2]["replyHref"])
+                        self.assertEqual(reply_open.status_code, 200)
+                        reply_view = _DashboardPromptForm()
+                        reply_view.feed(reply_open.content.decode())
+                        self.assertEqual(
+                            reply_view.selectedSession,
+                            "ses_dashboardprobe",
+                            "The queue's reply link opens the prompt form with the session that"
+                            " parked the question already chosen, so the reply the user types"
+                            " goes to the session that asked it.",
+                        )
+
                         sent_new = self.client.post(
                             send_prompt_url,
-                            {"prompt": "Probe: greet the dashboard from a new agent session.", "session": ""},
+                            {
+                                "prompt": "Probe: greet the dashboard from a new agent session.",
+                                "session": "",
+                                "agent": "probe-agent",
+                                "title": "Probe the titled agent session",
+                            },
                         )
                         self.assertEqual(sent_new.status_code, 302)
                         self.assertEqual(
@@ -18621,10 +18891,15 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             server.capturedPosts[0],
                             {
                                 "endpoint": "create",
-                                "body": {"location": {"directory": str(working_repo)}},
+                                "body": {
+                                    "location": {"directory": str(working_repo)},
+                                    "agent": "probe-agent",
+                                    "title": "Probe the titled agent session",
+                                },
                             },
                             "The new-session send has the server create the session in the"
-                            " working repository the dashboard reports on.",
+                            " working repository the dashboard reports on, running the chosen"
+                            " agent under the given title.",
                         )
                         self.assertEqual(
                             server.capturedPosts[1],
@@ -18640,17 +18915,48 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         sent_new_view.feed(sent_new_page)
                         self.assertEqual(
                             sent_new_view.savedNote,
-                            "Prompt sent to Probe the dashboard prompt form",
-                            "The confirmation note names the session the prompt reached.",
+                            "Prompt sent to Probe the titled agent session",
+                            "The confirmation note names the session the prompt reached, under"
+                            " the title the form gave it.",
                         )
                         self.assertIsNone(sent_new_view.errorNote)
                         sent_new_running = _DashboardRunningSessions()
                         sent_new_running.feed(sent_new_page)
                         self.assertIn(
-                            "Probe the dashboard prompt form",
+                            "Probe the titled agent session",
                             [row["title"] for row in sent_new_running.rows],
-                            "The session a prompt started shows among the running sessions,"
-                            " so the user can watch the agent work it.",
+                            "The session a prompt started shows among the running sessions"
+                            " under the chosen agent and title, so the user can watch the agent"
+                            " work it.",
+                        )
+
+                        sent_plain = self.client.post(
+                            send_prompt_url,
+                            {"prompt": "Probe: another prompt the default agent takes.", "session": ""},
+                        )
+                        self.assertEqual(sent_plain.status_code, 302)
+                        self.assertEqual(
+                            sent_plain["Location"],
+                            dashboard_url + "?prompted=ses_promptprobe#sessions",
+                            "A prompt that names no agent and no title lands back the same way.",
+                        )
+                        self.assertEqual(
+                            server.capturedPosts[2],
+                            {
+                                "endpoint": "create",
+                                "body": {"location": {"directory": str(working_repo)}},
+                            },
+                            "A prompt that names no agent and no title has the server create"
+                            " the session without either, so its own defaults choose.",
+                        )
+                        sent_plain_view = _DashboardPromptForm()
+                        sent_plain_view.feed(
+                            self.client.get(sent_plain["Location"]).content.decode()
+                        )
+                        self.assertEqual(
+                            sent_plain_view.savedNote,
+                            "Prompt sent to Probe the dashboard prompt form",
+                            "The confirmation names the session the server titled itself.",
                         )
 
                         sent_existing = self.client.post(
@@ -18669,8 +18975,8 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         )
                         self.assertEqual(
                             len([post for post in server.capturedPosts if post["endpoint"] == "create"]),
-                            1,
-                            "Prompting a running session starts no new one.",
+                            2,
+                            "Prompting a session the form names starts no new one.",
                         )
                         self.assertEqual(
                             server.capturedPosts[-1],
@@ -18691,6 +18997,47 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             "The confirmation names the running session the prompt reached.",
                         )
                         self.assertIsNone(sent_existing_view.errorNote)
+
+                        sent_idle = self.client.post(
+                            send_prompt_url,
+                            {
+                                "prompt": "Probe: resume the idle session that asked.",
+                                "session": "ses_dashboardprobe",
+                            },
+                        )
+                        self.assertEqual(sent_idle.status_code, 302)
+                        self.assertEqual(
+                            sent_idle["Location"],
+                            dashboard_url + "?prompted=ses_dashboardprobe#sessions",
+                            "A prompt to an idle day-fresh session lands back on the"
+                            " operational page naming the session it reached.",
+                        )
+                        self.assertEqual(
+                            len([post for post in server.capturedPosts if post["endpoint"] == "create"]),
+                            2,
+                            "Prompting an idle session resumes it instead of starting a new one.",
+                        )
+                        self.assertEqual(
+                            server.capturedPosts[-1],
+                            {
+                                "endpoint": "prompt",
+                                "session": "ses_dashboardprobe",
+                                "body": {"text": "Probe: resume the idle session that asked."},
+                            },
+                            "The idle session receives the typed prompt as its text, the"
+                            " server resuming it with the reply.",
+                        )
+                        sent_idle_view = _DashboardPromptForm()
+                        sent_idle_view.feed(
+                            self.client.get(sent_idle["Location"]).content.decode()
+                        )
+                        self.assertEqual(
+                            sent_idle_view.savedNote,
+                            "Prompt sent to Fix the trusted card hover zoom",
+                            "The confirmation names the idle session the prompt reached, the"
+                            " one its day-fresh listing title shows.",
+                        )
+                        self.assertIsNone(sent_idle_view.errorNote)
 
                         self.assertEqual(
                             self.client.post(
@@ -18811,6 +19158,25 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                                 (
                                     "roadmap/dashboard-usability/lessons.md",
                                     "2026-11-29 — Probe latest lesson\n- Probe newest lesson body.\n",
+                                ),
+                                (
+                                    "roadmap/second-area/second-leaf/scratchpad.md",
+                                    "2026-11-26 — Probe parked question thread\n"
+                                    "- Parked question: should the second leaf fold its probe"
+                                    " into the area?\n",
+                                ),
+                                (
+                                    "roadmap/dashboard-usability/unified-project-tree"
+                                    "/scratchpad.md",
+                                    "2026-11-28 — Probe planned-goal thread\n"
+                                    "- Parked question: which probe colour should the planned"
+                                    " goal's pills carry?\n",
+                                ),
+                                (
+                                    "done/dashboard-usability/agent-session-history/scratchpad.md",
+                                    "2026-11-21 — Probe delivered parked thread\n"
+                                    "- Parked question: does the delivered history keep its"
+                                    " probe sessions?\n",
                                 ),
                                 (
                                     "done/dashboard-usability/lessons.md",
@@ -18986,6 +19352,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                                 "roadmap/dashboard-usability/memory-and-candidate-priorities/candidates.md",
                                 "roadmap/dashboard-usability/unified-project-tree/candidates.md",
                                 "done/dashboard-usability/candidates.md",
+                                "done/dashboard-usability/agent-session-history/scratchpad.md",
                                 "roadmap/second-area/second-leaf/scratchpad.md",
                                 "done/dashboard-usability/description.txt",
                                 "done/recent-delivery/description.txt",
@@ -19132,6 +19499,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                                 "roadmap/dashboard-usability/unified-project-tree/scratchpad.md": "done/dashboard-usability/unified-project-tree",
                                 "done/dashboard-usability/candidates.md": "done/dashboard-usability",
                                 "done/dashboard-usability/lessons.md": "done/dashboard-usability",
+                                "done/dashboard-usability/agent-session-history/scratchpad.md": "done/dashboard-usability/agent-session-history",
                                 "done/recent-delivery/description.txt": "done/recent-delivery",
                                 "done/older-delivery/description.txt": "done/older-delivery",
                                 "done/no-sessions-recent/description.txt": "done/no-sessions-recent",
@@ -19541,6 +19909,31 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             "## Probe: a bigger idea.\n"
                             "It needs a second line of detail.\n",
                             "A rejected capture writes nothing.",
+                        )
+                        ideas_file = working_repo / "roadmap" / "ideas.md"
+                        ideas_file.write_text(
+                            ideas_file.read_text()
+                            + "Parked question: which probe idea should the parked queue pick"
+                            " up first?\n"
+                        )
+                        parked_ideas_view = _DashboardParkedQuestions()
+                        parked_ideas_view.feed(self.client.get(dashboard_url).content.decode())
+                        self.assertIsNone(parked_ideas_view.note)
+                        self.assertEqual(
+                            parked_ideas_view.rows[0],
+                            {
+                                "goal": None,
+                                "goalPath": None,
+                                "path": "roadmap/ideas.md",
+                                "text": "Parked question: which probe idea should the parked queue"
+                                " pick up first?",
+                                "replyHref": None,
+                                "replyLabel": None,
+                            },
+                            "A question parked in the roadmap's own ideas.md — where a prompt"
+                            " that names no goal context lands — joins the queue at its top, the"
+                            " most recently written file first, and links no goal because it"
+                            " has none.",
                         )
 
                         mindmap_page = self.client.get(dashboard_url).content.decode()
@@ -20768,6 +21161,19 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                                     [],
                                     "An improving summary with no memory ladder files"
                                     " renders nothing.",
+                                )
+                                done_only_parked = _DashboardParkedQuestions()
+                                done_only_parked.feed(done_only_page)
+                                self.assertEqual(
+                                    done_only_parked.rows,
+                                    [],
+                                    "A repository with no roadmap scratchpads parks no question.",
+                                )
+                                self.assertEqual(
+                                    done_only_parked.note,
+                                    "No questions are parked right now.",
+                                    "The parked-questions queue says it holds nothing while no"
+                                    " scratchpad parks a question.",
                                 )
                                 done_only_items = _DashboardDoneItems()
                                 done_only_items.feed(done_only_page)
