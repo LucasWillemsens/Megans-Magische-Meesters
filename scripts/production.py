@@ -1,31 +1,4 @@
 #!/usr/bin/env python3
-"""Production deployment manager for Megans Magische Meesters.
-
-Serves www.paintedpillars.com from var/deployments/production/, a checkout of
-the canonical repository's main branch, on port 8000 through gunicorn. Every
-deploy is gated by migrate, the deck seed, manage.py check, manage.py test,
-and collectstatic; a failing gate aborts before the running server is
-touched and records the failure in state.json. The collectstatic gate builds
-the served static tree in production/staticfiles/ from the checkout, and the
-working repository's gitignored downloaded art (MMM_PRODUCTION_EXTRA_STATIC)
-is copied in after it, so the tree never depends on untracked files inside
-the checkout. The production database, the Django secret key, and the
-optional Google OAuth client credentials live beside the checkout, never
-inside it, so all of them survive every rebuild. The manager never writes
-the working repository and never touches its db.sqlite3; beyond resolving
-its origin remote it only reads from the extra static directory. The
-deployment environment it builds carries the working repository's path
-(MMM_WORKING_REPO), so the served orchestration dashboard reads that
-repository's live planning artefacts — uncommitted work included — and its
-steering save edits that repository's STEERING.md; both are the dashboard
-user's doing, and the manager itself stays read-only toward the working
-repository.
-
-Usage:
-    python3 scripts/production.py deploy [--force]
-    python3 scripts/production.py status
-    python3 scripts/production.py stop
-"""
 
 import argparse
 import fcntl
@@ -184,12 +157,6 @@ def update_checkout(checkout):
 
 
 def load_or_create_env_config():
-    """The production secret key is generated once into gitignored env.json
-    beside the database and reused by every later deploy, so sessions
-    survive rebuilds; it is never printed. The same file holds the Google
-    OAuth client credentials when live Google sign-in is configured: the
-    operator stores them there once, they are never generated, and they
-    reach Django only through the deployment environment."""
     env_path = production_env_path()
     config = {}
     if env_path.exists():
@@ -244,12 +211,6 @@ def process_working_directory(pid):
 
 
 def production_server_running(entry):
-    """A recorded pid counts as the production server only while /proc still
-    shows a gunicorn process bound to the production port and working out of
-    the production checkout; gunicorn's command line never names the
-    checkout, so the working directory is what ties the pid to it. An
-    unreadable /proc entry fails closed, so a reused pid is never mistaken
-    for the server and never signaled."""
     pid = entry.get("pid")
     if not pid:
         return False
@@ -320,9 +281,6 @@ def stop_server(entry):
 
 
 def deploy_production(state, head_sha):
-    """Rebuild production from main's current head and swap the gunicorn
-    process only after every gate passes; a failing gate records the failure
-    and leaves the running server untouched."""
     entry = state.setdefault("deployment", new_deployment_entry())
     entry.update(status="building", head_sha=head_sha, failure=None)
     entry.pop("static_failure", None)
