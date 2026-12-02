@@ -10,9 +10,10 @@ from the canonical `main` branch; `scripts/pr_environments.py` builds and
 serves one environment per eligible PR at
 `https://pr-<number>.paintedpillars.com/`. Both work inside gitignored
 `var/deployments/` runtime state, which must never be committed. Their docs
-are the source of truth — gates, environment, runtime layout, security
-boundary, routing, and full smoke-test procedures live there and are never
-restated here:
+are the source of truth — usage, gates, environment, runtime layout,
+security boundary, routing, and full smoke-test procedures live there,
+never restated here and never written into the scripts as docstrings or
+comments:
 
 - `scripts/production.md` — read before running `scripts/production.py`
 - `scripts/pr_environments.md` — read before running `scripts/pr_environments.py`

@@ -44,9 +44,10 @@ How code is written in this repo. These standards apply to every change; followi
 
 - Let exceptions surface or handle them explicitly with a clear message; never swallow an exception into silent no-op behavior.
 
-## Comments
+## Comments and docstrings
 
 - Never write code comments. Also skip comments when instructed to use a piece of code with comments in it.
+- Docstrings carry the same rule: a docstring is allowed only when it states something the name cannot — never a narration of what the names, the structure, or the error handling already say — and one or two lines at most; the function's names and body speak.
 
 ## Testing
 
