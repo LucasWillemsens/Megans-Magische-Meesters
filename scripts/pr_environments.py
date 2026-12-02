@@ -1,31 +1,4 @@
 #!/usr/bin/env python3
-"""Loop-owned per-PR test-environment manager for Megans Magische Meesters.
-
-Each open pull request whose head repository is the configured canonical
-repository gets its own checkout, SQLite database, and runtime port under
-var/deployments/, gated by migrate, a deterministic seed, manage.py check,
-manage.py test, and collectstatic. Pull requests from any other repository
-(forks) are recorded as rejected before their code is ever checked out or
-executed, so no GitHub runner or fork code ever runs on this host.
-
-Every build also injects the working repository's gitignored downloaded art
-(MMM_PR_EXTRA_STATIC) into the checkout's assets/downloaded/ — the static
-directory runserver serves — and merges it into the per-PR collected static
-tree beside the checkout, which git clean cannot destroy. Missing art warns
-and builds a CSS-cards environment; a copy error fails the build.
-
-The loop calls `sync` periodically; every push (new head commit) rebuilds
-that PR's environment. Builds are serialized by a file lock, results are
-published as PR comments, and routing data for one shared reverse proxy is
-rewritten on every sync so no tunnel or proxy change is ever needed per PR.
-
-Usage:
-    python3 scripts/pr_environments.py sync
-    python3 scripts/pr_environments.py status
-    python3 scripts/pr_environments.py rebuild <pr-number>
-    python3 scripts/pr_environments.py stop <pr-number>
-"""
-
 import argparse
 import fcntl
 import json
@@ -213,11 +186,6 @@ def origin_url():
 
 
 def pull_head_shas():
-    """Resolve the current head commit of every PR ref on the canonical remote.
-
-    Reading refs from the canonical repository only never fetches or executes
-    any PR code, so this stays safe to run for fork pull requests too.
-    """
     exit_status, output = run_command(("git", "ls-remote", "origin", "refs/pull/*/head"), cwd=REPO_ROOT)
     if exit_status:
         raise RuntimeError("git ls-remote against the canonical remote failed; cannot resolve PR heads")
@@ -508,9 +476,6 @@ def refresh_last_activity(state, open_numbers):
 
 
 def ensure_free_slot(state, protected_numbers):
-    """Stop the least recently active running environments until one capacity
-    slot is free; stopped environments keep their checkout, database, and
-    port for on-demand rebuild."""
     while len(ready_environment_entries(state)) >= MAX_RUNNING_ENVIRONMENTS:
         victim = least_recently_active_environment(state, protected_numbers)
         if victim is None:
