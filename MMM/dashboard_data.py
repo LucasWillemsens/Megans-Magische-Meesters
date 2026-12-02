@@ -583,6 +583,7 @@ def session_history(session_id):
 
 
 def _read_description(goal_dir):
+    description = goal_dir / "description.txt"
     if not description.is_file():
         return ""
     return description.read_text()
