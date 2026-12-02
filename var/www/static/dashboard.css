@@ -750,6 +750,51 @@ button.dashboardBreadcrumbBlocked {
     letter-spacing: 0.05em;
 }
 
+.dashboardParkedQuestions {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+}
+
+.dashboardParkedQuestion {
+    overflow-wrap: anywhere;
+}
+
+.dashboardParkedQuestion .dashboardTreePath {
+    display: inline;
+    margin: 0 0 0 0.35rem;
+    padding: 0;
+}
+
+.dashboardParkedGoal {
+    color: var(--dashboard-accent);
+    font-weight: 700;
+}
+
+.dashboardParkedQuestionText {
+    margin: 0;
+    padding-left: 0.5rem;
+    border-left: 3px solid var(--dashboard-accent);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-size: 0.85rem;
+}
+
+.dashboardParkedReply {
+    display: inline-block;
+    margin-top: 0.2rem;
+    color: var(--dashboard-accent);
+    font-size: 0.85rem;
+    font-weight: 600;
+}
+
+.dashboardParkedReply:hover {
+    text-decoration: underline;
+}
+
 .dashboardUsageLimits {
     margin-top: 0.75rem;
     display: flex;
@@ -861,6 +906,7 @@ button.dashboardBreadcrumbBlocked {
 
 .dashboardPromptSend {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 0.5rem;
 }
@@ -870,7 +916,8 @@ button.dashboardBreadcrumbBlocked {
     font-size: 0.85rem;
 }
 
-.dashboardPromptSend select {
+.dashboardPromptSend select,
+.dashboardPromptSend input[type="text"] {
     padding: 0.35rem 0.5rem;
     border: 1px solid var(--dashboard-border);
     border-radius: 6px;
@@ -878,6 +925,11 @@ button.dashboardBreadcrumbBlocked {
     font: inherit;
     font-size: 0.85rem;
     cursor: pointer;
+}
+
+.dashboardPromptSend input[type="text"] {
+    cursor: text;
+    min-width: 12rem;
 }
 
 .dashboardSteeringForm textarea,
