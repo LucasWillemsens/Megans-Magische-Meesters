@@ -1,17 +1,5 @@
 #!/usr/bin/env python3
 """Deterministic report of this repository's OpenCode agent sessions.
-
-For every session of the working repository updated inside the report
-window — the last 24 hours, or the calendar day --date names in local
-time — the report prints the session's agent, model, token usage, tool
-calls by name, failed tool calls with the permission denials among them,
-and duration, then the token totals per model. The sessions, their tool
-parts, and their stored token totals come from the same local session
-database the dashboard reads, opened read-only; the per-session token
-counts come from the local OpenCode server the dashboard's operational
-page reads, and every session the server does not answer falls back to
-its database-stored totals.
-
 Usage:
     python3 scripts/session_report.py
     python3 scripts/session_report.py --date 2026-12-01
@@ -40,9 +28,6 @@ FAILURE_KINDS = {
 
 
 def report_window(date_text):
-    """The epoch-millisecond window the report covers: the calendar day
-    the date names, from its local midnight to the next day's, or the 24
-    hours ending now when no date is given."""
     if date_text is None:
         end = datetime.now().astimezone()
         start = end - timedelta(hours=24)
@@ -59,9 +44,6 @@ def report_window(date_text):
 
 
 def load_sessions(connection, start_ms, end_ms):
-    """The working repository's sessions updated inside the window,
-    newest update first, each with its agent, model, times, and the
-    token totals its stored row carries."""
     rows = connection.execute(
         """
         SELECT id, parent_id, title, agent, model, time_created, time_updated,
@@ -105,9 +87,6 @@ def _model_name(model_json):
 
 
 def load_tool_calls(connection, session_ids):
-    """Per session, its tool calls counted by tool name and its failed
-    calls counted by tool name and error type, from the tool parts the
-    session database stores for it."""
     tool_calls = {session_id: {"calls": {}, "failures": {}} for session_id in session_ids}
     if not session_ids:
         return tool_calls
@@ -133,9 +112,6 @@ def load_tool_calls(connection, session_ids):
 
 
 def load_parent_titles(connection, parent_ids):
-    """The titles of the sessions the given ids name, for the report to
-    name what spawned each subagent session; an id the database holds no
-    session for stays absent."""
     if not parent_ids:
         return {}
     ordered_ids = sorted(set(parent_ids))
@@ -150,11 +126,6 @@ def load_parent_titles(connection, parent_ids):
 
 
 def server_token_counts(session_ids):
-    """Per-session token counts from the local OpenCode server, read the
-    way the dashboard's operational page reads them, or None when no
-    server answers at all — every count then comes from the database's
-    stored totals. A session the server answers no counts for stays
-    absent and equally falls back to its stored totals."""
     if not session_ids:
         return {}
     try:
@@ -187,8 +158,6 @@ def server_token_counts(session_ids):
 
 
 def print_report(start_ms, end_ms, window_label, sessions):
-    """The whole report as plain text on stdout: the window, one block
-    per session, then the token totals per model and overall."""
     print(f"OpenCode session report — {REPO_ROOT}")
     print(f"window: {window_label}")
     print(f"window bounds: {_moment_text(start_ms)} — {_moment_text(end_ms)}")
