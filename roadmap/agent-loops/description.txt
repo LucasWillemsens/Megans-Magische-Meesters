@@ -41,7 +41,7 @@ Proposal critic and accountability
 - A proposed decision is reviewed by a critic. The critic is a new agent (decided). If the critic agrees, it co-owns the outcome.
 - "Did not work out" is measured from objective signals, not self-reported: failing CI or environment, PR closed unmerged, revert, reopened review comments, user override.
 - On failure, agent-engineer improves both the proposing agent and the critic, and records the scenario in the existing memory ladder (scratchpad, lessons, candidates, rules).
-- Idea: critic runs on a different model than the proposer, so they do not share blind spots.
+- (decided) The critic runs on the same model family as the proposer; independence comes from structure — a separate read-only subagent with no subagent grant, invoked fresh per proposal.
 
 Precedent from existing artefacts
 - Agents study lessons.md, candidates.md, rules.md, done/, merged and closed PRs with their review comments, and the decision notes in PR descriptions.
@@ -70,11 +70,10 @@ Known issues to fix along the way
 - scripts/pick_pr_comment.py stays as it is. Resolving the thread as soon as it is picked up is intended.
 
 Subgoals (independent deliverables; build one at a time):
-- [ ] priority-ordering
-- [ ] dashboard
-- [ ] per-pr-test-environment — first; deployment and capacity requirements are in its description.
-- [ ] decisions-and-critic
-- [ ] continuous-loop
 - [ ] integrations
+- [ ] continuous-loop
+- [ ] dashboard
+- [ ] decisions-and-critic
+- [ ] per-pr-test-environment — first; deployment and capacity requirements are in its description.
 
 Calendar free/busy scopes remain deferred; do not block other subgoals on them.

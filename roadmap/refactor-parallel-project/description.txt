@@ -1,15 +1,9 @@
 Create two independent repositories: a reusable scaffolding repository for project orchestration, and a fresh game repository that carries forward the current game and its refactor quality goals.
 
-The scaffolding repository owns roadmap, done, rules, tooling, and OpenCode configuration/data. The fresh game repository contains the Django game, not the scaffolding. The current repository is the source for behavior and implementation context; it is not a parallel Django app target.
+The scaffolding repository owns roadmap, done, rules, tooling, and OpenCode configuration/data. The fresh game repository contains the Django game, not the scaffolding. The current repository is the source for behavior and implementation context; it is not a parallel Django app target. The repository lives in https://github.com/LucasWillemsens/authentic-software-engineering-platform and is empty at the start of this goal.
 
-The fresh game repository, `magical masters`, carries forward existing player-visible gameplay without adding new gameplay features. Its implementation should incorporate focused modules, importable testable game logic, and shared/logic-light Jinja2 templates as specified by its subgoals. The scaffolding repository is `authentic software engineering platform`. Both repositories start fresh Git histories and are used from parallel local checkout folders. The new game does not replace the paintedpillars.com deployment yet; deployment must gain an option to select whether production is served from the existing megans-magische-meesters repository or `magical masters`.
+The fresh game repository, `magical masters`, carries forward existing player-visible gameplay without adding new gameplay features. Its implementation should incorporate focused modules, importable game logic, and shared/logic-light Jinja2 templates as specified by its subgoals. The new game does not replace the paintedpillars.com deployment yet; deployment must gain an option to select whether production is served from the existing megans-magische-meesters repository or `magical masters`, which runs the code in this repository (empty at start too): https://github.com/LucasWillemsens/magical-masters
 
 Subgoals:
 - [ ] scaffolding-repository
 - [ ] fresh-game-repository
-- [ ] views-modules
-- [ ] template-cleanup
-- [ ] feature-parity-tests
-- [ ] dynamic-rules
-
-Ordering: establish the two repository boundaries before implementing the fresh game's refactored views, templates, and parity checks. Dynamic rules remain a separate gameplay-system goal and are not part of feature-parity-only migration.
