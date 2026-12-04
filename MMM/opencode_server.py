@@ -7,7 +7,7 @@ from urllib.parse import quote, urlencode
 
 from django.utils.timezone import localtime, now
 
-from .dashboard_data import working_repo
+from .dashboard_data import day_stamp, working_repo
 
 SERVER_TIMEOUT_SECONDS = 2.5
 
@@ -125,14 +125,14 @@ def _usage_limits():
                 "label": label,
                 "percent": int(round(meter["percent"])),
                 "limited": bool(meter["limited"]),
-                "resets": _reset_stamp(meter["resetsAt"]),
+                "resets": day_stamp(_epoch_moment(meter["resetsAt"])),
             }
         )
     budgets = [
         {
             "spent": _cost_text(budget["spent"]),
             "limit": _cost_text(budget["limit"]),
-            "resets": _reset_stamp(budget["resetsAt"]),
+            "resets": day_stamp(_epoch_moment(budget["resetsAt"])),
         }
         for budget in payload.get("budgets") or []
     ]
@@ -161,10 +161,6 @@ def _epoch_moment(epoch_ms):
 
 def _epoch_ms(moment):
     return int(moment.timestamp() * 1000)
-
-
-def _reset_stamp(epoch_ms):
-    return localtime(_epoch_moment(epoch_ms)).strftime("%b %d %H:%M")
 
 
 def _token_count_text(count):
