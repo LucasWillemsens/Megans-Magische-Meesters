@@ -418,7 +418,7 @@ def done_items():
             {
                 "id": brief["id"],
                 "title": brief["title"],
-                "time": _done_session_stamp(brief["updatedMs"]),
+                "time": day_stamp(_epoch_datetime(brief["updatedMs"])),
             }
             for brief in item_sessions
         ]
@@ -1140,8 +1140,17 @@ def _clock_time(moment):
     return localtime(moment).strftime("%H:%M")
 
 
-def _done_session_stamp(epoch_ms):
-    return localtime(_epoch_datetime(epoch_ms)).strftime("%b %d %H:%M")
+SHORT_MONTHS = (
+    "jan", "feb", "mrt", "apr", "mei", "jun",
+    "jul", "aug", "sep", "okt", "nov", "dec",
+)
+
+
+def day_stamp(moment):
+    """The day-and-clock stamp a date field shows: the local day, its
+    Dutch short month, and the clock time."""
+    local = localtime(moment)
+    return f"{local.day} {SHORT_MONTHS[local.month - 1]} {local:%H:%M}"
 
 
 def _session_brief(session_row, message_count):

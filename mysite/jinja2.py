@@ -7,6 +7,7 @@ from django.urls import reverse
 
 from django.utils.timezone import localtime
 
+from MMM.dashboard_data import day_stamp
 from MMM.models import possessive
 
 
@@ -88,6 +89,7 @@ def environment(**options):
         'url': reverse,
         "printLocalTime": printLocalTime,
         "printClockTime": printClockTime,
+        "printDayStamp": day_stamp,
     })
     env.filters.update({
         "playing_card_rank_class": playing_card_rank_class,
