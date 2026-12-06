@@ -12822,7 +12822,8 @@ class BoardCardPresentationTests(BattleBoardFixture):
         and on per session. While they are disabled the board carries no
         sound module at all — the page that renders the drawn card's
         deck->hand flight included — so no board action can make a
-        sound; turning them back on restores it everywhere."""
+        sound and no battle music plays; turning them back on restores
+        both everywhere."""
         confirm_url = reverse("MMM:confirmChallenge", args=[self.game.id, self.human.id])
         board_url = reverse("MMM:viewBoard", args=[self.game.id, self.human.id])
         draw_url = reverse("MMM:boardAction", args=[self.game.id, self.human.id])
@@ -12830,8 +12831,10 @@ class BoardCardPresentationTests(BattleBoardFixture):
 
         self.client.post(confirm_url)
         self.assertContains(self.client.get(board_url), "/static/gameSounds.js")
+        self.assertContains(self.client.get(board_url), "/static/battleMusic.js")
         draw_response = self.client.post(draw_url, {"action": "draw"})
         self.assertContains(draw_response, "/static/gameSounds.js")
+        self.assertContains(draw_response, "/static/battleMusic.js")
 
         content = self.client.get(settings_url).content.decode()
         self.assertRegex(content, r'data-sounds="enabled"')
@@ -12846,12 +12849,169 @@ class BoardCardPresentationTests(BattleBoardFixture):
         self.assertRegex(content, r'data-sounds="disabled"')
         self.assertIn("Enable board sounds", content)
         self.assertNotContains(self.client.get(board_url), "/static/gameSounds.js")
+        self.assertNotContains(self.client.get(board_url), "/static/battleMusic.js")
 
         self.client.post(reverse("MMM:toggleSounds"), {"enable": "true"})
         self.assertContains(self.client.get(board_url), "/static/gameSounds.js")
+        self.assertContains(self.client.get(board_url), "/static/battleMusic.js")
 
         response = self.client.get(reverse("MMM:toggleSounds"))
         self.assertEqual(response.status_code, 302)
+
+    def test_battle_music_keeps_its_place_through_the_turn_cycle(self):
+        """The battle music never restarts from the top across a battle's
+        reload flow.
+
+        User story: music plays on the board, and the reloads a battle
+        navigates through continue the song instead of restarting it. A
+        plain board load with a saved position resumes the regular
+        track there, the playerMoves render keeps it going, the enemy
+        turn page picks the enemy track up at that same playing
+        position, and the player-turn page after it returns to the
+        regular track — again at the shared position. When the browser
+        blocks autoplay the page stays silent until the first click or
+        keypress anywhere, which starts the right track where the
+        reload left it."""
+        music_js = _read_static_asset('battleMusic.js')
+
+        harness = r"""
+const savedItems = new Map();
+global.sessionStorage = {
+    getItem: (key) => (savedItems.has(key) ? savedItems.get(key) : null),
+    setItem: (key, value) => savedItems.set(key, String(value)),
+};
+
+const REGULAR_SRC = '/static/music/MMM%20battle.mp3';
+const ENEMY_SRC = '/static/music/MMM%20battle%20enemy.mp3';
+const playStarts = [];
+let autoplayBlocked = false;
+
+class FakeAudio {
+    constructor(src) {
+        this.src = src;
+        this.loop = false;
+        this.currentTime = 0;
+        this.eventHandlers = {};
+        FakeAudio.instances.push(this);
+    }
+    addEventListener(name, handler) {
+        (this.eventHandlers[name] ??= []).push(handler);
+    }
+    pause() {}
+    play() {
+        if (autoplayBlocked) return Promise.reject(new Error('autoplay blocked'));
+        playStarts.push({src: this.src, at: this.currentTime});
+        return Promise.resolve();
+    }
+    tickTo(seconds) {
+        this.currentTime = seconds;
+        for (const handler of this.eventHandlers.timeupdate ?? []) handler();
+    }
+}
+FakeAudio.instances = [];
+global.Audio = FakeAudio;
+
+const makePage = (phase) => {
+    const phaseElement = phase === null ? null : {dataset: {phase}};
+    const listeners = {};
+    return {
+        getElementById: (id) => (id === 'turnPhase' ? phaseElement : null),
+        addEventListener: (name, handler) => {
+            (listeners[name.toLowerCase()] ??= []).push(handler);
+        },
+        removeEventListener: (name, handler) => {
+            const key = name.toLowerCase();
+            listeners[key] = (listeners[key] ?? []).filter((kept) => kept !== handler);
+        },
+        domReady: () => {
+            for (const handler of [...(listeners.domcontentloaded ?? [])]) handler();
+        },
+        interact: () => {
+            for (const handler of [...(listeners.click ?? [])]) handler();
+        },
+        armedInteractions: () =>
+            (listeners.click ?? []).length + (listeners.keydown ?? []).length,
+    };
+};
+
+const loadPage = (phase) => {
+    const page = makePage(phase);
+    global.document = page;
+    FakeAudio.instances = [];
+    playStarts.length = 0;
+    eval(__MUSIC_JS__);
+    page.domReady();
+    return {
+        page,
+        track: (src) => FakeAudio.instances.find((audio) => audio.src === src) ?? null,
+    };
+};
+
+const assert = (label, condition) => {
+    if (!condition) throw new Error('FAILED: ' + label);
+    console.log('ok: ' + label);
+};
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+(async () => {
+    const board = loadPage(null);
+    assert('a plain board load starts the regular battle track',
+        playStarts.length === 1 &&
+        playStarts[0].src === REGULAR_SRC &&
+        playStarts[0].at === 0);
+    assert('both battle tracks loop so the music never falls silent',
+        board.track(REGULAR_SRC).loop && board.track(ENEMY_SRC).loop);
+
+    board.track(REGULAR_SRC).tickTo(42.7);
+
+    const moves = loadPage('playerMoves');
+    assert('the playerMoves reload continues the regular track where it was',
+        playStarts.length === 1 &&
+        playStarts[0].src === REGULAR_SRC &&
+        playStarts[0].at === 42);
+    moves.track(REGULAR_SRC).tickTo(43.4);
+
+    const enemyTurn = loadPage('enemy');
+    assert('the enemy turn page plays the enemy track at the same playing position',
+        playStarts.length === 1 &&
+        playStarts[0].src === ENEMY_SRC &&
+        playStarts[0].at === 43);
+    enemyTurn.track(ENEMY_SRC).tickTo(46.2);
+
+    loadPage('player');
+    assert('the player turn reload returns to the regular track at the shared position',
+        playStarts.length === 1 &&
+        playStarts[0].src === REGULAR_SRC &&
+        playStarts[0].at === 46);
+
+    autoplayBlocked = true;
+    const blocked = loadPage(null);
+    await settle();
+    assert('a blocked autoplay leaves the board silent with the resume armed on click and keydown',
+        playStarts.length === 0 && blocked.page.armedInteractions() === 2);
+
+    autoplayBlocked = false;
+    blocked.page.interact();
+    await settle();
+    assert('the first interaction starts the regular track where the reload left it',
+        playStarts.length === 1 &&
+        playStarts[0].src === REGULAR_SRC &&
+        playStarts[0].at === 46);
+    assert('the resume disarms itself once the music plays',
+        blocked.page.armedInteractions() === 0);
+
+    console.log('battle music turn cycle ok');
+})().catch((error) => {
+    console.error(error);
+    process.exit(1);
+});
+""".replace('__MUSIC_JS__', repr(music_js))
+
+        self.assertIn(
+            'battle music turn cycle ok',
+            _run_node_harness(harness, 'battle music turn cycle rehearsal'),
+        )
 
     def test_shortcut_hold_slider_lives_on_the_settings_page_session_roundtrip(self):
         settings_url = reverse("MMM:demoSettings")
