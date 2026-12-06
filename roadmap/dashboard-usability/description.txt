@@ -4,11 +4,11 @@ Subgoals:
 - [ ] dashboard-overview
 - [ ] roadmap-done-mindmap
 - [ ] plan-mindmap-selection
-- [ ] candidate-priorities-section
 - [ ] agent-session-history
 - [ ] memory-and-candidate-priorities
 - [ ] improving-agents-contexts
 - [ ] admin-dashboard-link
 - [ ] dashboard-file-editing
+- [ ] candidate-priorities-section
 
 Mode sections are independently verifiable; overview navigation depends on their final section layout. Preserve file editing and session-history capabilities. File editing applies to every repository file displayed by any dashboard section. Open product decisions are listed in the relevant goal descriptions.

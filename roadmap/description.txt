@@ -2,15 +2,15 @@ The roadmap's areas in the order the plan works them — the mindmap's
 top level, which its root-node drag reorders.
 
 - [ ] refactor-parallel-project
+- [ ] mobile-board-experience
 - [ ] agent-loops
 - [ ] dashboard-usability
 - [ ] prototype-target
-- [ ] battle-page-polish
 - [ ] pr-35-polish
-- [ ] mobile-board-experience
 - [ ] pre-battle-deck-flow
+- [ ] battle-page-polish
 - [ ] multiplayer-account
 - [ ] client-side-asset-generation
+- [ ] tests-and-reliability
 - [ ] later-actions
 - [ ] low-prio
-- [ ] tests-and-reliability
