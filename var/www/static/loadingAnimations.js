@@ -307,9 +307,12 @@ class loadingAnimationsSystem {
             element.classList.add('animating');
             const lane  = element.getAttribute('data-source-lane');
             const ordinal = element.getAttribute('data-source-ordinal');
-            if (!element.closest('.enemyBoard')) {
-                if (parseInt(lane, 10) < 0) window.gameSounds?.play('draw');
-                else if (lane === '0') window.gameSounds?.play('play');
+            if (parseInt(lane, 10) < 0) {
+                window.gameSounds?.play('draw');
+            } else if (lane === '0') {
+                const slideFlight = element.classList.contains('faceDown')
+                    || Boolean(element.closest('.enemyBoard'));
+                window.gameSounds?.play(slideFlight ? 'play-slide' : 'play');
             }
             if (lane != null && ordinal != null && lane != "" && ordinal != ""){
                 const duplicate = duplicateCard(element, parseInt(lane), parseInt(ordinal));
@@ -689,6 +692,7 @@ class loadingAnimationsSystem {
     }
 
     _flyTrustedCard(element, cardInfo, cardDuration) {
+        window.gameSounds?.play('trust');
         this._placeCardAtTrustedRow(element, cardInfo);
         const duplicate = duplicateCard(element, cardInfo.sourceLane, cardInfo.sourceOrdinal, true);
         if (!duplicate) {

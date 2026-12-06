@@ -1637,11 +1637,16 @@ console.log('enemy turn end-turn skip ok');
     def test_board_action_flights_carry_their_sound_effects(self):
         """Every board action reaches the ear as well as the eye.
 
-        User story: drawing a card plays one of the draw sounds while the
-        deck->hand flight runs, playing a hand card plays one of the play
-        sounds, a lane flip stays silent, the bot's enemy-board move stays
-        silent, ending a turn pings once as the enemy phase starts, and the
-        special's shuffle-back step plays one of the shuffle sounds.
+        User story: drawing a card plays the dedicated draw sound while
+        the deck->hand flight runs, playing a hand card face up plays the
+        play flight sound while a face-down play or the bot's reveal from
+        the enemy hand slides instead, the bot's deck->lane move sounds
+        like the player's draw, a lane flip stays silent, ending a turn
+        pings once — faster and softer than the rest — as the enemy phase
+        starts, the special's shuffle-back step plays one of the shuffle
+        sounds and its trust card flight slides, and hovering or clicking
+        the player's own cards and the board buttons sounds while blocked
+        and enemy cards stay silent.
         """
         loading_js = _read_static_asset('loadingAnimations.js')
         sounds_js = _read_static_asset('gameSounds.js')
@@ -1652,11 +1657,15 @@ const audioPlays = [];
 class FakeAudio {
     constructor(src) { this.src = src; FakeAudio.instances.push(this); }
     addEventListener() {}
-    play() { audioPlays.push(this.src); return Promise.resolve(); }
+    play() {
+        audioPlays.push({src: this.src, playbackRate: this.playbackRate, volume: this.volume});
+        return Promise.resolve();
+    }
 }
 FakeAudio.instances = [];
 global.Audio = FakeAudio;
 
+let hoverListener = null;
 const makePage = (phase) => {
     const body = new FakeElement('body');
     const playerScreen = new FakeElement('div', 'playerScreen playingCards rotateHand');
@@ -1684,6 +1693,9 @@ const makePage = (phase) => {
         const cardRow = new FakeElement('ul', 'cardRow');
         cardRow.setAttribute('title', 'cards');
         lane.appendChild(cardRow);
+        const trustedRow = new FakeElement('ul', 'cardRow');
+        trustedRow.setAttribute('title', 'trustedCards');
+        lane.appendChild(trustedRow);
         return cardRow;
     };
     const laneCardRows = {
@@ -1704,7 +1716,8 @@ const makePage = (phase) => {
     handScroll.appendChild(handFan);
     const endTurnForm = new FakeElement('form', 'cardActionForm');
     handScroll.appendChild(endTurnForm);
-    endTurnForm.appendChild(new FakeElement('button', 'end-turn'));
+    const endTurnButton = new FakeElement('button', 'end-turn');
+    endTurnForm.appendChild(endTurnButton);
     if (phase !== null) {
         const turnPhase = new FakeElement('div');
         turnPhase.setAttribute('id', 'turnPhase');
@@ -1715,7 +1728,7 @@ const makePage = (phase) => {
     boardNext.setAttribute('id', 'boardNext');
     boardNext.dataset.nextUrl = '/game/7/board/8/';
     playerScreen.appendChild(boardNext);
-    return { body, playerBoard, handFan, enemyHand, laneCardRows };
+    return { body, playerScreen, endTurnButton, playerBoard, handFan, enemyHand, laneCardRows };
 };
 
 const timeouts = [];
@@ -1734,11 +1747,15 @@ global.window = {
     scrollTo() {},
     addEventListener() {},
     removeEventListener() {},
+    cardHoverManager: {
+        addHoverListener(listener) { hoverListener = listener; },
+    },
 };
 global.sessionStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
 global.requestAnimationFrame = () => 0;
 global.performance = { now: () => 0 };
 
+const documentListeners = {};
 const makeDocument = (page) => ({
     querySelector(selector) { return page.body.querySelector(selector); },
     querySelectorAll(selector) { return page.body.querySelectorAll(selector); },
@@ -1749,14 +1766,21 @@ const makeDocument = (page) => ({
     },
     getElementById(id) { return page.body.querySelector('#' + id); },
     createElement: (tag) => new FakeElement(tag),
-    addEventListener() {},
-    removeEventListener() {},
+    addEventListener(name, handler) { (documentListeners[name] ??= []).push(handler); },
+    removeEventListener(name, handler) {
+        documentListeners[name] = (documentListeners[name] ?? []).filter((h) => h !== handler);
+    },
     readyState: 'complete',
     body: page.body,
 });
-global.document = makeDocument(makePage(null));
 
-const gameSounds = eval(__SOUNDS_JS__);
+const homePage = makePage(null);
+global.document = makeDocument(homePage);
+
+eval(__SOUNDS_JS__);
+(documentListeners['DOMContentLoaded'] ?? []).forEach((handler) => handler());
+const gameSounds = global.window.gameSounds;
+if (!gameSounds) throw new Error('gameSounds not instantiated');
 const LoadingAnimations = eval(__LOADING_JS__ + '\nloadingAnimationsSystem');
 
 const runPage = (page) => {
@@ -1782,24 +1806,70 @@ const flightCard = (parent, lane) => {
     return card;
 };
 
+const restingCard = (parent) => {
+    const card = new FakeElement('li', 'cardContainer');
+    card.appendChild(new FakeElement('div', 'card smallCard'));
+    parent.appendChild(card);
+    return card;
+};
+
+const timelinePage = (phase, steps) => {
+    const page = makePage(phase);
+    const timelineScript = new FakeElement('script');
+    timelineScript.setAttribute('id', 'timelineSteps');
+    timelineScript.textContent = JSON.stringify(steps);
+    page.body.appendChild(timelineScript);
+    return page;
+};
+
 const assert = (label, condition) => {
     if (!condition) throw new Error('FAILED: ' + label);
     console.log('ok: ' + label);
 };
 
+const slidePlayPool = [
+    '/static/sounds/Cards/DrawCard1.mp3',
+    '/static/sounds/Cards/DrawCard3.mp3',
+    '/static/sounds/Cards/DrawCard4.mp3',
+    '/static/sounds/Cards/SlideCardDrop.mp3',
+];
+
 audioPlays.length = 0;
 const drawPage = makePage(null);
 flightCard(drawPage.handFan, '-2');
 runPage(drawPage);
-assert('the deck->hand draw flight plays one of the draw sounds',
-    audioPlays.length === 1 && audioPlays[0].startsWith('/static/sounds/Cards/DrawCard'));
+assert('the deck->hand draw flight plays the dedicated draw sound at the normal rate and volume',
+    audioPlays.length === 1 && audioPlays[0].src === '/static/sounds/Cards/DrawCard2.mp3' &&
+    audioPlays[0].playbackRate === 1 && audioPlays[0].volume === 1);
 
 audioPlays.length = 0;
 const playPage = makePage(null);
 flightCard(playPage.handFan, '0');
 runPage(playPage);
-assert('the hand->lane play flight plays one of the play sounds',
-    audioPlays.length === 1 && audioPlays[0].startsWith('/static/sounds/Cards/PlayCard'));
+assert('the face-up hand->lane play flight plays the play flight sound',
+    audioPlays.length === 1 && audioPlays[0].src === '/static/sounds/Cards/PlayCard2.mp3');
+
+audioPlays.length = 0;
+const hiddenPlayPage = makePage(null);
+const hiddenPlayCard = flightCard(hiddenPlayPage.handFan, '0');
+hiddenPlayCard.classList.add('faceDown');
+runPage(hiddenPlayPage);
+assert('a face-down hand->lane play flight slides instead of the crisp play sound',
+    audioPlays.length === 1 && slidePlayPool.includes(audioPlays[0].src));
+
+audioPlays.length = 0;
+const enemyPlayPage = makePage(null);
+flightCard(enemyPlayPage.enemyHand, '0');
+runPage(enemyPlayPage);
+assert("the bot's face-up hand->lane move on the enemy board slides like a hidden play",
+    audioPlays.length === 1 && slidePlayPool.includes(audioPlays[0].src));
+
+audioPlays.length = 0;
+const botPage = makePage(null);
+flightCard(botPage.enemyHand, '-3');
+runPage(botPage);
+assert("the bot's deck->lane move on the enemy board plays the same draw sound as the player's",
+    audioPlays.length === 1 && audioPlays[0].src === '/static/sounds/Cards/DrawCard2.mp3');
 
 audioPlays.length = 0;
 const flipPage = makePage(null);
@@ -1808,31 +1878,89 @@ runPage(flipPage);
 assert('a lane flip flight stays silent', audioPlays.length === 0);
 
 audioPlays.length = 0;
-const botPage = makePage(null);
-flightCard(botPage.enemyHand, '-3');
-runPage(botPage);
-assert("the bot's deck->lane move on the enemy board stays silent", audioPlays.length === 0);
-
-audioPlays.length = 0;
 runPage(makePage('enemy'));
 assert('the enemy phase pings once for the ended turn',
-    audioPlays.length === 1 && audioPlays[0].includes('/static/sounds/End%20turn/EndTurnPing'));
+    audioPlays.length === 1 && audioPlays[0].src.includes('/static/sounds/End%20turn/EndTurnPing'));
+assert('the end-turn ping plays faster and softer than the other sounds',
+    audioPlays[0].playbackRate > 1 && audioPlays[0].volume < 1);
 
 audioPlays.length = 0;
-const shufflePage = makePage('playerMoves');
-const timelineScript = new FakeElement('script');
-timelineScript.setAttribute('id', 'timelineSteps');
-timelineScript.textContent = JSON.stringify([
+runPage(timelinePage('playerMoves', [
     {
         kind: 'shuffle-back',
         participantId: '3',
         affectedCards: [{ cardId: 5, sourceLane: 0, sourceOrdinal: 1 }],
     },
-]);
-shufflePage.body.appendChild(timelineScript);
-runPage(shufflePage);
+]));
 assert('the special shuffle-back step plays one of the shuffle sounds',
-    audioPlays.length === 1 && audioPlays[0].startsWith('/static/sounds/Cards/ShuffleCards'));
+    audioPlays.length === 1 && audioPlays[0].src.startsWith('/static/sounds/Cards/ShuffleCards'));
+
+audioPlays.length = 0;
+const trustPage = timelinePage('playerMoves', [
+    {
+        kind: 'card-effect',
+        participantId: '3',
+        lane: 4,
+        affectedCards: [
+            { cardId: 9, sourceLane: 4, sourceOrdinal: 1, destinationLane: 4, destinationOrdinal: 1, flipFaceUp: false, trust: true },
+        ],
+    },
+]);
+const trustCard = restingCard(trustPage.laneCardRows.Resolve);
+trustCard.setAttribute('data-card-id', '9');
+runPage(trustPage);
+assert('the trust card flight plays one of the slide sounds',
+    audioPlays.length === 1 && audioPlays[0].src.startsWith('/static/sounds/Cards/SlideCard'));
+
+audioPlays.length = 0;
+hoverListener(restingCard(homePage.handFan));
+assert('hovering a hand card plays the hand card hover sound',
+    audioPlays.length === 1 && audioPlays[0].src === '/static/sounds/Cards/DrawCard4.mp3');
+
+audioPlays.length = 0;
+hoverListener(restingCard(homePage.laneCardRows.Speed));
+assert('hovering a lane card plays one of the board card hover sounds',
+    audioPlays.length === 1 &&
+    (audioPlays[0].src === '/static/sounds/Knoppen/KnopjeDicht3.mp3' ||
+        audioPlays[0].src === '/static/sounds/Cards/PlayCard3.mp3'));
+
+audioPlays.length = 0;
+hoverListener(null);
+assert('the hover going quiet plays nothing', audioPlays.length === 0);
+
+const fireScreenEvent = (eventName, event) =>
+    (homePage.playerScreen.eventHandlers[eventName] ?? []).forEach((handler) => handler(event));
+
+audioPlays.length = 0;
+fireScreenEvent('mouseover', { target: homePage.endTurnButton, relatedTarget: null });
+assert('hovering a board button plays one of the button hover sounds',
+    audioPlays.length === 1 && audioPlays[0].src.startsWith('/static/sounds/Knoppen/KnopjeDicht'));
+
+audioPlays.length = 0;
+fireScreenEvent('mouseover', { target: homePage.endTurnButton, relatedTarget: homePage.endTurnButton });
+assert('moving within the same button does not replay its hover sound', audioPlays.length === 0);
+
+audioPlays.length = 0;
+fireScreenEvent('click', { target: homePage.endTurnButton });
+assert('clicking a board button plays the switch or closed-button click sound',
+    audioPlays.length === 1 &&
+    (audioPlays[0].src === '/static/sounds/Knoppen/Schakelaar1.mp3' ||
+        audioPlays[0].src === '/static/sounds/Knoppen/KnopjeDicht1.mp3'));
+
+audioPlays.length = 0;
+fireScreenEvent('click', { target: restingCard(homePage.handFan) });
+assert('clicking an own card plays one of the card pick sounds',
+    audioPlays.length === 1 && audioPlays[0].src.startsWith('/static/sounds/Cards/PickCard'));
+
+audioPlays.length = 0;
+const blockedCard = restingCard(homePage.handFan);
+blockedCard.classList.add('blocked');
+fireScreenEvent('click', { target: blockedCard });
+assert('clicking a blocked card stays silent', audioPlays.length === 0);
+
+audioPlays.length = 0;
+fireScreenEvent('click', { target: restingCard(homePage.enemyHand) });
+assert('clicking an enemy card stays silent', audioPlays.length === 0);
 
 audioPlays.length = 0;
 gameSounds.play('nonexistent-event');
@@ -4237,6 +4365,13 @@ console.log('board action sounds ok');
             self.assertNotIn('hologramRow', enemy_section.group(1))
 
     def test_touch_drag_stages_and_returns_cards_via_dom(self):
+        """A finger drag drops a card on a lane or back on the hand.
+
+        The full touch gesture — lift, carry, drop — drives the real drag
+        system against a fake DOM: dropping on a lane stages the play and
+        plays the card drop sound once, while dropping back on the hand
+        follows the hand card selection and stays silent.
+        """
         import os
         import subprocess
         import tempfile
@@ -4350,6 +4485,7 @@ const fakeDocument = {
 };
 
 const cookieWrites = [];
+const soundEvents = [];
 Object.defineProperty(fakeDocument, 'cookie', {
     set(value) { cookieWrites.push(value); },
     get() { return cookieWrites.join('; '); },
@@ -4369,6 +4505,7 @@ global.window = {
         windowListeners[event] = (windowListeners[event] ?? []).filter((h) => h !== handler);
     },
     cardDragDrop: null,
+    gameSounds: { play(eventName) { soundEvents.push(eventName); } },
     location: { pathname: '/MMM/game/1/board/1/action/' },
     setTimeout(callback) {
         const id = nextTimerId++;
@@ -4482,6 +4619,8 @@ assert('a finished drag clears every gesture trace',
     (documentListeners['touchmove'] ?? []).length === 0);
 assert('staging consumed one play allowance',
     system.staged.plays === 1 && system.remainingAllowances().plays === 1);
+assert('dropping the card on a lane plays the card drop sound once',
+    soundEvents.length === 1 && soundEvents[0] === 'card-drop');
 
 nowMs += 1000;
 pointElement = handList;
@@ -4496,6 +4635,8 @@ assert('dropping back on the hand follows the existing hand card selection inter
     system.keyboardSelection.mouseSelecting === true &&
     fakeDocument.getElementById('mousePreviewCursor') !== null &&
     (documentListeners['touchmove'] ?? []).length === 0);
+assert('dropping the card back on the hand plays no drop sound',
+    soundEvents.length === 1);
 
 nowMs += 1000;
 system.turnAllowances.played = 2;

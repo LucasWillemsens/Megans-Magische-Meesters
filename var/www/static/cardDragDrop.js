@@ -2001,6 +2001,8 @@ class CardDragDropSystem {
 
             if (!this._stagePlay(this.draggedCard, laneValue, hologram)) {
                 hologram.remove();
+            } else {
+                window.gameSounds?.play('card-drop');
             }
         }
         return false;
