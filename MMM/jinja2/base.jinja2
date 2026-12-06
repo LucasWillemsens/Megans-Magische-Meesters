@@ -7,12 +7,34 @@
     <link rel="icon" href="{{ static('favicon.png') }}" type="image/svg+xml">
     <link rel="stylesheet" href="{{ static('style.css') }}">
     <link rel="stylesheet" href="{{ static('cards.css') }}">
+    {% if userReportsEnabled and user.is_authenticated %}
+    <link rel="stylesheet" href="{{ static('userReport.css') }}">
+    {% endif %}
     {% block extra_head %}{% endblock %}
 </head>
 <body class="{% block body_class %}{% endblock %}">
     {% block content %}{% endblock %}
     {% block demo_content %}{% endblock %}
+    {% if userReportsEnabled and user.is_authenticated %}
+    <aside class="userReport">
+        {% if request.GET.get("userReport") == "recorded" %}
+        <p class="userReportState">Your report was recorded.</p>
+        {% elif request.GET.get("userReport") == "agent-unreached" %}
+        <p class="userReportState">Your report was recorded, but no agent could be reached to pick it up.</p>
+        {% endif %}
+        <details class="userReportDialog">
+            <summary>Report</summary>
+            <form method="post" class="userReportForm" action="{{ reportUrl }}">
+                {{ csrf_input }}
+                <input type="hidden" name="page" value="{{ request.path }}">
+                <label for="userReportNote">A bug or a note about this page</label>
+                <textarea id="userReportNote" name="note" rows="3" required
+                    placeholder="What is wrong or worth changing here?"></textarea>
+                <button type="submit" draggable="false">Send report</button>
+            </form>
+        </details>
+    </aside>
+    {% endif %}
     {% block back_button %}<a class="backlink" href="{{ returnURL|default(url('MMM:titlePage')) }}">back</a>{% endblock %}
 </body>
 </html>
-

@@ -18,6 +18,7 @@ from django.urls import path
 
 from . import api_views
 from . import dashboard_views
+from . import report_views
 from . import views
 
 app_name = "MMM"
@@ -68,6 +69,13 @@ urlpatterns = [
     path("settings/zoom/", views.toggleCardZoom, name="toggleCardZoom"),
     path("settings/hold/", views.setShortcutHold, name="setShortcutHold"),
     path("settings/specials/", views.toggleSpecialsAutochoose, name="toggleSpecialsAutochoose"),
+    path(
+        "settings/user-reports/",
+        report_views.toggleUserReports,
+        name="toggleUserReports",
+    ),
+
+    path("report/", report_views.submitUserReport, name="submitUserReport"),
 
     path("player/<int:player_id>/", views.viewPlayer, name="viewPlayer"),
 

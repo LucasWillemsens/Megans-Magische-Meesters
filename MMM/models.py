@@ -611,6 +611,20 @@ class GameCard(models.Model):
         newGameCardState = CardState.create()
         newGameCardState.save()
         return cls(card_id=card_id, game_id=game_id,user_id=battleParticipant_id,state=newGameCardState)
-    
+
     def __str__(self):
         return f"{self.card.title} (p{self.user.player.name[:5]} in g{self.game.id}) = {self.state}"
+
+
+#deployment-level switches only the admin account changes; one row at most,
+#its absence leaving every switch at the field's default
+class SiteSetting(models.Model):
+    userReportsEnabled = models.BooleanField(default=True)
+
+    @classmethod
+    def user_reports_enabled(cls):
+        row = cls.objects.first()
+        return row.userReportsEnabled if row is not None else True
+
+    def __str__(self):
+        return f"user reports {'enabled' if self.userReportsEnabled else 'disabled'}"

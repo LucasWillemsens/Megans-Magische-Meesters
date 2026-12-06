@@ -119,6 +119,26 @@ def capture_idea(text):
     )
 
 
+def capture_user_report(note, page_path, game_id, reporter_name):
+    """Append a player's on-page report to roadmap/ideas.md as one '## '
+    entry: the note as its heading, then the compact context the agent
+    loop reads — the page it was written on, the game the page showed,
+    and who reported it when."""
+    heading, _, body = note.partition("\n")
+    context = [f"- page: {page_path}"]
+    if game_id is not None:
+        context.append(f"- game: {game_id}")
+    context.append(
+        f"- reported by {reporter_name} at"
+        f" {localtime(now()).strftime('%d %B %Y %H:%M')}"
+    )
+    capture_idea(
+        f"User report: {heading}\n"
+        + (body + "\n" if body else "")
+        + "\n".join(context)
+    )
+
+
 def save_candidate_text(relative_path, title, text):
     """Rewrite one candidate's own section with the posted text — the
     '## ' heading line it begins with naming the candidate, the lines

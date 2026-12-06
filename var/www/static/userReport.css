@@ -1,0 +1,99 @@
+:root{
+    --user-report-background: #a447b636;
+    --user-report-border: #2b0320;
+}
+
+.userReport{
+    position: fixed;
+    right: 1rem;
+    bottom: 1rem;
+    z-index: 3;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 0.5rem;
+    max-width: min(90vw, 22rem);
+}
+
+.userReport .userReportState{
+    margin: 0;
+    padding: 0.4rem 0.75rem;
+    border-radius: 0.5rem;
+    background: #fff;
+    border: 1px solid var(--user-report-border);
+    font-weight: 600;
+}
+
+.userReportDialog summary{
+    cursor: pointer;
+    padding: 0.35rem 0.75rem;
+    border-radius: 0.4rem;
+    background: var(--user-report-background);
+    border: 1px solid var(--user-report-border);
+    font-weight: 600;
+    list-style: none;
+    text-align: center;
+}
+
+.userReportDialog summary::-webkit-details-marker{
+    display: none;
+}
+
+.userReportDialog summary:focus-visible{
+    outline: 3px solid var(--user-report-border);
+    outline-offset: 1px;
+}
+
+.userReportDialog[open]{
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    padding: 0.75rem;
+    border-radius: 0.5rem;
+    background: #fff;
+    border: 1px solid var(--user-report-border);
+}
+
+.userReportDialog[open] summary{
+    align-self: flex-end;
+    background: transparent;
+    border: none;
+    padding: 0;
+}
+
+.userReportDialog[open] summary::after{
+    content: " ✕";
+}
+
+.userReportForm{
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
+.userReportForm textarea{
+    padding: 0.4rem 0.5rem;
+    border: 1px solid #777;
+    border-radius: 0.3rem;
+    font-size: 1rem;
+}
+
+.userReportForm textarea:focus-visible{
+    outline: 3px solid var(--user-report-border);
+    outline-offset: 1px;
+}
+
+.userReportForm button{
+    padding: 0.4rem 0.75rem;
+    border: 1px solid #777;
+    border-radius: 0.3rem;
+    background: #fff;
+    cursor: pointer;
+    align-self: flex-end;
+}
+
+.userReportForm button:focus-visible{
+    outline: 3px solid var(--user-report-border);
+    outline-offset: 1px;
+}

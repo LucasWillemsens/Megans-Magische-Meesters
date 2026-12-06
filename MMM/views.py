@@ -150,6 +150,7 @@ def demoSettings(request):
         "saveHoldUrl": reverse("MMM:setShortcutHold"),
         "specialsAutochoose": specials_autochoose(request),
         "toggleSpecialsUrl": reverse("MMM:toggleSpecialsAutochoose"),
+        "toggleUserReportsUrl": reverse("MMM:toggleUserReports"),
     }
     return _render(request, "MMM/settings.jinja2", context)
 

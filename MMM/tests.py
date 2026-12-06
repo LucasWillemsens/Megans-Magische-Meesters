@@ -60,6 +60,7 @@ from .models import (
     Game,
     GameCard,
     Player,
+    SiteSetting,
 )
 
 ADMIN_ACCOUNT_EMAIL = "paintedpillars@gmail.com"
@@ -22041,3 +22042,192 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         "done",
                         "The surfaced record renders completed, not planned.",
                     )
+
+
+class UserReportEndToEndTests(BattleBoardFixture):
+    """Every Magical Masters page carries a small floating report form for
+    signed-in players. Sending a note records it — with the page it was
+    written on, the game that page showed, and who reported it when — as
+    one '## User report:' entry of roadmap/ideas.md, and queues an agent
+    prompt carrying the same page context, then lands back on the reported
+    page confirming the recording; an agent server that does not answer
+    leaves the entry recorded and says so. The form is served only while
+    the admin account keeps the user-reports switch on — the settings page
+    carries the switch, only the admin sees it, and only the admin's post
+    changes it — and a switched-off site serves no form and records no
+    report. Anonymous visitors never see the form, their posts are sent to
+    the sign-in page, and a note of nothing is rejected without writing
+    anything."""
+
+    def _linked_account(self, player, username, email):
+        account = _verified_account(username, email)
+        player.account = account
+        player.save(update_fields=["account"])
+        return account
+
+    def test_a_signed_in_player_reports_a_page_and_the_agent_loop_picks_it_up(self):
+        report_url = reverse("MMM:submitUserReport")
+        game_url = reverse("MMM:viewGame", args=[self.game.id])
+        note = "The enemy deck count renders one too high.\nIt happens after a draw."
+
+        self.assertNotIn(
+            'class="userReport"', self.client.get(game_url).content.decode()
+        )
+        self.assertRedirects(
+            self.client.post(report_url, {"note": "x", "page": game_url}),
+            f"{reverse('account_login')}?next={report_url}",
+        )
+
+        with tempfile.TemporaryDirectory() as scratch:
+            working_repo = Path(scratch) / "working-repo"
+            working_repo.mkdir()
+            with override_settings(WORKING_REPO=working_repo):
+                self.client.force_login(
+                    self._linked_account(
+                        self.human, "human.player", "human.player@gmail.com"
+                    )
+                )
+                for page_url in (
+                    reverse("MMM:titlePage"),
+                    reverse("MMM:deckPage"),
+                    game_url,
+                ):
+                    page = self.client.get(page_url).content.decode()
+                    self.assertIn(f'action="{report_url}"', page)
+                    self.assertIn(
+                        f'<input type="hidden" name="page" value="{page_url}">',
+                        page,
+                    )
+                    self.assertIn('name="note"', page)
+
+                with mock.patch.object(opencode_server, "send_prompt") as send_prompt:
+                    response = self.client.post(
+                        report_url, {"note": note, "page": game_url}
+                    )
+                send_prompt.assert_called_once()
+                prompt_text = send_prompt.call_args.args[0]
+                for carried_context in (game_url, f"game {self.game.id}", "roadmap/ideas.md"):
+                    self.assertIn(carried_context, prompt_text)
+                self.assertIn(
+                    "User report: The enemy deck count renders one too high.",
+                    send_prompt.call_args.kwargs["title"],
+                )
+                self.assertRedirects(response, f"{game_url}?userReport=recorded")
+                recorded_page = self.client.get(
+                    f"{game_url}?userReport=recorded"
+                ).content.decode()
+                self.assertIn("Your report was recorded.", recorded_page)
+
+                ideas_file = working_repo / "roadmap" / "ideas.md"
+                recorded_entry = ideas_file.read_text()
+                self.assertIn(
+                    "## User report: The enemy deck count renders one too high.",
+                    recorded_entry,
+                )
+                self.assertIn("It happens after a draw.", recorded_entry)
+                self.assertIn(f"- page: {game_url}", recorded_entry)
+                self.assertIn(f"- game: {self.game.id}", recorded_entry)
+                self.assertRegex(
+                    recorded_entry, r"- reported by Human at \d{2} \w+ \d{4} \d{2}:\d{2}"
+                )
+
+                with mock.patch.object(
+                    opencode_server, "send_prompt", side_effect=OSError("no service")
+                ):
+                    unreached_response = self.client.post(
+                        report_url, {"note": "Second note on the same page.", "page": game_url}
+                    )
+                self.assertRedirects(
+                    unreached_response, f"{game_url}?userReport=agent-unreached"
+                )
+                unreached_page = self.client.get(
+                    f"{game_url}?userReport=agent-unreached"
+                ).content.decode()
+                self.assertIn(
+                    "Your report was recorded, but no agent could be reached to pick it up.",
+                    unreached_page,
+                )
+                self.assertIn(
+                    "## User report: Second note on the same page.",
+                    ideas_file.read_text(),
+                )
+
+                with mock.patch.object(opencode_server, "send_prompt"):
+                    self.client.post(
+                        report_url,
+                        {"note": "Deck page note.", "page": reverse("MMM:deckPage")},
+                    )
+                deck_entry = ideas_file.read_text()
+                deck_entry_section = deck_entry.partition("## User report: Deck page note.")[2]
+                self.assertIn("- page: /MMM/deck/", deck_entry_section)
+                self.assertNotIn(
+                    "- game:", deck_entry_section,
+                    "A report written on a page without a game carries no game line.",
+                )
+
+                for rejected_post in (
+                    {"note": "   ", "page": game_url},
+                    {"note": "A note without a page.", "page": "https://evil.example/MMM/"},
+                ):
+                    self.assertEqual(
+                        self.client.post(report_url, rejected_post).status_code,
+                        400,
+                        f"A malformed report is rejected: {rejected_post}",
+                    )
+                self.assertEqual(
+                    ideas_file.read_text().count("## User report:"), 3,
+                    "A rejected report writes nothing.",
+                )
+
+    def test_the_user_reports_switch_is_admin_only_and_takes_the_form_off_the_pages(self):
+        admin = _verified_account("paintedpillars", ADMIN_ACCOUNT_EMAIL)
+        player_account = self._linked_account(
+            self.human, "someone.else", "someone.else@gmail.com"
+        )
+        settings_url = reverse("MMM:demoSettings")
+        toggle_url = reverse("MMM:toggleUserReports")
+        game_url = reverse("MMM:viewGame", args=[self.game.id])
+        report_url = reverse("MMM:submitUserReport")
+
+        self.client.force_login(player_account)
+        player_settings = self.client.get(settings_url).content.decode()
+        self.assertNotIn("User reports", player_settings)
+        self.assertNotIn(f'action="{toggle_url}"', player_settings)
+        self.assertEqual(
+            self.client.post(toggle_url, {"enable": "false"}).status_code, 403
+        )
+        player_game_page = self.client.get(game_url).content.decode()
+        self.assertIn('class="userReport"', player_game_page)
+
+        self.client.force_login(admin)
+        admin_settings = self.client.get(settings_url).content.decode()
+        self.assertIn("User reports", admin_settings)
+        self.assertIn(f'action="{toggle_url}"', admin_settings)
+        self.assertRegex(admin_settings, r'data-user-reports="enabled"')
+        self.assertIn("Disable user reports", admin_settings)
+
+        self.client.post(toggle_url, {"enable": "false"})
+        disabled_settings = self.client.get(settings_url).content.decode()
+        self.assertRegex(disabled_settings, r'data-user-reports="disabled"')
+        self.assertIn("Enable user reports", disabled_settings)
+        disabled_game_page = self.client.get(game_url).content.decode()
+        self.assertNotIn('class="userReport"', disabled_game_page)
+        self.assertEqual(
+            self.client.get(settings_url).content.decode().count("userReport.css"), 0
+        )
+        with tempfile.TemporaryDirectory() as scratch:
+            with override_settings(WORKING_REPO=Path(scratch) / "working-repo"):
+                self.assertEqual(
+                    self.client.post(
+                        report_url, {"note": "x", "page": game_url}
+                    ).status_code,
+                    404,
+                )
+                self.assertFalse(
+                    (Path(scratch) / "working-repo" / "roadmap" / "ideas.md").exists()
+                )
+
+        self.client.post(toggle_url, {"enable": "true"})
+        self.assertIn(
+            'class="userReport"', self.client.get(game_url).content.decode()
+        )

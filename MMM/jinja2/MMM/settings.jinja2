@@ -69,6 +69,27 @@
         </form>
     </div>
 
+    {% if isAdminAccount %}
+    <div class="demoSettingsPanel">
+        <h2> User reports </h2>
+        <p>
+            The report form every Magical Masters page carries for signed-in
+            players, recording their note in roadmap/ideas.md for the agent
+            loop to pick up. Turn it off and no report form is served anywhere.
+        </p>
+        <p class="demoSettingState" data-user-reports="{{ 'enabled' if userReportsEnabled else 'disabled' }}">
+            On-page user reports are {% if userReportsEnabled %}enabled{% else %}disabled{% endif %}.
+        </p>
+        <form method="post" class="demoNameForm" action="{{ toggleUserReportsUrl }}">
+            {{ csrf_input }}
+            <input type="hidden" name="enable" value="{{ 'false' if userReportsEnabled else 'true' }}">
+            <button type="submit" draggable="false">
+                {% if userReportsEnabled %}Disable user reports{% else %}Enable user reports{% endif %}
+            </button>
+        </form>
+    </div>
+    {% endif %}
+
     {% if user.is_authenticated %}
     <div class="demoSettingsPanel">
         <h2> Account </h2>
