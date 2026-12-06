@@ -16955,11 +16955,6 @@ class _BrowserDom:
 
 
 _MINDMAP_DOM_STUB_JS = r"""
-// A minimal DOM built from the browser-parsed page, enough for the real
-// dashboard.js to collect the mindmap, slice it by level, drill into its
-// goals, navigate the map from the selected goal's breadcrumb segments,
-// drag its areas and goals by mouse or touch, save their order, and
-// open a selected goal in the detail sidebar.
 const HARNESS_GOAL_ORDER_URL = '__GOAL_ORDER_URL__';
 const HARNESS_DELETE_URL = '__DELETE_GOALS_URL__';
 const HARNESS_CREATE_URL = '__CREATE_GOAL_URL__';
@@ -17289,7 +17284,6 @@ const fireElement = (element, type, event) => {
 """
 
 _MINDMAP_DOM_DRIVER_JS = r"""
-// ---- driver: what the user sees and does on the rendered dashboard ----
 const assert = (condition, message) => {
     if (!condition) {
         throw new Error('mindmap harness assertion failed: ' + message);
@@ -17307,11 +17301,6 @@ const levelSelect = document.getElementById('dashboardMindmapLevelSelect');
 const newGoalForm = document.querySelector('.dashboardMindmapNewGoalForm');
 const newGoalButton = newGoalForm.querySelector('.dashboardMindmapNewGoal');
 
-// The page opens from a description save — the redirect every save lands
-// on — so the saved goal is open in the sidebar, and because it lives one
-// level beneath the top one, the map has drilled into the area that holds
-// it: only that area's children render, each without its own children,
-// the traversed path leading back as a breadcrumb.
 const placeholder = document.querySelector('.dashboardGoalDetailPlaceholder');
 const detailBody = document.querySelector('.dashboardGoalDetailBody');
 const detailName = document.querySelector('.dashboardGoalDetailName');
@@ -17351,7 +17340,6 @@ assert(allNodes.filter((node) => node.classList.contains('dashboardMindmapOpen')
 assert(document.body.classes.has('dashboardPlanningBoard'),
     'the planning view pins the page against touch scrolling while it is shown');
 
-// The selected goal links the sessions of the last week whose titles name it.
 const sessionsBlock = document.querySelector('.dashboardGoalSessions');
 const sessionLinks = document.querySelectorAll('.dashboardGoalSessionList a');
 assert(!sessionsBlock.hidden, 'a goal a recent session names shows its recent sessions');
@@ -17364,7 +17352,6 @@ assert(nodesByPath.get('done/unrelated') === undefined
         && allNodes.find((node) => node.dataset.path.startsWith('done/unrelated')) === undefined,
     'a done goal of an area the roadmap no longer tracks never renders');
 
-// Selecting the completed subgoal of the work-in-progress area.
 const completedNode = nodesByPath.get('done/dashboard-usability/agent-session-history');
 assert(completedNode !== undefined, 'a completed subgoal of a work-in-progress goal renders');
 assert(!completedNode.draggable, 'a delivered subgoal cannot be dragged');
@@ -17391,8 +17378,6 @@ assert(visiblePaths().join('|') === [
     'selecting a visible goal keeps the level the user is looking at');
 assert(sessionsBlock.hidden, 'a goal no recent session names shows no sessions');
 
-// The deeper control drills into one node's children, and the breadcrumb
-// leads back up the traversed path.
 fireElement(unifiedNode.querySelector('.dashboardMindmapDeeper'), 'click', { stopPropagation() {} });
 assert(visiblePaths().join('|') === 'roadmap/dashboard-usability/unified-project-tree/description-paths',
     'the deeper control shows only that node\'s subgoals: ' + visiblePaths().join('|'));
@@ -17402,11 +17387,6 @@ const leafNode = nodesByPath.get('roadmap/dashboard-usability/unified-project-tr
 fireElement(leafNode, 'click');
 assert(detailName.textContent === 'description-paths', 'selecting the leaf goal opens it');
 
-// The sidebar's breadcrumbs navigate the map's traversal: every goal
-// segment is a link that drills the view into that goal, making it the
-// current node with its children shown beneath it — the selected goal's
-// own segment included, a goal without subgoals visibly blocked with its
-// reason, and the sidebar keeping the selected goal open throughout.
 const areaChildrenPaths = [
     'roadmap/dashboard-usability/unified-project-tree',
     'roadmap/dashboard-usability/roadmap-done-mindmap',
@@ -17447,9 +17427,6 @@ assert(visiblePaths().join('|') === 'roadmap/dashboard-usability/unified-project
 assert(breadcrumbTexts().join('|') === '‹ Level 3|›|dashboard-usability|›|unified-project-tree',
     'the traversed path the segment returns to leads the map: ' + breadcrumbTexts().join('|'));
 
-// A goal delivered but not yet accepted — its roadmap copy still in the
-// plan, its done counterpart delivered — opens marked in progress, and
-// its own breadcrumb segment drills the map into it.
 fireElement(areaJump, 'click');
 assert(visiblePaths().join('|') === areaChildrenPaths.join('|'),
     'the root-level goal segment returns to its filtered view');
@@ -17475,8 +17452,6 @@ assert(visiblePaths().join('|') === areaChildrenPaths.join('|'),
 assert(breadcrumbTexts().join('|') === '‹ Level 2|›|dashboard-usability',
     'the traversed path shortens with the jump: ' + breadcrumbTexts().join('|'));
 
-// The level selector shows every goal of one depth at once; the
-// breadcrumb's leading control returns to it from a drill.
 const backToLevel = breadcrumb.children[0];
 assert(backToLevel.tagName === 'BUTTON' && backToLevel.textContent === '‹ Level 2',
     'the breadcrumb leads with the way back to the level view');
@@ -17497,8 +17472,6 @@ assert(Array.from(levelSelect.children).map((option) => option.value).join(',') 
     'the selector offers the depth levels the tree reaches');
 assert(levelSelect.value === '2', 'the selector shows the level the map is on');
 
-// The root nodes drag into a new saved order, saving the roadmap's own
-// area listing, and the save carries the level it happened at.
 levelSelect.value = '1';
 fireElement(levelSelect, 'change');
 assert(visiblePaths().join('|') === 'roadmap/dashboard-usability|roadmap/second-area',
@@ -17529,8 +17502,6 @@ assert(rootCapture.values.order === 'second-area,dashboard-usability',
 assert(rootCapture.values.level === '1' && rootCapture.values.focus === '',
     'the save carries the level it happened at');
 
-// Dragging a listed goal at a deeper level saves its area's own
-// description, and the save carries that level.
 levelSelect.value = '2';
 fireElement(levelSelect, 'change');
 const childDragged = nodesByPath.get('roadmap/dashboard-usability/roadmap-done-mindmap');
@@ -17551,8 +17522,6 @@ assert(childCapture.values.order === 'roadmap-done-mindmap,unified-project-tree'
 assert(childCapture.values.level === '2' && childCapture.values.focus === '',
     'the save carries the level it happened at');
 
-// The new-goal control: blocked on a level deeper than the top one,
-// aimed at the drilled goal once the map is inside one.
 assert(newGoalButton.disabled === true
         && newGoalButton.getAttribute('title') === 'Drill into a goal to create one beneath it.',
     'a level deeper than the top one blocks the new-goal control and explains itself');
@@ -17571,9 +17540,6 @@ assert(createCapture.values.parent === 'roadmap/second-area'
         && createCapture.values.name === 'driver-created-goal',
     'the posted creation names the parent and the new goal');
 
-// Marking goals for deletion: a checkbox on every roadmap goal, none on
-// the delivered subgoal's node, and the delete control posts the marked
-// selection at one click.
 fireElement(breadcrumb.children[0], 'click');
 const levelTwoAfterDrag = [
     'roadmap/dashboard-usability/roadmap-done-mindmap',
@@ -17624,13 +17590,6 @@ assert(deleteCapture.values.paths
 assert(deleteCapture.values.level === '2' && deleteCapture.values.focus === '',
     'the deletion carries the level it happened at');
 
-// Touch input orders the same goals the mouse drags order: the drag
-// lifts once the finger moves past a small slop — from then on it
-// blocks the page's scrolling — and it lands the reorder and posts
-// the order where the finger releases; a tap without movement keeps
-// the native click path that selects the goal; a cancelled or
-// scroll-losing gesture posts nothing, and the page's scrolling
-// returns once every gesture has ended.
 const documentTouch = (type, touch, cancelable) => {
     const event = {
         touches: [touch],
@@ -17706,9 +17665,6 @@ assert((documentListeners['touchmove'] || []).length === 0,
     'the scroll-losing gesture detaches its touch listeners');
 Date.now = realDateNow;
 
-// The landing view's mode summaries open their modes at a click, a goal
-// in progress opens the mindmap with its own description, and the pages'
-// links open the overview, the sub pages, and back.
 const modeSummaries = document.querySelectorAll('.dashboardModeSummary');
 assert(modeSummaries.length === 3, 'the overview renders the three mode summaries');
 const activeSectionIds = () => document.querySelectorAll('.dashboardSection')
@@ -17791,7 +17747,6 @@ console.log(JSON.stringify({
 
 
 _CONFIRM_ACTIONS_DOM_DRIVER_JS = r"""
-// ---- driver: what the user sees and does with the confirm-gated actions ----
 const HARNESS_MERGE_URL = '__MERGE_PR_URL__';
 const HARNESS_DEPLOY_URL = '__DEPLOY_URL__';
 const assert = (condition, message) => {
@@ -17876,350 +17831,7 @@ console.log(JSON.stringify({
 
 
 class OrchestrationDashboardEndToEndTests(TestCase):
-    """The orchestration dashboard serves one page per view to the
-    designated admin account, opened from the overview: a deployment
-    without the flag serves nothing of it, every other account is
-    denied, and the admin landing page links the dashboard only where
-    the deployment serves it. The overview is three mode summaries, a
-    click anywhere on one opening its mode's page: planning the goals
-    in progress in the priority order the roadmap's own listing gives
-    them, each name painted with its mindmap priority color and each
-    followed by its top subgoals in the priority order its own
-    description's subgoal lines give them — a subgoal in progress
-    emphasized, one delivered dimmed, an unlisted one muted — each
-    name opening the mindmap on its own goal; operational the
-    day-fresh sessions — the running ones marked live — each opening
-    its read-only history, beside
-    the line the agents' steering currently carries, nothing at all
-    while no steering exists; improving the rule candidates as open
-    points of criticism, nothing while none exist, beside the newest
-    entry of every recently written scratchpad and lessons file — its
-    first characters — so the user sees at a glance what the agents
-    ran into and how they keep their notes; and a summary whose source
-    holds nothing renders nothing, no counts and no placeholder text
-    anywhere. Every mode page carries the way back to the overview,
-    and the sub pages the way back to the mode page that links them —
-    the planning page linking the top priorities, the improving page
-    the rules and the agents — and the sidebar with links to every
-    page is gone. Every displayed file — a goal's description, a
-    memory ladder file, a rule, an agent definition, a context file —
-    is always in edit mode: its content sits in the editable field
-    with the save button beside it, no separate read-only display and
-    no disclosure to open first.
-
-    The planning page's mindmap shows the roadmap the user plans
-    with, one level at a time so it fits the screen: every roadmap
-    area a top-level node with its goals beneath it — never a
-    roadmap/ or done/ root node — a goal that also exists under
-    done/ marked in progress, the goals delivered beneath that
-    goal's done counterpart hanging beneath it as completed subgoals,
-    and a done area the roadmap no longer tracks rendered nowhere; a
-    directory without its own description no node but its goals
-    spliced beneath their nearest goal ancestor. The depth-level
-    selector shows every goal of one depth at once, each node
-    without its children, the areas of the top level by default; the
-    deeper button beside a node shows only that node's subgoals, and
-    the traversed path leads back as a breadcrumb whose segments and
-    leading level control return to any level of it; the save of a
-    drag or a deletion carries the level and drill focus it happened
-    at, so the reloaded map reopens the same slice. Selecting a node
-    opens its description as the editable field it always is in the
-    sidebar beside the map with breadcrumbs that identify its
-    repository-relative path and navigate the map's traversal — every
-    goal segment drilling the view into that goal, making it the
-    current node with its children shown beneath it, the selected
-    goal's own segment included, a goal without subgoals visibly
-    blocked with its reason — the
-    page ships every goal's details as one payload so selection needs
-    no reload — and the sidebar saves edits to the description file
-    and re-opens the saved goal, while descriptions the map does not
-    show are rejected as undisplayed. A node's size is its goal's
-    descendant count unless a valid standalone 'size: N' line
-    overrides it, and its color is its priority, the order of the
-    subgoal lines in the listing description — the roadmap's own
-    description.txt for the areas, the level-1 description.txt
-    beneath it. Dragging a listed goal — or a listed area, whose
-    root nodes drag like any other — saves its new order by
-    rewriting only those subgoal or area-listing lines — each moved
-    whole, every other line preserved, STEERING.md and every other
-    file untouched — and the saved order drives the node colors
-    after reload; a path outside the displayed level-1 descriptions
-    and the roadmap's own listing, or an order that does not match
-    the goals it lists, is rejected without writing anything. The
-    new-goal form creates a child goal beneath the goal the map is
-    drilled into, or a new area at the top level: a new directory
-    with its own empty description, listed by a subgoal line
-    appended to the parent's own description — creating that
-    listing for the roadmap's areas or a goal without one — and the
-    redirect opens the new goal in the sidebar; a parent outside the
-    roadmap's goals, or a name that is not one safe unused directory
-    segment, is rejected without creating anything. Every roadmap
-    goal carries the selection control deletion needs and marking
-    goals visibly distinguishes them — a delivered subgoal carries
-    none, because the plan cannot delete its own history — and with
-    at least one goal marked the delete control wakes and removes
-    the marked selection at one click, subgoals included. Deleting
-    the marked selection removes each selected goal's directory from
-    the roadmap, subgoals and every file beneath it included — a
-    goal also under done/ losing only its roadmap copy, its
-    delivered record kept — and the subgoal-list lines that name
-    them leave the listing description's plan text, the roadmap's
-    own area listing included, so the deleted goals leave the plan —
-    a deleted work-in-progress goal's delivered record surfacing
-    under its area as a completed subgoal, the history the map
-    keeps; a selection that names no goal, a delivered record, a
-    file, or anything outside the roadmap's goal directories is
-    rejected without deleting anything.
-
-    The operational page opens at its top with the repository's open
-    changes on the left beside the machine's running sessions: the open
-    changes are the output of git status on the repository root, one
-    row per change — the two-letter state git reports beside the path
-    it names — quiet while the repository holds none and its clear
-    note while git cannot answer; the running sessions are the live
-    OpenCode server's report of which
-    sessions run right now and what each works on — title, agent,
-    model, and the tokens consumed, each opening the same read-only
-    history the listing opens, a running session of another
-    repository rendering nowhere. The parked-questions queue follows
-    them, listing every open 'Parked question:' line of the roadmap
-    goals' scratchpads and the roadmap's own ideas.md — the marker
-    the devops agent leaves when a prompt is too vague to interpret,
-    a decided one rewritten 'Resolved question:' and gone — the most
-    recently written file first, each row opening the mindmap on the
-    goal that holds it, an ideas row linking none, and, when a
-    day-fresh session's last message states the question, carrying
-    the reply link that opens the prompt form with that session
-    chosen; no parked question leaves the queue quiet. The steering
-    edit and the prompt form share one row beneath the queue, the
-    steering edit the row's one third and the prompt box its two
-    thirds: the
-    steering form's save edits
-    that repository's STEERING.md and lands back on the page; the
-    prompt form offers a new session and every
-    day-fresh one as its target, an idle one resuming with the
-    prompt: a prompt to a new session has the server create it in
-    the working repository — under the title the form carries and
-    the agent its picker names, the repository's agent definitions,
-    both of which the create leaves out when the form carries
-    neither — and deliver the typed text, a prompt to a named
-    session delivers the text without creating anything, both
-    landing back
-    on the page with the confirmation naming the session the prompt
-    reached and the new session joining the running ones — and the
-    listing beneath carries
-    the repository's day-fresh sessions, newest first
-    and concise — no session id, agent, model, or message count
-    among its columns, the created and updated fields nothing but
-    the clock time, and each row's bounded summary of the session's
-    agent-relevant text — prompts and assistant replies, never the
-    tool or internal parts — with the control beneath it, present
-    exactly when the repository holds older sessions, widening the
-    listing to every recorded session and carrying its own control
-    back to the day-fresh one. The token usage follows the listing:
-    the day's, the calendar week's, and the calendar month's token
-    figures and cost, each the statistics the server totals for that
-    range of the deployment's local time, beside the signed-in
-    workspace's usage limits — every Go meter's fill with when it
-    resets, the meter that has limited the account saying so, and
-    the budgets' spends — and a server that does not answer leaves
-    every live block showing its unreachable state while the page
-    keeps working, a prompt it cannot take answered the same way:
-    the error note says the prompt went nowhere, a server that
-    rejects a prompt because its session no longer exists says so
-    too, and a prompt of nothing but whitespace is not sent at all.
-    The open pull requests close the page beneath the listing and
-    its token usage: gh's own list of the repository's open pull
-    requests, each row its title linking its GitHub page with its
-    number beside it, its clear note while gh cannot answer and its
-    quiet one while none is open; each merge sits behind its own
-    confirm, so the checked confirmation and one click has gh merge
-    the pull request on GitHub and delete its branch — landing back
-    on the page with the note naming the merged pull request —
-    while an unchecked confirmation is refused, a number that names
-    no pull request is refused without merging anything, and a
-    merge gh refuses is answered with gh's own reason; the
-    production redeploy beneath the list, behind its own confirm,
-    starts the repository's own production deploy manager in the
-    background — its gates, state recording, and server swap
-    happening in its own serialized process, its output appended to
-    the deploy log beside the state it keeps — an unchecked
-    confirmation refused the same way, and no agent involved in any
-    of it, only the scripts themselves.
-    Every goal's view links the sessions
-    of the last week whose titles name that goal, newest first and
-    each opening its read-only history: a session older than the
-    listing's day but inside that week still links from its goal, a
-    week-stale one links from nowhere, and opening a session from
-    the listing or from its goal shows its complete message history,
-    every message type and part in message order, with the session's
-    and the messages' agent identity. A session of another
-    repository, an unknown id, and a session with no messages cannot
-    leak or break: the first two answer not found, the third renders
-    a clear empty history, and a machine with no OpenCode database
-    keeps the dashboard usable with an empty session listing. Session
-    data is local storage, never a repository file, and stays
-    read-only.
-
-    The improving page leads with the rule candidates: every
-    candidates.md's candidates render in their own always-visible list
-    above everything else the page shows — a candidates.md without
-    candidates rendering nothing for them — each candidate carrying
-    plain buttons where the drag-drop used to be: an inline edit
-    textarea holding the candidate's own section text, its heading line
-    included, whose save rewrites only that section of its candidates.md
-    — every other byte preserved, a marked section's marker line with
-    it — and rejects a text without its heading line, a rename onto
-    another candidate's name, a candidate the file does not hold, and a
-    path outside the displayed candidates.md files; an accept that
-    promotes the candidate into a new rule — the rules-management
-    format's rule file beneath rules/ with the candidate's body as its
-    description and the recording goal as its context, the v1 entry
-    appended to the rules.md version log naming the candidates.md it
-    came from, the resolved entry removed from its candidates.md —
-    landing on the rules page that shows the new rule editable; a deny
-    that withdraws the candidate — the entry removed and the denial
-    recorded as a dated lesson beside the candidates.md that held it,
-    carrying the candidate's own substance and the instruction not to
-    re-propose it; and a start prompt that posts the candidate's
-    resolution prompt — its title the candidate's own — through the same
-    send-prompt endpoint the operational page's form uses, so a new
-    agent session picks the candidate up. The memory ladder's own
-    review queues the same way: every memory file the page shows —
-    nested in done work or trailing beneath — carries the selection
-    checkbox, and the bar above the candidates hands the selection, or
-    every memory file at once, to the critic agent as one queued
-    prompt naming the files' paths and the memory and rules
-    conventions to consolidate them under — a path outside the
-    displayed memory files, or a review naming none, refused without
-    prompting anyone. The idea capture follows the
-    candidates: a text the user
-    types and saves appends as one new '## '-headed entry to the
-    roadmap's own ideas.md — created by the first capture, the idea's
-    first line the entry's heading and its remaining lines the body,
-    the text stored verbatim — and the captured ideas list beneath the
-    form shows every stored entry for later review, newest last, each
-    carrying its convert-to-goal control: one queued prompt to the
-    brainstorm agent — think the idea through, compare it with the
-    active goals in roadmap/, and propose where its goal lands, the
-    critic agent deciding the placement and writing only the compact,
-    core idea of the new goal — a
-    repository that captured none listing nothing for them; a text of
-    nothing but whitespace is answered with the validation message
-    rather than stored. The delivered root goals of done/ follow,
-    each with the description of its delivered work as the editable
-    field it always is — the raw text, attribution line included, so
-    editing that line moves the item in the view's order — the
-    read-only histories of the sessions its standalone 'Sessions:'
-    line names, an id this machine holds no recorded session of
-    quietly absent, the items whose attributed sessions are the most
-    recent first and the ones naming no recorded session following by
-    their files' last modification time; its delivered subgoals nest
-    collapsed inside it, in the order its own description lists them,
-    each opening to its own description; and the memory ladder files
-    — the scratchpad, lessons, and candidates files beneath roadmap/
-    and done/ — place themselves under the goal they belong to, a
-    file whose goal no done item carries staying in the view's own
-    trailing list, every one always in edit mode. The improving page's rules page
-    shows the version log rules.md first, then every rule in rules/,
-    and the agents page the agent definitions beside the context
-    files agents read, every file always in edit mode. The planning
-    page's top-priorities page lists the rules and rule candidates
-    marked as needing extra attention for the current planning,
-    identified as such, while the rules page and the improving page's
-    candidate lists keep showing every item: every rule file in
-    rules/ and every candidate row carries its marking checkbox, the
-    rules.md version log none, because a log is not a rule. Marking
-    writes a standalone 'priority: current' line into the rule's
-    file or the candidate's own section, so the mark lives with its
-    text and every editable field keeps it editable; the redirect
-    returns to the section the marked row lives in, the section's
-    rows render their checkboxes in the saved state, and unmarking
-    from the top-priorities page removes the item from it. The
-    existing candidates.md text edit keeps its contract with a mark
-    present: the marked section rewrites whole with its line, every
-    other byte preserved. A mark outside the rule files in rules/ —
-    the version log, another displayed file, a missing file, a path
-    outside the repository — or a candidate name the file does not
-    hold exactly once is rejected without writing anything. Saving an
-    edited displayed file rewrites that file and shows the updated
-    content with a confirmation on reload, while paths that name no
-    existing displayed file — missing, undisplayed, or outside the
-    repository — are rejected without creating or changing anything.
-    A repository with no roadmap goal descriptions renders the
-    mindmap empty, and a repository whose roadmap goals all lost
-    their done counterparts keeps rendering them as planned. The
-    mindmap also works in a real browser's document: the served
-    markup builds one labeled, correctly nested node per goal, so
-    nothing is swallowed or misplaced; opening the page straight
-    onto the mindmap — the view every drag's save lands on — shows
-    one level at a time, the saved description's goal opened in the
-    sidebar with only its level's siblings rendered and the
-    traversed path leading back as a breadcrumb; the deeper button
-    shows only that node's subgoals, a node without subgoals carries
-    none, the depth-level selector shows every goal of one depth,
-    and the breadcrumb's segments and leading level control lead
-    back up the traversed path; selecting a node fills the sidebar
-    with its breadcrumbs and description field, whose segments
-    navigate the map's traversal — the root-level goal segment
-    filtering the view to that goal's children, an earlier segment
-    returning to the view where that goal was the current node, the
-    selected goal's own segment drilling the map into that goal as
-    well, and a goal without subgoals visibly blocked with its
-    reason; dragging a listed area or goal
-    visibly moves it, posts its order — the areas into the roadmap's
-    own listing — and each order round-trips into the listing
-    description's lines, driving the node colors after reload while
-    every other line and STEERING.md stay untouched; the same drag
-    works with touch input, lifting past the finger's slop, blocking
-    the page's scrolling while it lasts, saving the order where the
-    finger releases, a plain tap keeping the click path that selects
-    the goal and a cancelled or scroll-losing gesture saving nothing;
-    the new-goal form posts the drilled goal as its
-    parent, blocked with an explanation on a level deeper than the
-    top one. Marking a roadmap goal's checkbox visibly selects it and
-    wakes the blocked delete control — a delivered subgoal carries no
-    checkbox — and the delete control posts the marked selection at
-    one click, whose deletion round-trips: the marked goals'
-    directories and their subgoals vanish from the roadmap, the
-    area's plan text loses their entries, their done records stay —
-    a deleted work-in-progress goal's delivered record surfacing as
-    a completed subgoal — and the reloaded map renders the plan
-    without them; and the pages' links work in the same document —
-    a mode summary opening its mode, a goal in progress opening the
-    mindmap on its description, the planning page linking the top
-    priorities and the improving page the rules, each page's back
-    link returning to the page that leads it."""
-
     def _scratch_working_repo(self, repo_root):
-        """A miniature working repository with one recognizable artefact per
-        dashboard section — including the memory ladder's scratchpad,
-        lessons, and three candidates.md files: two whose candidates the
-        journey edits, accepts, and denies and one with no candidates yet,
-        the roadmap-only second area carrying a scratchpad the memory view
-        keeps in its own list of files no done root carries. Its planning
-        mindmap exercises every relationship the map renders: the
-        roadmap's own area listing that drag-orders the top-level nodes,
-        a roadmap area that also exists under done/ — work in progress —
-        with one subgoal delivered under it (a done-only directory),
-        one subgoal delivered but not accepted (directories under both
-        roots), a spliced goal beneath a container without its own
-        description, a second area with its own drag-ordered pair, a
-        done area the roadmap no longer tracks, and every size
-        annotation the mindmap honors, ignores, or strips from prose.
-        Its done/ root carries
-        the deliveries the memory view orders: one attributing recent
-        sessions through its 'Sessions:' line, one attributing older
-        sessions beside an id this machine never recorded, and two
-        naming no sessions whose files the fixture dates apart —
-        standing in for the canonical working repository a production
-        deployment reports on. Its scratchpads park the questions the
-        operational page's queue lists under the 'Parked question:'
-        marker: one goal's thread parks beside a resolved line the
-        queue leaves out, another parks the question the
-        message-filled session's last message states — the row the
-        reply link belongs to — and a delivered goal's scratchpad
-        parks one the queue never reaches."""
         (repo_root / "roadmap" / "dashboard-usability").mkdir(parents=True)
         (repo_root / "roadmap" / "description.txt").write_text(
             "Probe: the roadmap's own area listing, drag-ordered from the top level.\n\n"
@@ -18381,19 +17993,6 @@ class OrchestrationDashboardEndToEndTests(TestCase):
         return repo_root
 
     def _fake_opencode_db(self, db_path, directory):
-        """A copy of the storage shape the dashboard reads from OpenCode's
-        local database, holding for the given working repository one
-        message-filled session — whose final message ends on the
-        question a roadmap scratchpad parks, so the parked-questions
-        queue finds the session to reply to — one recent session whose
-        title names a
-        mindmap goal, one session with no messages, one session older
-        than the listing's day but inside the goal links' week, and one
-        older than that week — every age counted from the moment the
-        fixture runs — beside one session of an unrelated directory.
-        Returns the created and updated epochs it planted, so the times
-        the dashboard renders for a session can be checked against what
-        that session's row actually says."""
         now_ms = int(time.time() * 1000)
         minute_ms = 60 * 1000
         day_ms = 24 * 60 * minute_ms
@@ -18566,23 +18165,6 @@ class OrchestrationDashboardEndToEndTests(TestCase):
         return session_times
 
     def _fake_opencode_server(self, scratch, working_repo, session_times):
-        """A local HTTP stand-in for the OpenCode server's API, serving
-        the probe payloads the dashboard's live blocks read: the running
-        sessions it reports — one of the working repository, one of
-        another directory — each running session's own info, the token
-        statistics for every range the dashboard asks for, and the
-        signed-in workspace's usage limits. It also takes the
-        dashboard's write: a session the prompt form creates in the
-        working repository starts reporting itself as running under the
-        agent and title the create carried, its prompt is admitted, a
-        prompt to the day-fresh idle session the picker offers is
-        admitted too — the server resuming it — and every prompt to an
-        id it never created or no longer holds is rejected. It answers
-        only the Basic credentials the real server expects, records
-        the ranges the statistics requests carried and the session
-        creates and prompts the dashboard sent, and writes the service
-        discovery file the dashboard reads the server's url and
-        password from."""
         probe_now_ms = int(time.time() * 1000)
         hour_ms = 60 * 60 * 1000
         day_ms = 24 * hour_ms
@@ -22227,68 +21809,6 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                 server.close()
 
     def test_the_mindmap_slices_levels_drills_and_saves_through_a_browser_dom(self):
-        """The dashboard's mindmap works in a real browser's document, not
-        only in Python's lenient parser: the served markup builds one
-        labeled, correctly nested node per goal — an attribute value that
-        never closes would swallow the labels and splice the browser's
-        tree, so the browser-built tree is compared with the tree the
-        server intends. The map opens on one level at a time, so it fits
-        the screen: a page loaded from a description save — the redirect
-        every save lands on — opens the saved goal in the sidebar and
-        shows only the sibling goals of the level it lives in, each
-        without its children, the traversed path leading back as a
-        breadcrumb; the deeper button beside a node shows only that
-        node's subgoals, a node without subgoals carries none, and the
-        breadcrumb's segments and leading level control lead back up the
-        traversed path; the depth-level selector shows every goal of one
-        depth across the areas. Selecting the completed subgoal of a
-        work-in-progress goal shows its delivered description marked
-        completed, its breadcrumbs naming its repository-relative path,
-        and exactly the open node is marked. The sidebar's breadcrumbs
-        navigate the map's traversal, the selected goal staying open in
-        the sidebar throughout: the root-level goal segment filters the
-        view to that goal's children, an earlier segment navigates back
-        to the view where that goal was the current node with its
-        children shown, the selected goal's own segment drills the map
-        into that goal as well, and a goal without subgoals is visibly
-        blocked with its reason and navigates nowhere — while the map's
-        own breadcrumb jumps keep reopening the traversed ancestors'
-        children. The root areas themselves drag
-        into a new saved order — posting the roadmap's own area listing
-        — and a listed goal at a deeper level posts its area's own
-        description; each save carries the level it happened at, and the
-        posted orders round-trip: each file keeps every line but names
-        its goals in the dragged order, STEERING.md stays untouched, and
-        the reloaded mindmap paints the dragged goal or area with the
-        first priority color. Touch input orders the same goals: a drag
-        lifts once the finger moves past a small slop — blocking the
-        page's scrolling from then on — and posts the order where the
-        finger releases; a tap without movement keeps the native click
-        path that selects the goal; a cancelled or scroll-losing gesture
-        posts nothing and the page's scrolling returns. While the
-        planning view is the shown mode its body carries the
-        touch-scroll lock: the page itself cannot scroll under a
-        finger — the board area and the description sidebar scroll
-        inside the pinned page — and every other mode frees the
-        page's scrolling again. The new-goal
-        form posts the drilled goal as its parent at one click, blocked
-        with an explanation on a level deeper than the top one. Marking
-        a roadmap goal's checkbox visibly selects it, unmarking clears
-        the mark, the delete control stays blocked with an explanation
-        until a goal is marked — a delivered subgoal carries no
-        checkbox at all — and the delete control posts the marked
-        selection at one click: the marked goals' directories and
-        their subgoals vanish from the roadmap, the area's plan text
-        loses their entries, and the reloaded mindmap renders the
-        plan without them while a deleted work-in-progress goal's
-        delivered record surfaces as a
-        completed subgoal. The overview's mode summaries work in the
-        same document: a click on a summary opens its mode, a goal in
-        progress opens the mindmap with its own description in the
-        sidebar and shows the level it lives in, and the pages' links
-        open the overview, the sub pages, and back — the planning page
-        linking the top priorities, the improving page the rules, each
-        page's back link returning to the page that leads it."""
         dashboard_url = reverse("MMM:dashboard")
         goal_order_url = reverse("MMM:saveGoalOrder")
         delete_goals_url = reverse("MMM:deleteGoals")
@@ -22570,12 +22090,6 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                     )
 
     def _git_repo_with_open_changes(self, repo_root):
-        """The scratch working repository turned into a real git
-        repository whose status carries exactly two open changes: every
-        fixture file committed on one baseline, the steering note
-        modified after it, and one file never committed — so the
-        dashboard's open-changes panel reports what the repository's
-        own git status actually says."""
         import subprocess
 
         def git(*arguments):
@@ -22603,12 +22117,6 @@ class OrchestrationDashboardEndToEndTests(TestCase):
         (repo_root / "untracked-probe.md").write_text("Probe: never committed.")
 
     def _fake_gh_cli(self, scratch, merge_log_path):
-        """A stand-in GitHub CLI the dashboard's pull-request reads and
-        writes go through, as the fake opencode server stands in for the
-        live one: 'pr list' answers the repository's open pull requests
-        as gh's own json; 'pr merge' records its arguments in the merge
-        log — standing in for the merge GitHub took — except one number
-        it refuses on stderr, standing in for a merge GitHub rejects."""
         script_path = Path(scratch) / "fake-gh"
         script_path.write_text(
             "#!/bin/sh\n"
@@ -22633,27 +22141,6 @@ class OrchestrationDashboardEndToEndTests(TestCase):
         return script_path
 
     def test_the_operational_page_leads_with_open_changes_and_merges_a_pull_request(self):
-        """The operational page reads at a glance, top to bottom: its
-        open changes sit on the left of its running sessions at the
-        top — the changes the repository's own git status reports, one
-        row per change with the two-letter state git prints beside the
-        path it names; the steering edit and the prompt box share one
-        row beneath the parked questions, steering the narrow third of
-        it and the prompt the wide two thirds; and the open pull
-        requests close the page beneath the sessions listing and its
-        token usage, each row its title linking its GitHub page with
-        its number beside it. Every merge and the production redeploy
-        sit behind their own confirmations: an unchecked confirmation
-        merges and starts nothing, a checked one has gh itself merge
-        the pull request — the merge commit on GitHub and the branch
-        deleted, exactly as the repository's own merges do — landing
-        back on the page naming the merged pull request, while a
-        number that names no pull request and a merge gh refuses are
-        answered with their reasons and change nothing, and the
-        redeploy starts the repository's own deploy manager in the
-        background, its output landing in the deploy log beside the
-        state it keeps — no agent involved anywhere, only the scripts
-        themselves."""
         dashboard_url = reverse("MMM:dashboard")
         merge_pr_url = reverse("MMM:mergePullRequest")
         deploy_url = reverse("MMM:deployProduction")
@@ -22680,10 +22167,6 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                     opencode_server,
                     "opencode_service_path",
                     return_value=Path(scratch) / "absent-service.json",
-                ), mock.patch.object(
-                    dashboard_data,
-                    "gh_executable",
-                    return_value=str(fake_gh),
                 ), mock.patch.object(
                     dashboard_data,
                     "production_deploy_command",
@@ -23328,20 +22811,6 @@ class OrchestrationDashboardEndToEndTests(TestCase):
 
 
 class UserReportEndToEndTests(BattleBoardFixture):
-    """Every Magical Masters page carries a small floating report form for
-    signed-in players. Sending a note records it — with the page it was
-    written on, the game that page showed, and who reported it when — as
-    one '## User report:' entry of roadmap/ideas.md, and queues an agent
-    prompt carrying the same page context, then lands back on the reported
-    page confirming the recording; an agent server that does not answer
-    leaves the entry recorded and says so. The form is served only while
-    the admin account keeps the user-reports switch on — the settings page
-    carries the switch, only the admin sees it, and only the admin's post
-    changes it — and a switched-off site serves no form and records no
-    report. Anonymous visitors never see the form, their posts are sent to
-    the sign-in page, and a note of nothing is rejected without writing
-    anything."""
-
     def test_a_signed_in_player_reports_a_page_and_the_agent_loop_picks_it_up(self):
         report_url = reverse("MMM:submitUserReport")
         game_url = reverse("MMM:viewGame", args=[self.game.id])
@@ -23511,24 +22980,6 @@ class UserReportEndToEndTests(BattleBoardFixture):
 
 
 class UserIdeaEndToEndTests(BattleBoardFixture):
-    """The corner user menu of every demo page opens an idea dialog for
-    signed-in players; a bug found instead belongs to the floating Report
-    button the dialog points at. Saving an idea records it — with the
-    page it was written on, the game that page showed, a
-    roadmap/attachments/ copy of the page's html, and who wrote it when —
-    as one '## User idea:' entry of roadmap/ideas.md, then lands back on
-    the page with the dialog open confirming the recording. The dialog
-    lists the player's own open ideas on that page, each editable there;
-    another player's dialog lists none of them and may not edit them, and
-    another player's same-named idea neither blocks the player's own
-    edit nor takes it, while a name the player holds twice is refused as
-    unresolvable. The admin's improving page shows every player's ideas
-    with their recorded context and edits them there as well. Anonymous
-    visitors never see the dialog, their posts are sent to the sign-in
-    page, and an idea of nothing, a heading of nothing or of more than
-    one line, a page that is not this site's path, or an idea
-    roadmap/ideas.md does not hold is rejected without writing anything."""
-
     def test_a_signed_in_player_writes_edits_and_keeps_page_ideas_in_the_user_menu_dialog(self):
         capture_url = reverse("MMM:captureUserIdea")
         edit_url = reverse("MMM:saveUserIdea")
