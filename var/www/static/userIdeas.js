@@ -6,7 +6,7 @@ if (captureForm) {
         const pageHtml = captureForm.elements.html;
         try {
             const response = await fetch(window.location.href);
-            pageHtml.value = await response.text();
+            pageHtml.value = response.ok ? await response.text() : "";
         } catch (error) {
             pageHtml.value = "";
         }

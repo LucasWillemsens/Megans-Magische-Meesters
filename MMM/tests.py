@@ -22898,13 +22898,15 @@ class UserIdeaEndToEndTests(BattleBoardFixture):
     as one '## User idea:' entry of roadmap/ideas.md, then lands back on
     the page with the dialog open confirming the recording. The dialog
     lists the player's own open ideas on that page, each editable there;
-    another player's dialog lists none of them and may not edit them. The
-    admin's improving page shows every player's ideas with their recorded
-    context and edits them there as well. Anonymous visitors never see
-    the dialog, their posts are sent to the sign-in page, and an idea of
-    nothing, a heading of nothing, a page that is not this site's path,
-    or an idea roadmap/ideas.md does not hold is rejected without
-    writing anything."""
+    another player's dialog lists none of them and may not edit them, and
+    another player's same-named idea neither blocks the player's own
+    edit nor takes it, while a name the player holds twice is refused as
+    unresolvable. The admin's improving page shows every player's ideas
+    with their recorded context and edits them there as well. Anonymous
+    visitors never see the dialog, their posts are sent to the sign-in
+    page, and an idea of nothing, a heading of nothing or of more than
+    one line, a page that is not this site's path, or an idea
+    roadmap/ideas.md does not hold is rejected without writing anything."""
 
     def test_a_signed_in_player_writes_edits_and_keeps_page_ideas_in_the_user_menu_dialog(self):
         capture_url = reverse("MMM:captureUserIdea")
@@ -23018,6 +23020,23 @@ class UserIdeaEndToEndTests(BattleBoardFixture):
                     403,
                     "Another player's dialog neither lists nor edits the idea.",
                 )
+                self.assertRedirects(
+                    self.client.post(
+                        capture_url,
+                        {
+                            "idea": "Lane stacking hides the second card.\nThe bot sees it too.",
+                            "page": board_url,
+                        },
+                    ),
+                    f"{board_url}?idea=recorded",
+                )
+                self.assertEqual(
+                    ideas_file.read_text().count(
+                        "## User idea: Lane stacking hides the second card."
+                    ),
+                    2,
+                    "Two players' ideas of one name coexist in roadmap/ideas.md.",
+                )
 
                 self.client.force_login(human_account)
                 edited = self.client.post(
@@ -23035,7 +23054,13 @@ class UserIdeaEndToEndTests(BattleBoardFixture):
                     "## User idea: Lane spacing crowds the second card.", edited_entry
                 )
                 self.assertIn("Both three-card lanes overlap.", edited_entry)
-                self.assertNotIn("## User idea: Lane stacking hides the second card.", edited_entry)
+                self.assertEqual(
+                    edited_entry.count("## User idea: Lane stacking hides the second card."),
+                    1,
+                    "The player's own edit neither is blocked by nor rewrites another"
+                    " player's same-named idea.",
+                )
+                self.assertIn("The bot sees it too.", edited_entry)
                 for kept_context in (
                     f"- page: {board_url}",
                     f"- game: {self.game.id}",
@@ -23048,6 +23073,13 @@ class UserIdeaEndToEndTests(BattleBoardFixture):
                         " recorded context.",
                     )
 
+                self.assertRedirects(
+                    self.client.post(
+                        capture_url,
+                        {"idea": "Deck sorting thought.", "page": reverse("MMM:deckPage")},
+                    ),
+                    f"{reverse('MMM:deckPage')}?idea=recorded",
+                )
                 self.assertRedirects(
                     self.client.post(
                         capture_url,
@@ -23087,8 +23119,38 @@ class UserIdeaEndToEndTests(BattleBoardFixture):
                         400,
                         f"A malformed idea edit is rejected: {rejected_edit}",
                     )
+                ambiguous_edit = self.client.post(
+                    edit_url,
+                    {
+                        "idea": "User idea: Deck sorting thought.",
+                        "title": "User idea: Deck sorting twice.",
+                        "page": board_url,
+                    },
+                )
+                self.assertEqual(ambiguous_edit.status_code, 400)
+                self.assertIn(
+                    "more than one idea",
+                    ambiguous_edit.content.decode(),
+                    "An edit of a name the player holds twice is refused naming the"
+                    " ambiguity instead of editing one of them.",
+                )
+                forged_edit = self.client.post(
+                    edit_url,
+                    {
+                        "idea": "User idea: Deck sorting thought.",
+                        "title": "User idea: forged\n## User report: fake context",
+                        "page": board_url,
+                    },
+                )
+                self.assertEqual(forged_edit.status_code, 400)
+                self.assertNotIn(
+                    "## User report: fake context",
+                    ideas_file.read_text(),
+                    "A heading posted with a second line never becomes sections of"
+                    " roadmap/ideas.md.",
+                )
                 self.assertEqual(
-                    ideas_file.read_text().count("## User idea:"), 2,
+                    ideas_file.read_text().count("## User idea:"), 4,
                     "A rejected capture or edit writes nothing.",
                 )
 

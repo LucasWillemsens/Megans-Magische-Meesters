@@ -218,25 +218,34 @@ def user_idea_entries(page_path, author_name):
     return entries
 
 
-def idea_entry(title):
-    """One roadmap/ideas.md idea by its heading — the prose beneath the
-    heading and the player its 'idea by' context line names, None naming
-    no player: what an edit's authorization reads."""
+def idea_entry(title, author_name):
+    """One roadmap/ideas.md idea by its heading and the player who must
+    have written it — None requiring no player: the prose beneath the
+    heading and the player its 'idea by' context line names, what an
+    edit's authorization reads. A heading another player also holds
+    keeps the required player's own idea resolvable; with none of the
+    player's own, another player's same-named idea stands for the
+    authorization's refusal."""
     ideas_file = ideas_path()
     if not ideas_file.is_file():
         raise ValueError("roadmap/ideas.md holds no idea with this name.")
     _, sections = _section_parts(ideas_file.read_text())
-    entry_title, prose, context = _idea_parts(sections[_idea_index(sections, title)])
+    matching, own = _idea_section_indices(sections, title, author_name)
+    entry_title, prose, context = _idea_parts(sections[own[0] if own else matching[0]])
     return {"title": entry_title, "prose": prose, "author": _idea_author(context)}
 
 
-def save_idea_text(title, new_title, prose):
-    """Rewrite one roadmap/ideas.md idea: the '## ' heading takes the new
-    title, the prose beneath it becomes the posted prose, and the
+def save_idea_text(title, author_name, new_title, prose):
+    """Rewrite the roadmap/ideas.md idea its heading and required player
+    resolve to — None requiring no player: the '## ' heading takes the
+    new title, the prose beneath it becomes the posted prose, and the
     generated context lines at the section's end stay as they were."""
     ideas_file = ideas_path()
     preamble, sections = _section_parts(ideas_file.read_text())
-    index = _idea_index(sections, title)
+    _, own = _idea_section_indices(sections, title, author_name)
+    if not own:
+        raise ValueError("roadmap/ideas.md holds no idea with this name.")
+    index = own[0]
     if not new_title:
         raise ValueError("The idea's heading must name it.")
     for other_index, section in enumerate(sections):
@@ -1417,16 +1426,28 @@ def _kebab_name(text):
     )
 
 
-def _idea_index(sections, title):
+def _idea_section_indices(sections, title, author_name):
+    """The roadmap/ideas.md sections one heading names, and among them
+    those the required player wrote — None requiring no player: what an
+    edit resolves between, the missing name and the name the required
+    player holds twice both refused."""
     matching = [
         index for index, section in enumerate(sections)
         if _section_title(section) == title
     ]
     if not matching:
         raise ValueError("roadmap/ideas.md holds no idea with this name.")
-    if len(matching) > 1:
-        raise ValueError("roadmap/ideas.md holds more than one idea with this name.")
-    return matching[0]
+    own = [
+        index for index in matching
+        if author_name is None
+        or _idea_author(_idea_parts(sections[index])[2]) == author_name
+    ]
+    if len(own) > 1:
+        raise ValueError(
+            "roadmap/ideas.md holds more than one idea with this name — an edit"
+            " cannot tell them apart; rename one of them in the file first."
+        )
+    return matching, own
 
 
 def _idea_parts(section):

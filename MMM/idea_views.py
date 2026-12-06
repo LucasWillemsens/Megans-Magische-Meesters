@@ -41,15 +41,18 @@ def saveUserIdea(request):
         return HttpResponseBadRequest("The idea's page is not a path of this site.")
     if not new_title:
         return HttpResponseBadRequest("The idea's heading is empty.")
+    if len(new_title.splitlines()) > 1:
+        return HttpResponseBadRequest("The idea's heading must be one line.")
+    author_name = None if is_admin_account(request.user) else account_display_name(request.user)
     try:
-        entry = dashboard_data.idea_entry(title)
-        if not is_admin_account(request.user) and entry["author"] != account_display_name(
-            request.user
-        ):
+        entry = dashboard_data.idea_entry(title, author_name)
+        if author_name is not None and entry["author"] != author_name:
             return HttpResponseForbidden(
                 "Only the player who wrote this idea and the admin account can edit it."
             )
-        dashboard_data.save_idea_text(title, new_title, request.POST.get("prose", ""))
+        dashboard_data.save_idea_text(
+            title, author_name, new_title, request.POST.get("prose", "")
+        )
     except ValueError as error:
         return HttpResponseBadRequest(str(error))
     return redirect(_recorded_url(page_path))
