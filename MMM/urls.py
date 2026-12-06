@@ -54,6 +54,8 @@ urlpatterns = [
     path("dashboard/create-goal/", dashboard_views.createGoal, name="createGoal"),
     path("dashboard/file/", dashboard_views.saveFile, name="saveFile"),
     path("dashboard/prompt/", dashboard_views.sendPrompt, name="sendPrompt"),
+    path("dashboard/merge-pr/", dashboard_views.mergePullRequest, name="mergePullRequest"),
+    path("dashboard/deploy/", dashboard_views.deployProduction, name="deployProduction"),
     path(
         "dashboard/session/<str:session_id>/",
         dashboard_views.sessionHistory,

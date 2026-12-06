@@ -172,6 +172,23 @@ for (const form of priorityForms) {
     });
 }
 
+const confirmForms = Array.from(document.querySelectorAll('.dashboardConfirmForm'));
+
+for (const form of confirmForms) {
+    const confirmToggle = form.querySelector('input[type="checkbox"]');
+    const confirmButton = form.querySelector('button[type="submit"]');
+    if (confirmToggle === null || confirmButton === null) {
+        continue;
+    }
+    const blockedTitle = confirmButton.getAttribute('title') || 'Check the confirmation first.';
+    const syncConfirmButton = () => {
+        confirmButton.disabled = !confirmToggle.checked;
+        confirmButton.setAttribute('title', confirmToggle.checked ? '' : blockedTitle);
+    };
+    confirmToggle.addEventListener('change', syncConfirmButton);
+    syncConfirmButton();
+}
+
 const mindmap = document.getElementById('dashboardMindmap');
 
 if (mindmap) {

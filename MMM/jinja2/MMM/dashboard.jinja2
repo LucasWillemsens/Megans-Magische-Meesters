@@ -263,29 +263,43 @@
             {{ section_link('overview', 'Overview', back=True) }}
         </nav>
         <h2>Operational</h2>
-        <h3>Steering</h3>
-        <form method="post" class="dashboardSteeringForm" action="{{ saveSteeringUrl }}">
-            {{ csrf_input }}
-            <label for="steeringText">STEERING.md</label>
-            <textarea id="steeringText" name="steering" rows="18">{{ steeringContent }}</textarea>
-            <button type="submit">Save</button>
-        </form>
-        <h3>Running sessions</h3>
-        {% if runningSessions is none %}
-        <p class="dashboardEmpty">The OpenCode server is unreachable — it cannot say which sessions are running.</p>
-        {% elif runningSessions %}
-        <ul class="dashboardRunningSessions">
-            {% for session in runningSessions %}
-            <li class="dashboardRunningSession">
-                <a class="dashboardModeSession" href="{{ session.url }}">{{ session.title }}</a>
-                <span class="dashboardRunningSessionMeta">{{ session.agent }} · {{ session.model }} · {{ session.tokenCount }} tokens</span>
-                <span class="dashboardModeTime">{{ printClockTime(session.timeUpdated) }}</span>
-            </li>
-            {% endfor %}
-        </ul>
-        {% else %}
-        <p class="dashboardEmpty">No sessions are running right now.</p>
-        {% endif %}
+        <div class="dashboardOperationalTop">
+            <div class="dashboardOperationalPanel dashboardOpenChanges" style="--panel-share: 1">
+                <h3>Open changes</h3>
+                {% if openChanges is none %}
+                <p class="dashboardEmpty">git cannot answer — the repository's open changes are unavailable.</p>
+                {% elif openChanges %}
+                <ul class="dashboardOpenChangeList">
+                    {% for change in openChanges %}
+                    <li class="dashboardOpenChange">
+                        <span class="dashboardOpenChangeState">{{ change.state }}</span>
+                        <span class="dashboardOpenChangePath">{{ change.path }}</span>
+                    </li>
+                    {% endfor %}
+                </ul>
+                {% else %}
+                <p class="dashboardEmpty">The repository has no open changes.</p>
+                {% endif %}
+            </div>
+            <div class="dashboardOperationalPanel" style="--panel-share: 1">
+                <h3>Running sessions</h3>
+                {% if runningSessions is none %}
+                <p class="dashboardEmpty">The OpenCode server is unreachable — it cannot say which sessions are running.</p>
+                {% elif runningSessions %}
+                <ul class="dashboardRunningSessions">
+                    {% for session in runningSessions %}
+                    <li class="dashboardRunningSession">
+                        <a class="dashboardModeSession" href="{{ session.url }}">{{ session.title }}</a>
+                        <span class="dashboardRunningSessionMeta">{{ session.agent }} · {{ session.model }} · {{ session.tokenCount }} tokens</span>
+                        <span class="dashboardModeTime">{{ printClockTime(session.timeUpdated) }}</span>
+                    </li>
+                    {% endfor %}
+                </ul>
+                {% else %}
+                <p class="dashboardEmpty">No sessions are running right now.</p>
+                {% endif %}
+            </div>
+        </div>
         <h3>Parked questions</h3>
         {% if parkedQuestions %}
         <ul class="dashboardParkedQuestions">
@@ -305,37 +319,50 @@
         {% else %}
         <p class="dashboardEmpty">No questions are parked right now.</p>
         {% endif %}
-        <h3>Send a prompt</h3>
-        {% if promptedSessionName %}
-        <p class="dashboardSavedNote">Prompt sent to {{ promptedSessionName }}</p>
-        {% elif promptError == "unreachable" %}
-        <p class="dashboardErrorNote">The OpenCode server is unreachable — the prompt was not sent.</p>
-        {% elif promptError == "rejected" %}
-        <p class="dashboardErrorNote">The OpenCode server rejected the prompt — it was not sent.</p>
-        {% endif %}
-        <form method="post" class="dashboardPromptForm" action="{{ sendPromptUrl }}">
-            {{ csrf_input }}
-            <textarea name="prompt" rows="4" required placeholder="What should an agent work on?"></textarea>
-            <div class="dashboardPromptSend">
-                <label for="promptSession">Send to</label>
-                <select name="session" id="promptSession">
-                    <option value="">A new session</option>
-                    {% for session in sessions %}
-                    <option value="{{ session.id }}"{% if session.id == replySessionId %} selected{% endif %}>{{ session.title }}</option>
-                    {% endfor %}
-                </select>
-                <label for="promptAgent">Agent</label>
-                <select name="agent" id="promptAgent">
-                    <option value="">The default agent</option>
-                    {% for agent in agents %}
-                    <option value="{{ agent.name }}">{{ agent.name }}</option>
-                    {% endfor %}
-                </select>
-                <label for="promptTitle">Title</label>
-                <input type="text" name="title" id="promptTitle" placeholder="A title for the new session">
-                <button type="submit">Send prompt</button>
+        <div class="dashboardPromptRow">
+            <div class="dashboardOperationalPanel" style="--panel-share: 1">
+                <h3>Steering</h3>
+                <form method="post" class="dashboardSteeringForm" action="{{ saveSteeringUrl }}">
+                    {{ csrf_input }}
+                    <label for="steeringText">STEERING.md</label>
+                    <textarea id="steeringText" name="steering" rows="10">{{ steeringContent }}</textarea>
+                    <button type="submit">Save</button>
+                </form>
             </div>
-        </form>
+            <div class="dashboardOperationalPanel" style="--panel-share: 2">
+                <h3>Send a prompt</h3>
+                {% if promptedSessionName %}
+                <p class="dashboardSavedNote">Prompt sent to {{ promptedSessionName }}</p>
+                {% elif promptError == "unreachable" %}
+                <p class="dashboardErrorNote">The OpenCode server is unreachable — the prompt was not sent.</p>
+                {% elif promptError == "rejected" %}
+                <p class="dashboardErrorNote">The OpenCode server rejected the prompt — it was not sent.</p>
+                {% endif %}
+                <form method="post" class="dashboardPromptForm" action="{{ sendPromptUrl }}">
+                    {{ csrf_input }}
+                    <textarea name="prompt" rows="4" required placeholder="What should an agent work on?"></textarea>
+                    <div class="dashboardPromptSend">
+                        <label for="promptSession">Send to</label>
+                        <select name="session" id="promptSession">
+                            <option value="">A new session</option>
+                            {% for session in sessions %}
+                            <option value="{{ session.id }}"{% if session.id == replySessionId %} selected{% endif %}>{{ session.title }}</option>
+                            {% endfor %}
+                        </select>
+                        <label for="promptAgent">Agent</label>
+                        <select name="agent" id="promptAgent">
+                            <option value="">The default agent</option>
+                            {% for agent in agents %}
+                            <option value="{{ agent.name }}">{{ agent.name }}</option>
+                            {% endfor %}
+                        </select>
+                        <label for="promptTitle">Title</label>
+                        <input type="text" name="title" id="promptTitle" placeholder="A title for the new session">
+                        <button type="submit">Send prompt</button>
+                    </div>
+                </form>
+            </div>
+        </div>
         <h3>Sessions</h3>
         {% if sessions %}
         <div class="dashboardTableWrap">
@@ -419,6 +446,44 @@
         </div>
         {% endif %}
         {% endif %}
+        <h3>Pull requests</h3>
+        {% if mergedPullRequest %}
+        <p class="dashboardSavedNote">Merged pull request #{{ mergedPullRequest }}</p>
+        {% endif %}
+        {% if deployedProduction %}
+        <p class="dashboardSavedNote">Production redeploy started — its gates run in the background; scripts/production.py status reports the outcome.</p>
+        {% endif %}
+        {% if pullRequests is none %}
+        <p class="dashboardEmpty">gh cannot answer — the repository's open pull requests are unavailable.</p>
+        {% elif pullRequests %}
+        <ul class="dashboardPullRequestList">
+            {% for pull_request in pullRequests %}
+            <li class="dashboardPullRequest">
+                <a class="dashboardPullRequestLink" href="{{ pull_request.url }}">{{ pull_request.title }}</a>
+                <span class="dashboardModeTime">#{{ pull_request.number }}</span>
+                <form method="post" class="dashboardConfirmForm" action="{{ mergePullRequestUrl }}">
+                    {{ csrf_input }}
+                    <input type="hidden" name="number" value="{{ pull_request.number }}">
+                    <label class="dashboardConfirmLabel">
+                        <input type="checkbox" name="confirm" value="confirmed">
+                        Confirm the merge
+                    </label>
+                    <button type="submit" class="dashboardConfirmButton" disabled title="Check the confirmation first — merging cannot be undone.">Merge</button>
+                </form>
+            </li>
+            {% endfor %}
+        </ul>
+        {% else %}
+        <p class="dashboardEmpty">No pull requests are open right now.</p>
+        {% endif %}
+        <form method="post" class="dashboardConfirmForm dashboardRedeployForm" action="{{ deployProductionUrl }}">
+            {{ csrf_input }}
+            <label class="dashboardConfirmLabel">
+                <input type="checkbox" name="confirm" value="confirmed">
+                Confirm the redeploy
+            </label>
+            <button type="submit" class="dashboardConfirmButton" disabled title="Check the confirmation first — the deploy rebuilds production from main and swaps the server.">Redeploy to prod</button>
+        </form>
     </section>
 
     <section class="dashboardSection" id="memory">

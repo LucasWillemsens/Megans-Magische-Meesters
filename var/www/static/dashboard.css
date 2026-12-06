@@ -882,18 +882,128 @@ button.dashboardBreadcrumbBlocked {
     white-space: nowrap;
 }
 
+.dashboardOperationalTop,
+.dashboardPromptRow {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.9rem;
+    align-items: stretch;
+    margin-bottom: 1rem;
+}
+
+.dashboardOperationalPanel {
+    flex: var(--panel-share, 1) 1 calc(var(--panel-share, 1) * 12rem);
+    min-width: 12rem;
+    padding: 0.75rem 0.9rem;
+    border: 1px solid var(--dashboard-border);
+    border-radius: 6px;
+    background: var(--dashboard-panel);
+    overflow-wrap: anywhere;
+}
+
+.dashboardOperationalPanel h3 {
+    margin-top: 0;
+}
+
+.dashboardOpenChangeList {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+    font-family: ui-monospace, monospace;
+    font-size: 0.85rem;
+}
+
+.dashboardOpenChange {
+    display: flex;
+    align-items: baseline;
+    gap: 0.5rem;
+}
+
+.dashboardOpenChangeState {
+    flex: none;
+    padding: 0.05rem 0.4rem;
+    border-radius: 999px;
+    background: var(--dashboard-danger-soft);
+    color: var(--dashboard-danger);
+    font-weight: 700;
+    font-size: 0.7rem;
+}
+
+.dashboardPullRequestList {
+    margin: 0 0 0.6rem 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+}
+
+.dashboardPullRequest {
+    overflow-wrap: anywhere;
+}
+
+.dashboardPullRequestLink {
+    color: var(--dashboard-accent);
+    font-weight: 600;
+}
+
+.dashboardPullRequestLink:hover {
+    text-decoration: underline;
+}
+
+.dashboardConfirmForm {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    margin: 0.25rem 0 0.8rem 0;
+}
+
+.dashboardConfirmLabel {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    color: var(--dashboard-muted);
+    font-size: 0.85rem;
+    cursor: pointer;
+}
+
+.dashboardConfirmButton {
+    padding: 0.5rem 1rem;
+    border: 1px solid var(--dashboard-danger);
+    border-radius: 6px;
+    background: var(--dashboard-danger-soft);
+    color: var(--dashboard-danger);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.dashboardConfirmButton:hover:not(:disabled) {
+    background: var(--dashboard-danger);
+    color: #ffffff;
+}
+
+.dashboardConfirmButton:disabled {
+    border-color: var(--dashboard-border);
+    background: var(--dashboard-nav);
+    color: var(--dashboard-muted);
+    cursor: not-allowed;
+}
+
 .dashboardSteeringForm {
     display: flex;
     flex-direction: column;
     gap: 0.5rem;
-    max-width: 40rem;
 }
 
 .dashboardPromptForm {
     display: flex;
     flex-direction: column;
     gap: 0.5rem;
-    max-width: 40rem;
 }
 
 .dashboardIdeaForm {
@@ -969,6 +1079,13 @@ button.dashboardBreadcrumbBlocked {
     padding: 0.5rem;
     border: 1px solid var(--dashboard-border);
     border-radius: 6px;
+}
+
+.dashboardSteeringForm textarea,
+.dashboardPromptForm textarea {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
 }
 
 .dashboardSteeringForm button,

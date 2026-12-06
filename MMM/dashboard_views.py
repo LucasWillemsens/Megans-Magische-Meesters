@@ -70,6 +70,9 @@ def dashboard(request):
     prompt_error = request.GET.get("promptError", "")
     if prompt_error not in ("unreachable", "rejected"):
         prompt_error = ""
+    merged_pull_request = request.GET.get("merged", "")
+    if not merged_pull_request.isdigit():
+        merged_pull_request = ""
     context = {
         "mindmap": mindmap,
         "mindmapDetailsJson": _json_script_payload(goal_details),
@@ -87,6 +90,10 @@ def dashboard(request):
         "sessions": sessions,
         "overviewSessions": sessions[:OVERVIEW_SESSIONS],
         "runningSessions": running_sessions,
+        "openChanges": dashboard_data.open_changes(),
+        "pullRequests": dashboard_data.open_pull_requests(),
+        "mergedPullRequest": merged_pull_request,
+        "deployedProduction": request.GET.get("deployed", "") == "true",
         "parkedQuestions": parked_questions,
         "replySessionId": request.GET.get("reply", ""),
         "tokenUsage": server_report["tokenUsage"],
@@ -118,6 +125,8 @@ def dashboard(request):
         "createGoalUrl": reverse("MMM:createGoal"),
         "saveFileUrl": reverse("MMM:saveFile"),
         "sendPromptUrl": reverse("MMM:sendPrompt"),
+        "mergePullRequestUrl": reverse("MMM:mergePullRequest"),
+        "deployProductionUrl": reverse("MMM:deployProduction"),
     }
     return render(request, "MMM/dashboard.jinja2", context)
 
@@ -307,6 +316,41 @@ def sendPrompt(request):
     except (OSError, ValueError, KeyError, TypeError):
         return redirect(reverse("MMM:dashboard") + "?promptError=unreachable#sessions")
     return redirect(f"{reverse('MMM:dashboard')}?prompted={quote(sent_session_id)}#sessions")
+
+
+def mergePullRequest(request):
+    blocked = _dashboard_gate(request)
+    if blocked:
+        return blocked
+    if request.method != "POST":
+        return redirect(reverse("MMM:dashboard"))
+    if request.POST.get("confirm") != "confirmed":
+        return HttpResponseBadRequest(
+            "Confirm the merge first — merging cannot be undone."
+        )
+    try:
+        merged_number = dashboard_data.merge_pull_request(request.POST.get("number", ""))
+    except ValueError as error:
+        return HttpResponseBadRequest(str(error))
+    return redirect(f"{reverse('MMM:dashboard')}?merged={merged_number}#sessions")
+
+
+def deployProduction(request):
+    blocked = _dashboard_gate(request)
+    if blocked:
+        return blocked
+    if request.method != "POST":
+        return redirect(reverse("MMM:dashboard"))
+    if request.POST.get("confirm") != "confirmed":
+        return HttpResponseBadRequest(
+            "Confirm the redeploy first — it rebuilds production from main and swaps"
+            " the running server."
+        )
+    try:
+        dashboard_data.deploy_production()
+    except ValueError as error:
+        return HttpResponseBadRequest(str(error))
+    return redirect(reverse("MMM:dashboard") + "?deployed=true#sessions")
 
 
 def sessionHistory(request, session_id):

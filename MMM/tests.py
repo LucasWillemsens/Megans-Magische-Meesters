@@ -17434,6 +17434,91 @@ console.log(JSON.stringify({
 """
 
 
+_CONFIRM_ACTIONS_DOM_DRIVER_JS = r"""
+// ---- driver: what the user sees and does with the confirm-gated actions ----
+const HARNESS_MERGE_URL = '__MERGE_PR_URL__';
+const HARNESS_DEPLOY_URL = '__DEPLOY_URL__';
+const assert = (condition, message) => {
+    if (!condition) {
+        throw new Error('confirm harness assertion failed: ' + message);
+    }
+};
+
+const pageConfirmForms = document.querySelectorAll('.dashboardConfirmForm');
+assert(pageConfirmForms.length === 3,
+    'the two open pull requests and the redeploy render one confirm form each:'
+        + ' ' + pageConfirmForms.length);
+const formPostingTo = (url) => pageConfirmForms.find((form) => form.getAttribute('action') === url);
+const mergeForm = formPostingTo(HARNESS_MERGE_URL);
+const deployForm = formPostingTo(HARNESS_DEPLOY_URL);
+assert(mergeForm !== undefined && deployForm !== undefined,
+    'the merge and redeploy forms post to their own dashboard actions');
+
+const readForm = (form) => {
+    const button = form.querySelector('button[type="submit"]');
+    const toggle = form.querySelector('input[type="checkbox"]');
+    const numberInput = form.querySelector('input[name="number"]');
+    return {
+        button,
+        toggle,
+        label: form.querySelector('.dashboardConfirmLabel').textContent.trim(),
+        disabled: button.disabled,
+        title: button.getAttribute('title'),
+        number: numberInput === null ? null : numberInput.value,
+    };
+};
+
+const mergeFacts = readForm(mergeForm);
+assert(mergeFacts.disabled === true, 'the merge button starts blocked');
+assert(mergeFacts.title === 'Check the confirmation first — merging cannot be undone.',
+    'the blocked merge button carries its reason: ' + mergeFacts.title);
+assert(mergeFacts.number === '41', 'each merge form carries its own pull request number');
+assert(mergeFacts.label === 'Confirm the merge', 'the confirmation names what it confirms');
+
+const deployFacts = readForm(deployForm);
+assert(deployFacts.disabled === true, 'the redeploy button starts blocked');
+assert(deployFacts.title === 'Check the confirmation first — the deploy rebuilds production'
+        + ' from main and swaps the server.',
+    'the blocked redeploy button carries its reason: ' + deployFacts.title);
+
+mergeFacts.toggle.checked = true;
+fireElement(mergeFacts.toggle, 'change');
+assert(mergeFacts.button.disabled === false,
+    'checking the confirmation wakes the merge button');
+assert(mergeFacts.button.getAttribute('title') === '',
+    'a woken button carries no stale reason');
+
+mergeFacts.toggle.checked = false;
+fireElement(mergeFacts.toggle, 'change');
+assert(mergeFacts.button.disabled === true,
+    'unchecking the confirmation blocks the merge again');
+assert(mergeFacts.button.getAttribute('title')
+        === 'Check the confirmation first — merging cannot be undone.',
+    'the re-blocked button carries its reason again');
+
+mergeFacts.toggle.checked = true;
+fireElement(mergeFacts.toggle, 'change');
+mergeForm.submit();
+assert(window.__formSubmissions.length === 1, 'the enabled form submits once');
+const mergedSubmission = window.__formSubmissions[0];
+assert(mergedSubmission.action === HARNESS_MERGE_URL, 'the submission reaches the merge endpoint');
+assert(mergedSubmission.values.number === '41' && mergedSubmission.values.confirm === 'confirmed',
+    'the submission carries the pull request number and its confirmation');
+
+deployForm.submit();
+assert(window.__formSubmissions.length === 2, 'the redeploy form submits to its own endpoint');
+const deployedSubmission = window.__formSubmissions[1];
+assert(deployedSubmission.action === HARNESS_DEPLOY_URL
+        && deployedSubmission.values.confirm === 'confirmed',
+    'the redeploy submission carries its confirmation');
+
+console.log(JSON.stringify({
+    mergedValues: mergedSubmission.values,
+    deployedValues: deployedSubmission.values,
+}));
+"""
+
+
 class OrchestrationDashboardEndToEndTests(TestCase):
     """The orchestration dashboard serves one page per view to the
     designated admin account, opened from the overview: a deployment
@@ -17530,16 +17615,17 @@ class OrchestrationDashboardEndToEndTests(TestCase):
     file, or anything outside the roadmap's goal directories is
     rejected without deleting anything.
 
-    The operational page combines the steering edit at its top with
-    the machine's running sessions, the parked-questions queue, the
-    prompt form, and the session listing: the
-    steering form's save edits
-    that repository's STEERING.md and lands back on the page; the
-    running sessions are the live OpenCode server's report of which
+    The operational page opens at its top with the repository's open
+    changes on the left beside the machine's running sessions: the open
+    changes are the output of git status on the repository root, one
+    row per change — the two-letter state git reports beside the path
+    it names — quiet while the repository holds none and its clear
+    note while git cannot answer; the running sessions are the live
+    OpenCode server's report of which
     sessions run right now and what each works on — title, agent,
     model, and the tokens consumed, each opening the same read-only
     history the listing opens, a running session of another
-    repository rendering nowhere; the parked-questions queue follows
+    repository rendering nowhere. The parked-questions queue follows
     them, listing every open 'Parked question:' line of the roadmap
     goals' scratchpads and the roadmap's own ideas.md — the marker
     the devops agent leaves when a prompt is too vague to interpret,
@@ -17548,8 +17634,13 @@ class OrchestrationDashboardEndToEndTests(TestCase):
     goal that holds it, an ideas row linking none, and, when a
     day-fresh session's last message states the question, carrying
     the reply link that opens the prompt form with that session
-    chosen; no parked question leaves the queue quiet; the prompt
-    form follows the queue, offering a new session and every
+    chosen; no parked question leaves the queue quiet. The steering
+    edit and the prompt form share one row beneath the queue, the
+    steering edit the row's one third and the prompt box its two
+    thirds: the
+    steering form's save edits
+    that repository's STEERING.md and lands back on the page; the
+    prompt form offers a new session and every
     day-fresh one as its target, an idle one resuming with the
     prompt: a prompt to a new session has the server create it in
     the working repository — under the title the form carries and
@@ -17581,6 +17672,24 @@ class OrchestrationDashboardEndToEndTests(TestCase):
     the error note says the prompt went nowhere, a server that
     rejects a prompt because its session no longer exists says so
     too, and a prompt of nothing but whitespace is not sent at all.
+    The open pull requests close the page beneath the listing and
+    its token usage: gh's own list of the repository's open pull
+    requests, each row its title linking its GitHub page with its
+    number beside it, its clear note while gh cannot answer and its
+    quiet one while none is open; each merge sits behind its own
+    confirm, so the checked confirmation and one click has gh merge
+    the pull request on GitHub and delete its branch — landing back
+    on the page with the note naming the merged pull request —
+    while an unchecked confirmation is refused, a number that names
+    no pull request is refused without merging anything, and a
+    merge gh refuses is answered with gh's own reason; the
+    production redeploy beneath the list, behind its own confirm,
+    starts the repository's own production deploy manager in the
+    background — its gates, state recording, and server swap
+    happening in its own serialized process, its output appended to
+    the deploy log beside the state it keeps — an unchecked
+    confirmation refused the same way, and no agent involved in any
+    of it, only the scripts themselves.
     Every goal's view links the sessions
     of the last week whose titles name that goal, newest first and
     each opening its read-only history: a session older than the
@@ -18351,6 +18460,8 @@ class OrchestrationDashboardEndToEndTests(TestCase):
         create_goal_url = reverse("MMM:createGoal")
         file_save_url = reverse("MMM:saveFile")
         send_prompt_url = reverse("MMM:sendPrompt")
+        merge_pr_url = reverse("MMM:mergePullRequest")
+        deploy_url = reverse("MMM:deployProduction")
         session_history_url = reverse("MMM:sessionHistory", args=["ses_dashboardprobe"])
         admin = _verified_account("paintedpillars", ADMIN_ACCOUNT_EMAIL)
 
@@ -18406,6 +18517,14 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                 self.client.post(send_prompt_url, {"prompt": "x"}).status_code,
                 404,
             )
+            self.assertEqual(
+                self.client.post(merge_pr_url, {"number": "1", "confirm": "confirmed"}).status_code,
+                404,
+            )
+            self.assertEqual(
+                self.client.post(deploy_url, {"confirm": "confirmed"}).status_code,
+                404,
+            )
             self.assertEqual(self.client.get(session_history_url).status_code, 404)
             admin_landing = self.client.get(reverse("MMM:index")).content.decode()
             self.assertNotIn(f'href="{dashboard_url}"', admin_landing)
@@ -18440,6 +18559,14 @@ class OrchestrationDashboardEndToEndTests(TestCase):
             )
             self.assertRedirects(
                 self.client.post(send_prompt_url, {"prompt": "x"}),
+                f"{reverse('account_login')}?next={dashboard_url}",
+            )
+            self.assertRedirects(
+                self.client.post(merge_pr_url, {"number": "1", "confirm": "confirmed"}),
+                f"{reverse('account_login')}?next={dashboard_url}",
+            )
+            self.assertRedirects(
+                self.client.post(deploy_url, {"confirm": "confirmed"}),
                 f"{reverse('account_login')}?next={dashboard_url}",
             )
             self.assertRedirects(
@@ -18514,6 +18641,14 @@ class OrchestrationDashboardEndToEndTests(TestCase):
             )
             self.assertEqual(
                 self.client.post(send_prompt_url, {"prompt": "x"}).status_code,
+                403,
+            )
+            self.assertEqual(
+                self.client.post(merge_pr_url, {"number": "1", "confirm": "confirmed"}).status_code,
+                403,
+            )
+            self.assertEqual(
+                self.client.post(deploy_url, {"confirm": "confirmed"}).status_code,
                 403,
             )
             self.assertEqual(self.client.get(session_history_url).status_code, 403)
@@ -22050,6 +22185,524 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         ],
                         "done",
                         "The surfaced record renders completed, not planned.",
+                    )
+
+    def _git_repo_with_open_changes(self, repo_root):
+        """The scratch working repository turned into a real git
+        repository whose status carries exactly two open changes: every
+        fixture file committed on one baseline, the steering note
+        modified after it, and one file never committed — so the
+        dashboard's open-changes panel reports what the repository's
+        own git status actually says."""
+        import subprocess
+
+        def git(*arguments):
+            completed = subprocess.run(
+                ("git", *arguments),
+                cwd=repo_root,
+                capture_output=True,
+                text=True,
+            )
+            if completed.returncode != 0:
+                raise AssertionError(
+                    f"git {' '.join(arguments)} failed with exit status"
+                    f" {completed.returncode}: {(completed.stderr or '').strip()}"
+                )
+
+        git("init", "--quiet")
+        git("add", ".")
+        git(
+            "-c", "user.name=Probe Fixture", "-c", "user.email=probe@example.com",
+            "commit", "--quiet", "-m", "Probe baseline",
+        )
+        (repo_root / "STEERING.md").write_text(
+            "Probe: steering note from before, now modified."
+        )
+        (repo_root / "untracked-probe.md").write_text("Probe: never committed.")
+
+    def _fake_gh_cli(self, scratch, merge_log_path):
+        """A stand-in GitHub CLI the dashboard's pull-request reads and
+        writes go through, as the fake opencode server stands in for the
+        live one: 'pr list' answers the repository's open pull requests
+        as gh's own json; 'pr merge' records its arguments in the merge
+        log — standing in for the merge GitHub took — except one number
+        it refuses on stderr, standing in for a merge GitHub rejects."""
+        script_path = Path(scratch) / "fake-gh"
+        script_path.write_text(
+            "#!/bin/sh\n"
+            "if [ \"$1\" = pr ] && [ \"$2\" = list ]; then\n"
+            "  echo '[{\"number\": 41, \"title\": \"Probe the pull request panel\","
+            " \"url\": \"https://github.com/LucasWillemsens/Megans-Magische-Meesters/pull/41\"},"
+            " {\"number\": 42, \"title\": \"Probe the second pull request\","
+            " \"url\": \"https://github.com/LucasWillemsens/Megans-Magische-Meesters/pull/42\"}]'\n"
+            "  exit 0\n"
+            "fi\n"
+            "if [ \"$1\" = pr ] && [ \"$2\" = merge ]; then\n"
+            "  if [ \"$3\" = 43 ]; then\n"
+            "    echo 'gh: pull request 43 was already merged' >&2\n"
+            "    exit 1\n"
+            "  fi\n"
+            "  echo \"$*\" >> \"" + str(merge_log_path) + "\"\n"
+            "  exit 0\n"
+            "fi\n"
+            "exit 1\n"
+        )
+        script_path.chmod(0o755)
+        return script_path
+
+    def test_the_operational_page_leads_with_open_changes_and_merges_a_pull_request(self):
+        """The operational page reads at a glance, top to bottom: its
+        open changes sit on the left of its running sessions at the
+        top — the changes the repository's own git status reports, one
+        row per change with the two-letter state git prints beside the
+        path it names; the steering edit and the prompt box share one
+        row beneath the parked questions, steering the narrow third of
+        it and the prompt the wide two thirds; and the open pull
+        requests close the page beneath the sessions listing and its
+        token usage, each row its title linking its GitHub page with
+        its number beside it. Every merge and the production redeploy
+        sit behind their own confirmations: an unchecked confirmation
+        merges and starts nothing, a checked one has gh itself merge
+        the pull request — the merge commit on GitHub and the branch
+        deleted, exactly as the repository's own merges do — landing
+        back on the page naming the merged pull request, while a
+        number that names no pull request and a merge gh refuses are
+        answered with their reasons and change nothing, and the
+        redeploy starts the repository's own deploy manager in the
+        background, its output landing in the deploy log beside the
+        state it keeps — no agent involved anywhere, only the scripts
+        themselves."""
+        dashboard_url = reverse("MMM:dashboard")
+        merge_pr_url = reverse("MMM:mergePullRequest")
+        deploy_url = reverse("MMM:deployProduction")
+        goal_order_url = reverse("MMM:saveGoalOrder")
+        delete_goals_url = reverse("MMM:deleteGoals")
+        create_goal_url = reverse("MMM:createGoal")
+        session_history_url = reverse("MMM:sessionHistory", args=["ses_goalprobe"])
+        admin = _verified_account("paintedpillars", ADMIN_ACCOUNT_EMAIL)
+        self.client.force_login(admin)
+        with tempfile.TemporaryDirectory() as scratch:
+            working_repo = self._scratch_working_repo(Path(scratch) / "working-repo")
+            self._git_repo_with_open_changes(working_repo)
+            merge_log = Path(scratch) / "probe-merge.log"
+            fake_gh = self._fake_gh_cli(scratch, merge_log)
+            deploy_log = (
+                working_repo / "var" / "deployments" / "production" / "deploy.log"
+            )
+            with override_settings(DASHBOARD_ENABLED=True, WORKING_REPO=working_repo):
+                with mock.patch.object(
+                    dashboard_data,
+                    "opencode_db_path",
+                    return_value=Path(scratch) / "absent-opencode.db",
+                ), mock.patch.object(
+                    opencode_server,
+                    "opencode_service_path",
+                    return_value=Path(scratch) / "absent-service.json",
+                ), mock.patch.object(
+                    dashboard_data,
+                    "gh_executable",
+                    return_value=str(fake_gh),
+                ), mock.patch.object(
+                    dashboard_data,
+                    "production_deploy_command",
+                    return_value=[sys.executable, "-c", "print('probe deploy output')"],
+                ):
+                    page = self.client.get(dashboard_url).content.decode()
+                    browser = _BrowserDom(page).parse()
+                    sessions_section = browser.element_by_id("sessions")
+
+                    def direct_children(element):
+                        return [
+                            child for child in element["children"] if "tag" in child
+                        ]
+
+                    def elements_with_class(root, class_name):
+                        return [
+                            element
+                            for element, _ in browser.elements(root)
+                            if class_name
+                            in (element["attributes"].get("class") or "").split()
+                        ]
+
+                    def panel_title(panel):
+                        return next(
+                            browser.text_of(child)
+                            for child in direct_children(panel)
+                            if child["tag"] == "h3"
+                        )
+
+                    def panel_share(panel):
+                        return _mindmap_style_value(
+                            panel["attributes"].get("style") or "", "--panel-share"
+                        )
+
+                    section_flow = direct_children(sessions_section)
+                    top_row = elements_with_class(
+                        sessions_section, "dashboardOperationalTop"
+                    )[0]
+                    self.assertEqual(
+                        next(
+                            index
+                            for index, child in enumerate(section_flow)
+                            if child is top_row
+                        ),
+                        2,
+                        "The operational page leads with the row that holds the open"
+                        " changes beside the running sessions, right beneath its heading.",
+                    )
+                    top_panels = direct_children(top_row)
+                    self.assertEqual(
+                        [panel_title(panel) for panel in top_panels],
+                        ["Open changes", "Running sessions"],
+                        "The open changes sit on the left of the running sessions at the"
+                        " top of the page.",
+                    )
+                    self.assertEqual(
+                        [panel_share(panel) for panel in top_panels],
+                        ["1", "1"],
+                        "The top row splits its width evenly between the open changes and"
+                        " the running sessions.",
+                    )
+                    self.assertEqual(
+                        [
+                            (
+                                browser.text_of(
+                                    elements_with_class(
+                                        row, "dashboardOpenChangeState"
+                                    )[0]
+                                ),
+                                browser.text_of(
+                                    elements_with_class(
+                                        row, "dashboardOpenChangePath"
+                                    )[0]
+                                ),
+                            )
+                            for row in elements_with_class(
+                                top_panels[0], "dashboardOpenChange"
+                            )
+                        ],
+                        [("M", "STEERING.md"), ("??", "untracked-probe.md")],
+                        "The open-changes panel lists exactly what git status reports on"
+                        " the repository root — the modified file with git's own state"
+                        " letter, the untracked one with its own.",
+                    )
+
+                    prompt_row = elements_with_class(
+                        sessions_section, "dashboardPromptRow"
+                    )[0]
+                    prompt_panels = direct_children(prompt_row)
+                    self.assertEqual(
+                        [panel_title(panel) for panel in prompt_panels],
+                        ["Steering", "Send a prompt"],
+                        "The steering edit sits beside the prompt box it steers, steering"
+                        " leading the row.",
+                    )
+                    self.assertEqual(
+                        [panel_share(panel) for panel in prompt_panels],
+                        ["1", "2"],
+                        "The steering edit takes the row's one third and the prompt box"
+                        " its other two thirds.",
+                    )
+                    self.assertEqual(
+                        len(
+                            elements_with_class(
+                                prompt_panels[0], "dashboardSteeringForm"
+                            )
+                        ),
+                        1,
+                        "The steering edit renders inside the row's narrow column.",
+                    )
+                    self.assertEqual(
+                        len(elements_with_class(prompt_panels[1], "dashboardPromptForm")),
+                        1,
+                        "The prompt box renders inside the row's wide column.",
+                    )
+
+                    def flow_position(matches):
+                        return next(
+                            index
+                            for index, child in enumerate(section_flow)
+                            if matches(child)
+                        )
+
+                    def heading_named(title):
+                        return (
+                            lambda child: child["tag"] == "h3"
+                            and browser.text_of(child) == title
+                        )
+
+                    self.assertEqual(
+                        [
+                            browser.text_of(child)
+                            for child in section_flow
+                            if child["tag"] == "h3"
+                        ],
+                        ["Parked questions", "Sessions", "Token usage", "Pull requests"],
+                        "The parked questions keep their place beneath the running"
+                        " sessions, the listing and its token usage follow the prompt row,"
+                        " and the open pull requests close the page beneath them.",
+                    )
+                    self.assertLess(
+                        flow_position(heading_named("Parked questions")),
+                        flow_position(lambda child: child is prompt_row),
+                        "The steering and prompt row sits beneath the parked questions.",
+                    )
+                    self.assertLess(
+                        flow_position(lambda child: child is prompt_row),
+                        flow_position(heading_named("Sessions")),
+                        "The sessions listing follows the steering and prompt row.",
+                    )
+                    self.assertIn(
+                        "dashboardConfirmForm",
+                        (section_flow[-1]["attributes"].get("class") or "").split(),
+                        "The production redeploy control closes the operational page.",
+                    )
+
+                    def pull_request_facts(row):
+                        link = elements_with_class(row, "dashboardPullRequestLink")[0]
+                        merge_form = elements_with_class(row, "dashboardConfirmForm")[0]
+                        merge_button = next(
+                            element
+                            for element, _ in browser.elements(merge_form)
+                            if element["tag"] == "button"
+                        )
+                        confirm_toggles = [
+                            element
+                            for element, _ in browser.elements(merge_form)
+                            if element["tag"] == "input"
+                            and element["attributes"].get("name") == "confirm"
+                        ]
+                        number_inputs = [
+                            element
+                            for element, _ in browser.elements(merge_form)
+                            if element["tag"] == "input"
+                            and element["attributes"].get("name") == "number"
+                        ]
+                        return {
+                            "title": browser.text_of(link),
+                            "href": link["attributes"].get("href"),
+                            "action": merge_form["attributes"].get("action"),
+                            "number": number_inputs[0]["attributes"].get("value"),
+                            "confirmToggles": len(confirm_toggles),
+                            "buttonDisabled": "disabled" in merge_button["attributes"],
+                            "buttonTitle": merge_button["attributes"].get("title"),
+                        }
+
+                    self.assertEqual(
+                        [
+                            pull_request_facts(row)
+                            for row in elements_with_class(
+                                sessions_section, "dashboardPullRequest"
+                            )
+                        ],
+                        [
+                            {
+                                "title": "Probe the pull request panel",
+                                "href": "https://github.com/LucasWillemsens"
+                                "/Megans-Magische-Meesters/pull/41",
+                                "action": merge_pr_url,
+                                "number": "41",
+                                "confirmToggles": 1,
+                                "buttonDisabled": True,
+                                "buttonTitle": "Check the confirmation first — merging"
+                                " cannot be undone.",
+                            },
+                            {
+                                "title": "Probe the second pull request",
+                                "href": "https://github.com/LucasWillemsens"
+                                "/Megans-Magische-Meesters/pull/42",
+                                "action": merge_pr_url,
+                                "number": "42",
+                                "confirmToggles": 1,
+                                "buttonDisabled": True,
+                                "buttonTitle": "Check the confirmation first — merging"
+                                " cannot be undone.",
+                            },
+                        ],
+                        "Each open pull request names itself, links its GitHub page, and"
+                        " carries its merge behind a confirm — the button visibly blocked"
+                        " with its reason until the confirmation is checked.",
+                    )
+                    redeploy_form = elements_with_class(
+                        sessions_section, "dashboardRedeployForm"
+                    )[0]
+                    redeploy_button = next(
+                        element
+                        for element, _ in browser.elements(redeploy_form)
+                        if element["tag"] == "button"
+                    )
+                    self.assertEqual(
+                        redeploy_form["attributes"].get("action"),
+                        deploy_url,
+                        "The production redeploy posts to the dashboard's own deploy"
+                        " action.",
+                    )
+                    self.assertIn(
+                        "Redeploy to prod",
+                        browser.text_of(redeploy_button),
+                        "The redeploy control names what it does.",
+                    )
+                    self.assertTrue(
+                        "disabled" in redeploy_button["attributes"]
+                        and redeploy_button["attributes"].get("title")
+                        == "Check the confirmation first — the deploy rebuilds production"
+                        " from main and swaps the server.",
+                        "The redeploy sits behind its own confirm, visibly blocked with"
+                        " its reason until the confirmation is checked.",
+                    )
+
+                    confirm_harness = (
+                        _MINDMAP_DOM_STUB_JS.replace("__GOAL_ORDER_URL__", goal_order_url)
+                        .replace("__DELETE_GOALS_URL__", delete_goals_url)
+                        .replace("__CREATE_GOAL_URL__", create_goal_url)
+                        .replace("__SESSION_HISTORY_URL__", session_history_url)
+                        .replace("__SAVED_DESCRIPTION_PATH__", "")
+                        .replace("__DOM_JSON__", json.dumps(browser.as_json()))
+                        + "\n"
+                        + _read_static_asset("dashboard.js")
+                        + "\n"
+                        + _CONFIRM_ACTIONS_DOM_DRIVER_JS.replace(
+                            "__MERGE_PR_URL__", merge_pr_url
+                        ).replace("__DEPLOY_URL__", deploy_url)
+                    )
+                    confirm_output = _run_node_harness(
+                        confirm_harness,
+                        "dashboard confirm-gated merge and redeploy DOM test",
+                    )
+                    confirm_captured = json.loads(
+                        confirm_output.strip().splitlines()[-1]
+                    )
+                    self.assertEqual(
+                        (
+                            confirm_captured["mergedValues"]["number"],
+                            confirm_captured["mergedValues"]["confirm"],
+                        ),
+                        ("41", "confirmed"),
+                        "The form a checked confirmation wakes submits its own pull"
+                        " request number with its confirmation.",
+                    )
+                    self.assertEqual(
+                        confirm_captured["deployedValues"]["confirm"],
+                        "confirmed",
+                        "The redeploy form submits its own confirmation.",
+                    )
+
+                    unconfirmed_merge = self.client.post(merge_pr_url, {"number": "41"})
+                    self.assertEqual(
+                        unconfirmed_merge.status_code,
+                        400,
+                        "A merge without its confirmation merges nothing.",
+                    )
+                    self.assertIn(
+                        "Confirm the merge first",
+                        unconfirmed_merge.content.decode(),
+                        "The refused merge says the confirmation is missing.",
+                    )
+                    self.assertFalse(
+                        merge_log.exists(),
+                        "No gh call was made for an unconfirmed merge.",
+                    )
+
+                    malformed_merge = self.client.post(
+                        merge_pr_url, {"number": "41 --admin", "confirm": "confirmed"}
+                    )
+                    self.assertEqual(
+                        malformed_merge.status_code,
+                        400,
+                        "A pull request is named by its number alone — nothing else"
+                        " reaches gh.",
+                    )
+                    self.assertFalse(
+                        merge_log.exists(),
+                        "A number that is not one never reached gh.",
+                    )
+
+                    merged = self.client.post(
+                        merge_pr_url, {"number": "41", "confirm": "confirmed"}
+                    )
+                    self.assertEqual(merged.status_code, 302)
+                    self.assertEqual(
+                        merged["Location"],
+                        dashboard_url + "?merged=41#sessions",
+                        "A confirmed merge lands back on the operational page naming the"
+                        " pull request it merged.",
+                    )
+                    self.assertEqual(
+                        merge_log.read_text(),
+                        "pr merge 41 --merge --delete-branch\n",
+                        "The merge goes through gh itself — the merge commit on GitHub"
+                        " with the branch deleted, exactly as the repository's own merges"
+                        " do.",
+                    )
+                    self.assertIn(
+                        "Merged pull request #41",
+                        self.client.get(merged["Location"]).content.decode(),
+                        "The page the merge lands on names the pull request it merged.",
+                    )
+
+                    rejected_merge = self.client.post(
+                        merge_pr_url, {"number": "43", "confirm": "confirmed"}
+                    )
+                    self.assertEqual(
+                        rejected_merge.status_code,
+                        400,
+                        "A merge gh refuses merges nothing.",
+                    )
+                    self.assertIn(
+                        "gh: pull request 43 was already merged",
+                        rejected_merge.content.decode(),
+                        "A refused merge is answered with gh's own reason.",
+                    )
+                    self.assertEqual(
+                        merge_log.read_text(),
+                        "pr merge 41 --merge --delete-branch\n",
+                        "The refused merge never reached a real one.",
+                    )
+
+                    unconfirmed_deploy = self.client.post(deploy_url)
+                    self.assertEqual(
+                        unconfirmed_deploy.status_code,
+                        400,
+                        "A redeploy without its confirmation starts nothing.",
+                    )
+                    self.assertIn(
+                        "Confirm the redeploy first",
+                        unconfirmed_deploy.content.decode(),
+                        "The refused redeploy says the confirmation is missing.",
+                    )
+                    self.assertFalse(
+                        deploy_log.exists(),
+                        "No deploy was started for an unconfirmed redeploy.",
+                    )
+
+                    deployed = self.client.post(deploy_url, {"confirm": "confirmed"})
+                    self.assertEqual(deployed.status_code, 302)
+                    self.assertEqual(
+                        deployed["Location"],
+                        dashboard_url + "?deployed=true#sessions",
+                        "A confirmed redeploy lands back on the operational page.",
+                    )
+                    deadline = time.time() + 10
+                    deploy_output = ""
+                    while time.time() < deadline:
+                        deploy_output = (
+                            deploy_log.read_text() if deploy_log.exists() else ""
+                        )
+                        if "probe deploy output" in deploy_output:
+                            break
+                        time.sleep(0.05)
+                    self.assertIn(
+                        "probe deploy output",
+                        deploy_output,
+                        "The redeploy starts the repository's production deploy manager in"
+                        " the background, its output landing in the deploy log beside the"
+                        " state it keeps.",
+                    )
+                    self.assertIn(
+                        "Production redeploy started",
+                        self.client.get(deployed["Location"]).content.decode(),
+                        "The page the redeploy lands on says the deploy is underway and"
+                        " where its outcome reports.",
                     )
 
 

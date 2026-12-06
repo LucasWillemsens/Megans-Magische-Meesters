@@ -4,6 +4,8 @@ import json
 import re
 import shutil
 import sqlite3
+import subprocess
+import sys
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -800,6 +802,119 @@ def has_older_sessions(max_age_hours=SESSION_LISTING_HOURS):
             (str(working_repo()), _session_age_cutoff_ms(max_age_hours)),
         ).fetchone()
     return row is not None
+
+
+GIT_TIMEOUT_SECONDS = 15
+
+GH_TIMEOUT_SECONDS = 60
+
+
+def open_changes():
+    """The working repository's open changes as 'git status --porcelain'
+    reports them, one entry per line — the two-letter state beside the
+    path it names — None when git cannot answer."""
+    try:
+        completed = subprocess.run(
+            ["git", "status", "--porcelain"],
+            cwd=working_repo(),
+            capture_output=True,
+            text=True,
+            timeout=GIT_TIMEOUT_SECONDS,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if completed.returncode != 0:
+        return None
+    return [
+        {"state": line[:2].strip(), "path": line[3:]}
+        for line in completed.stdout.splitlines()
+    ]
+
+
+def gh_executable():
+    """The GitHub CLI the dashboard's pull-request reads and writes go
+    through — the seam a test points at a stand-in cli."""
+    return "gh"
+
+
+def open_pull_requests():
+    """The working repository's open pull requests as gh lists them —
+    each its number, title, and GitHub url, in gh's own order — None
+    when gh cannot answer."""
+    try:
+        completed = subprocess.run(
+            [gh_executable(), "pr", "list", "--json", "number,title,url"],
+            cwd=working_repo(),
+            capture_output=True,
+            text=True,
+            timeout=GH_TIMEOUT_SECONDS,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if completed.returncode != 0:
+        return None
+    return [
+        {"number": int(entry["number"]), "title": entry["title"], "url": entry["url"]}
+        for entry in json.loads(completed.stdout or "[]")
+    ]
+
+
+def merge_pull_request(number_text):
+    """Merge one open pull request through gh's own merge — the merge
+    commit on GitHub, the branch deleted as the repository's merges do —
+    raising ValueError with gh's answer when the merge does not go
+    through. Returns the merged pull request's number."""
+    number = number_text.strip()
+    if not BASE10_DIGITS.match(number):
+        raise ValueError("A pull request is named by its number alone.")
+    try:
+        completed = subprocess.run(
+            [gh_executable(), "pr", "merge", number, "--merge", "--delete-branch"],
+            cwd=working_repo(),
+            capture_output=True,
+            text=True,
+            timeout=GH_TIMEOUT_SECONDS,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise ValueError(f"gh could not merge pull request #{number}: {error}")
+    if completed.returncode != 0:
+        raise ValueError(
+            _bounded_text((completed.stderr or completed.stdout).strip(), 400)
+        )
+    return int(number)
+
+
+def production_deploy_command():
+    """The command the dashboard's redeploy starts: the repository's own
+    production deploy manager under the interpreter serving the page —
+    the seam a test points at a stand-in script."""
+    return [sys.executable, "scripts/production.py", "deploy"]
+
+
+def deploy_production():
+    """Start the working repository's production redeploy in the
+    background: the manager's gates run and the server swaps in its own
+    serialized process — its output appended to the deploy log beside
+    the state it keeps — raising ValueError only when the manager
+    cannot even be started."""
+    repo = working_repo()
+    if not repo.is_dir():
+        raise ValueError("The working repository does not exist; the deploy manager cannot run from it.")
+    deploy_directory = repo / "var" / "deployments" / "production"
+    deploy_directory.mkdir(parents=True, exist_ok=True)
+    log_handle = open(deploy_directory / "deploy.log", "a")
+    try:
+        subprocess.Popen(
+            production_deploy_command(),
+            cwd=repo,
+            stdout=log_handle,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+    except OSError as error:
+        raise ValueError(f"The production deploy manager could not be started: {error}")
+    finally:
+        log_handle.close()
 
 
 def details_with_recent_sessions(details):
