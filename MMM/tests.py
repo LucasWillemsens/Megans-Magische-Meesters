@@ -16305,14 +16305,21 @@ def _expected_clock_text(epoch_ms):
     ).strftime("%H:%M")
 
 
+_SHORT_STAMP_MONTHS = (
+    "jan", "feb", "mrt", "apr", "mei", "jun",
+    "jul", "aug", "sep", "okt", "nov", "dec",
+)
+
+
 def _expected_session_stamp(epoch_ms):
-    """The month-day-and-clock stamp the memory view renders for one
-    recorded session epoch: that instant's local time, the detail a
-    delivered goal's session carries because it reaches back beyond
-    the day."""
-    return timezone.localtime(
+    """The day-and-clock stamp the dashboard renders for one recorded
+    epoch: that instant's local day and Dutch short month beside its
+    clock time — the date a date field carries where the dashboard's
+    own rows show only the clock."""
+    local = timezone.localtime(
         datetime.fromtimestamp(epoch_ms / 1000, tz=clock_timezone.utc)
-    ).strftime("%b %d %H:%M")
+    )
+    return f"{local.day} {_SHORT_STAMP_MONTHS[local.month - 1]} {local:%H:%M}"
 
 
 class _BrowserDom:
@@ -17926,7 +17933,12 @@ class OrchestrationDashboardEndToEndTests(TestCase):
         connection.executemany(
             "INSERT INTO session_message (id, session_id, type, seq, data) VALUES (?, ?, ?, ?, ?)",
             [
-                ("msg_probe_user", "ses_dashboardprobe", "user", 1, json.dumps({"text": long_prompt})),
+                ("msg_probe_user", "ses_dashboardprobe", "user", 1, json.dumps(
+                    {
+                        "text": long_prompt,
+                        "time": {"created": session_times["ses_dashboardprobe"][0]},
+                    }
+                )),
                 ("msg_probe_reasoned", "ses_dashboardprobe", "assistant", 2, json.dumps(
                     {
                         "agent": "coder",
@@ -19720,14 +19732,30 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             history_meta.first_element("dashboardHistoryMeta")
                         )
                         self.assertIn(
-                            _expected_clock_text(session_times["ses_dashboardprobe"][1]),
+                            _expected_session_stamp(session_times["ses_dashboardprobe"][0]),
                             history_meta_text,
-                            "The history view's date fields show only the clock time.",
+                            "The history view's created field shows the day and the short"
+                            " month beside the clock time.",
+                        )
+                        self.assertIn(
+                            _expected_session_stamp(session_times["ses_dashboardprobe"][1]),
+                            history_meta_text,
+                            "The history view's updated field shows the day and the short"
+                            " month beside the clock time.",
                         )
                         self.assertNotRegex(
                             history_meta_text,
                             r"\d{4}",
-                            "No full date renders where the user reads it — only the time.",
+                            "No year renders where the user reads it — the day and the short"
+                            " month carry the date, the hover title the full one.",
+                        )
+                        self.assertEqual(
+                            history_meta.text_of(
+                                history_meta.first_element("dashboardMessageTime")
+                            ),
+                            _expected_session_stamp(session_times["ses_dashboardprobe"][0]),
+                            "A message's own time shows the day and the short month beside its"
+                            " clock time, so a session that runs past midnight stays readable.",
                         )
                         message_positions = [
                             history_page.find(text)
