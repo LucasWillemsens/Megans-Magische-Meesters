@@ -1634,6 +1634,218 @@ console.log('enemy turn end-turn skip ok');
             _run_node_harness(harness, 'enemy turn end-turn skip rehearsal'),
         )
 
+    def test_board_action_flights_carry_their_sound_effects(self):
+        """Every board action reaches the ear as well as the eye.
+
+        User story: drawing a card plays one of the draw sounds while the
+        deck->hand flight runs, playing a hand card plays one of the play
+        sounds, a lane flip stays silent, the bot's enemy-board move stays
+        silent, ending a turn pings once as the enemy phase starts, and the
+        special's shuffle-back step plays one of the shuffle sounds.
+        """
+        loading_js = _read_static_asset('loadingAnimations.js')
+        sounds_js = _read_static_asset('gameSounds.js')
+
+        harness = FAKE_ELEMENT_NAVIGATION_CORE + r"""
+const audioPlays = [];
+
+class FakeAudio {
+    constructor(src) { this.src = src; FakeAudio.instances.push(this); }
+    addEventListener() {}
+    play() { audioPlays.push(this.src); return Promise.resolve(); }
+}
+FakeAudio.instances = [];
+global.Audio = FakeAudio;
+
+const makePage = (phase) => {
+    const body = new FakeElement('body');
+    const playerScreen = new FakeElement('div', 'playerScreen playingCards rotateHand');
+    body.appendChild(playerScreen);
+    const enemyBoards = new FakeElement('ul', 'enemyBoards basic-mat table');
+    playerScreen.appendChild(enemyBoards);
+    const enemyBoard = new FakeElement('li', 'enemyBoard');
+    enemyBoards.appendChild(enemyBoard);
+    enemyBoard.appendChild(new FakeElement('h2'));
+    const enemyDeckStack = new FakeElement('div', 'deck-stack enemy-deck-stack');
+    enemyBoard.appendChild(enemyDeckStack);
+    enemyDeckStack.appendChild(new FakeElement('ul', 'deck enemyDeck active-deck'));
+    const enemyHand = new FakeElement('ul', 'hand enemyHand');
+    enemyBoard.appendChild(enemyHand);
+    const basicMat = new FakeElement('ul', 'basic-mat table');
+    playerScreen.appendChild(basicMat);
+    const playerBoard = new FakeElement('li', 'playerBoard');
+    playerBoard.dataset.participantId = '3';
+    basicMat.appendChild(playerBoard);
+    const lanes = new FakeElement('ul', 'lanes');
+    playerBoard.appendChild(lanes);
+    const laneCardRow = (name) => {
+        const lane = new FakeElement('li', 'lane ' + name);
+        lanes.appendChild(lane);
+        const cardRow = new FakeElement('ul', 'cardRow');
+        cardRow.setAttribute('title', 'cards');
+        lane.appendChild(cardRow);
+        return cardRow;
+    };
+    const laneCardRows = {
+        Intelligence: laneCardRow('Intelligence'),
+        Speed: laneCardRow('Speed'),
+        Visciousness: laneCardRow('Visciousness'),
+        Resolve: laneCardRow('Resolve'),
+    };
+    const deckStack = new FakeElement('div', 'deck-stack own-deck-stack');
+    playerBoard.appendChild(deckStack);
+    deckStack.appendChild(new FakeElement('ul', 'deck active-deck'));
+    const deckHand = new FakeElement('div', 'deckHand handContainer');
+    basicMat.appendChild(deckHand);
+    deckHand.scrollIntoView = () => {};
+    const handScroll = new FakeElement('div', 'hand-scroll');
+    deckHand.appendChild(handScroll);
+    const handFan = new FakeElement('ul', 'hand hand-fan');
+    handScroll.appendChild(handFan);
+    const endTurnForm = new FakeElement('form', 'cardActionForm');
+    handScroll.appendChild(endTurnForm);
+    endTurnForm.appendChild(new FakeElement('button', 'end-turn'));
+    if (phase !== null) {
+        const turnPhase = new FakeElement('div');
+        turnPhase.setAttribute('id', 'turnPhase');
+        turnPhase.dataset.phase = phase;
+        playerScreen.appendChild(turnPhase);
+    }
+    const boardNext = new FakeElement('div');
+    boardNext.setAttribute('id', 'boardNext');
+    boardNext.dataset.nextUrl = '/game/7/board/8/';
+    playerScreen.appendChild(boardNext);
+    return { body, playerBoard, handFan, enemyHand, laneCardRows };
+};
+
+const timeouts = [];
+let timeoutCounter = 0;
+global.window = {
+    location: { pathname: '/game/7/board/8/', href: '' },
+    setTimeout(fn) {
+        timeoutCounter += 1;
+        timeouts.push({ id: timeoutCounter, fn, cleared: false });
+        return timeoutCounter;
+    },
+    clearTimeout(id) {
+        const task = timeouts.find((entry) => entry.id === id);
+        if (task) task.cleared = true;
+    },
+    scrollTo() {},
+    addEventListener() {},
+    removeEventListener() {},
+};
+global.sessionStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+global.requestAnimationFrame = () => 0;
+global.performance = { now: () => 0 };
+
+const makeDocument = (page) => ({
+    querySelector(selector) { return page.body.querySelector(selector); },
+    querySelectorAll(selector) { return page.body.querySelectorAll(selector); },
+    getElementsByClassName(className) {
+        const names = String(className).split(/\s+/).filter(Boolean);
+        return descendantsInOrder(page.body).filter((el) =>
+            names.every((name) => el.classList && el.classList.contains(name)));
+    },
+    getElementById(id) { return page.body.querySelector('#' + id); },
+    createElement: (tag) => new FakeElement(tag),
+    addEventListener() {},
+    removeEventListener() {},
+    readyState: 'complete',
+    body: page.body,
+});
+global.document = makeDocument(makePage(null));
+
+const gameSounds = eval(__SOUNDS_JS__);
+const LoadingAnimations = eval(__LOADING_JS__ + '\nloadingAnimationsSystem');
+
+const runPage = (page) => {
+    global.document = makeDocument(page);
+    const system = new LoadingAnimations();
+    for (let round = 0; round < 40; round += 1) {
+        const pending = timeouts.filter((entry) => !entry.cleared);
+        if (pending.length === 0) break;
+        for (const entry of pending) {
+            entry.cleared = true;
+            entry.fn();
+        }
+    }
+    return system;
+};
+
+const flightCard = (parent, lane) => {
+    const card = new FakeElement('li', 'cardContainer loading');
+    card.setAttribute('data-source-lane', lane);
+    card.setAttribute('data-source-ordinal', '1');
+    card.appendChild(new FakeElement('div', 'card smallCard'));
+    parent.appendChild(card);
+    return card;
+};
+
+const assert = (label, condition) => {
+    if (!condition) throw new Error('FAILED: ' + label);
+    console.log('ok: ' + label);
+};
+
+audioPlays.length = 0;
+const drawPage = makePage(null);
+flightCard(drawPage.handFan, '-2');
+runPage(drawPage);
+assert('the deck->hand draw flight plays one of the draw sounds',
+    audioPlays.length === 1 && audioPlays[0].startsWith('/static/sounds/Cards/DrawCard'));
+
+audioPlays.length = 0;
+const playPage = makePage(null);
+flightCard(playPage.handFan, '0');
+runPage(playPage);
+assert('the hand->lane play flight plays one of the play sounds',
+    audioPlays.length === 1 && audioPlays[0].startsWith('/static/sounds/Cards/PlayCard'));
+
+audioPlays.length = 0;
+const flipPage = makePage(null);
+flightCard(flipPage.laneCardRows.Speed, '2');
+runPage(flipPage);
+assert('a lane flip flight stays silent', audioPlays.length === 0);
+
+audioPlays.length = 0;
+const botPage = makePage(null);
+flightCard(botPage.enemyHand, '-3');
+runPage(botPage);
+assert("the bot's deck->lane move on the enemy board stays silent", audioPlays.length === 0);
+
+audioPlays.length = 0;
+runPage(makePage('enemy'));
+assert('the enemy phase pings once for the ended turn',
+    audioPlays.length === 1 && audioPlays[0].includes('/static/sounds/End%20turn/EndTurnPing'));
+
+audioPlays.length = 0;
+const shufflePage = makePage('playerMoves');
+const timelineScript = new FakeElement('script');
+timelineScript.setAttribute('id', 'timelineSteps');
+timelineScript.textContent = JSON.stringify([
+    {
+        kind: 'shuffle-back',
+        participantId: '3',
+        affectedCards: [{ cardId: 5, sourceLane: 0, sourceOrdinal: 1 }],
+    },
+]);
+shufflePage.body.appendChild(timelineScript);
+runPage(shufflePage);
+assert('the special shuffle-back step plays one of the shuffle sounds',
+    audioPlays.length === 1 && audioPlays[0].startsWith('/static/sounds/Cards/ShuffleCards'));
+
+audioPlays.length = 0;
+gameSounds.play('nonexistent-event');
+assert('an event without sounds stays silent', audioPlays.length === 0);
+
+console.log('board action sounds ok');
+""".replace('__SOUNDS_JS__', repr(sounds_js)).replace('__LOADING_JS__', repr(loading_js))
+
+        self.assertIn(
+            'board action sounds ok',
+            _run_node_harness(harness, 'board action sounds rehearsal'),
+        )
+
     def test_draw_renders_drawn_card_loading_from_deck(self):
         confirm_url = reverse("MMM:confirmChallenge", args=[self.game.id, self.human.id])
         draw_url = reverse("MMM:boardAction", args=[self.game.id, self.human.id])
@@ -12406,6 +12618,42 @@ class BoardCardPresentationTests(BattleBoardFixture):
         )
 
         response = self.client.get(reverse("MMM:toggleSpecialsAutochoose"))
+        self.assertEqual(response.status_code, 302)
+
+    def test_board_sounds_ship_enabled_and_toggle_per_session(self):
+        """Board sounds ship enabled, and the settings page turns them off
+        and on per session. While they are disabled the board carries no
+        sound module at all — the page that renders the drawn card's
+        deck->hand flight included — so no board action can make a
+        sound; turning them back on restores it everywhere."""
+        confirm_url = reverse("MMM:confirmChallenge", args=[self.game.id, self.human.id])
+        board_url = reverse("MMM:viewBoard", args=[self.game.id, self.human.id])
+        draw_url = reverse("MMM:boardAction", args=[self.game.id, self.human.id])
+        settings_url = reverse("MMM:demoSettings")
+
+        self.client.post(confirm_url)
+        self.assertContains(self.client.get(board_url), "/static/gameSounds.js")
+        draw_response = self.client.post(draw_url, {"action": "draw"})
+        self.assertContains(draw_response, "/static/gameSounds.js")
+
+        content = self.client.get(settings_url).content.decode()
+        self.assertRegex(content, r'data-sounds="enabled"')
+        self.assertRegex(
+            content,
+            r'<form method="post"[^>]*action="%s"' % re.escape(reverse("MMM:toggleSounds")),
+        )
+        self.assertIn("Disable board sounds", content)
+
+        self.client.post(reverse("MMM:toggleSounds"), {"enable": "false"})
+        content = self.client.get(settings_url).content.decode()
+        self.assertRegex(content, r'data-sounds="disabled"')
+        self.assertIn("Enable board sounds", content)
+        self.assertNotContains(self.client.get(board_url), "/static/gameSounds.js")
+
+        self.client.post(reverse("MMM:toggleSounds"), {"enable": "true"})
+        self.assertContains(self.client.get(board_url), "/static/gameSounds.js")
+
+        response = self.client.get(reverse("MMM:toggleSounds"))
         self.assertEqual(response.status_code, 302)
 
     def test_shortcut_hold_slider_lives_on_the_settings_page_session_roundtrip(self):

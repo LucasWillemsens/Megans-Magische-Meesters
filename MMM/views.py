@@ -46,6 +46,7 @@ from .models import (
 TURN_PHASE_COOKIE = "turn_phase"
 CARD_ZOOM_SESSION_KEY = "card_zoom"
 SPECIALS_AUTOCHOOSE_SESSION_KEY = "specials_autochoose"
+SOUNDS_ENABLED_SESSION_KEY = "sounds_enabled"
 SHORTCUT_HOLD_SESSION_KEY = "shortcut_hold_ms"
 SHORTCUT_HOLD_MIN_MS = 0
 SHORTCUT_HOLD_MAX_MS = 2000
@@ -141,6 +142,10 @@ def shortcut_hold_ms(request):
     return request.session.get(SHORTCUT_HOLD_SESSION_KEY, SHORTCUT_HOLD_DEFAULT_MS)
 
 
+def sounds_enabled(request):
+    return bool(request.session.get(SOUNDS_ENABLED_SESSION_KEY, True))
+
+
 def demoSettings(request):
     context = {
         "player": current_demo_player(request),
@@ -150,9 +155,20 @@ def demoSettings(request):
         "saveHoldUrl": reverse("MMM:setShortcutHold"),
         "specialsAutochoose": specials_autochoose(request),
         "toggleSpecialsUrl": reverse("MMM:toggleSpecialsAutochoose"),
+        "soundsEnabled": sounds_enabled(request),
+        "toggleSoundsUrl": reverse("MMM:toggleSounds"),
         "toggleUserReportsUrl": reverse("MMM:toggleUserReports"),
     }
     return _render(request, "MMM/settings.jinja2", context)
+
+
+def toggleSounds(request):
+    if request.method != "POST":
+        return redirect(reverse("MMM:demoSettings"))
+    request.session[SOUNDS_ENABLED_SESSION_KEY] = (
+        request.POST.get("enable", "") == "true"
+    )
+    return redirect(reverse("MMM:demoSettings"))
 
 
 def toggleCardZoom(request):
@@ -555,6 +571,7 @@ def viewBoard(request, game_id, player_id, error_message="", clear_cookies=False
         "timelineSteps": timeline_steps or [],
         "cardZoomEnabled": card_zoom_enabled(request),
         "shortcutHoldMs": shortcut_hold_ms(request),
+        "soundsEnabled": sounds_enabled(request),
     }
     response = _render(request, "MMM/battle/viewBoard.jinja2", context, clear_cookies=clear_cookies)
 

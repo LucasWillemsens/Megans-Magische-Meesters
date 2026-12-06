@@ -69,6 +69,24 @@
         </form>
     </div>
 
+    <div class="demoSettingsPanel">
+        <h2> Board sounds </h2>
+        <p>
+            Short effects for what the board does: drawing a card, playing a
+            card, the shuffle of a special, and the ping when your turn ends.
+        </p>
+        <p class="demoSettingState" data-sounds="{{ 'enabled' if soundsEnabled else 'disabled' }}">
+            Board sounds are {% if soundsEnabled %}enabled{% else %}disabled{% endif %}.
+        </p>
+        <form method="post" class="demoNameForm" action="{{ toggleSoundsUrl }}">
+            {{ csrf_input }}
+            <input type="hidden" name="enable" value="{{ 'false' if soundsEnabled else 'true' }}">
+            <button type="submit" draggable="false">
+                {% if soundsEnabled %}Disable board sounds{% else %}Enable board sounds{% endif %}
+            </button>
+        </form>
+    </div>
+
     {% if isAdminAccount %}
     <div class="demoSettingsPanel">
         <h2> User reports </h2>

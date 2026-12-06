@@ -386,6 +386,9 @@
 <script type="module" src="{{ static('hoverCooldown.js')}}"></script>
 <script type="module" src="{{ static('cardZoom.js')}}"></script>
 <script type="module" src="{{ static('boardScroll.js')}}"></script>
+{% if soundsEnabled %}
+<script type="module" src="{{ static('gameSounds.js')}}"></script>
+{% endif %}
 <link rel="stylesheet" type="text/css" href="{{ static('cardDragDrop.css') }}">
 <link rel="stylesheet" type="text/css" href="{{ static('cardZoom.css') }}">
 {% endblock %}

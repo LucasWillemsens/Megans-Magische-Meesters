@@ -307,6 +307,10 @@ class loadingAnimationsSystem {
             element.classList.add('animating');
             const lane  = element.getAttribute('data-source-lane');
             const ordinal = element.getAttribute('data-source-ordinal');
+            if (!element.closest('.enemyBoard')) {
+                if (parseInt(lane, 10) < 0) window.gameSounds?.play('draw');
+                else if (lane === '0') window.gameSounds?.play('play');
+            }
             if (lane != null && ordinal != null && lane != "" && ordinal != ""){
                 const duplicate = duplicateCard(element, parseInt(lane), parseInt(ordinal));
                 if (duplicate) {
@@ -414,6 +418,7 @@ class loadingAnimationsSystem {
         }
 
         if (phase === 'enemy') {
+            window.gameSounds?.play('end-turn');
             document
                 .querySelector('.playerScreen .deckHand .end-turn')
                 ?.addEventListener('click', (event) => {
@@ -765,6 +770,7 @@ class loadingAnimationsSystem {
     }
 
     _playShuffleBack(step, duration) {
+        window.gameSounds?.play('shuffle');
         const cards = step.affectedCards || [];
         if (cards.length === 0) {
             // No cards to shuffle — just a brief deck wiggle

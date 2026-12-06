@@ -73,6 +73,7 @@ urlpatterns = [
     path("settings/zoom/", views.toggleCardZoom, name="toggleCardZoom"),
     path("settings/hold/", views.setShortcutHold, name="setShortcutHold"),
     path("settings/specials/", views.toggleSpecialsAutochoose, name="toggleSpecialsAutochoose"),
+    path("settings/sounds/", views.toggleSounds, name="toggleSounds"),
     path(
         "settings/user-reports/",
         report_views.toggleUserReports,
