@@ -51,7 +51,7 @@ const SOUND_LIBRARY = {
     ],
     'button-click': [
         'Knoppen/Schakelaar1.mp3',
-        'Knoppen/KnopjeDicht1.mp3',
+        'Knoppen/SchakelaarDicht1.mp3',
     ],
 };
 

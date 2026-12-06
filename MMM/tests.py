@@ -1942,10 +1942,10 @@ assert('moving within the same button does not replay its hover sound', audioPla
 
 audioPlays.length = 0;
 fireScreenEvent('click', { target: homePage.endTurnButton });
-assert('clicking a board button plays the switch or closed-button click sound',
+assert('clicking a board button plays one of the switch click sounds',
     audioPlays.length === 1 &&
     (audioPlays[0].src === '/static/sounds/Knoppen/Schakelaar1.mp3' ||
-        audioPlays[0].src === '/static/sounds/Knoppen/KnopjeDicht1.mp3'));
+        audioPlays[0].src === '/static/sounds/Knoppen/SchakelaarDicht1.mp3'));
 
 audioPlays.length = 0;
 fireScreenEvent('click', { target: restingCard(homePage.handFan) });
