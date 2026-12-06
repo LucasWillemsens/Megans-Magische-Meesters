@@ -164,6 +164,29 @@ class CheckRulesTests(unittest.TestCase):
             "latest logged version v1 is dated 2026-11-11 but the file was last edited 2026-11-14",
         )
 
+    def test_git_op_mtime_drift_on_a_committed_rule_is_no_problem(self):
+        rules_dir, manifest_path = self.build_framework({"existing-rule.md": VALID_RULE_TEXT}, [EXISTING_ENTRY])
+        set_file_date(rules_dir / "existing-rule.md", date(2026, 11, 14))
+        committed = check_rules.GitRuleState(changed=set(), unlogged={})
+        self.assertEqual(check_rules.collect_problems(rules_dir, manifest_path, committed), [])
+
+    def test_committed_rule_whose_last_commit_skipped_rules_md_is_a_problem(self):
+        rules_dir, manifest_path = self.build_framework({"existing-rule.md": VALID_RULE_TEXT}, [EXISTING_ENTRY])
+        unlogged = check_rules.GitRuleState(changed=set(), unlogged={"existing-rule.md": "abc1234"})
+        self.assert_problem(
+            check_rules.collect_problems(rules_dir, manifest_path, unlogged),
+            "last edited in abc1234 without a rules.md version entry",
+        )
+
+    def test_working_tree_change_on_a_committed_rule_is_still_date_checked(self):
+        rules_dir, manifest_path = self.build_framework({"existing-rule.md": VALID_RULE_TEXT}, [EXISTING_ENTRY])
+        set_file_date(rules_dir / "existing-rule.md", date(2026, 11, 14))
+        changed = check_rules.GitRuleState(changed={"existing-rule.md"}, unlogged={})
+        self.assert_problem(
+            check_rules.collect_problems(rules_dir, manifest_path, changed),
+            "latest logged version v1 is dated 2026-11-11 but the file was last edited 2026-11-14",
+        )
+
     def test_path_specific_rule_outputs_its_agents_md_paths(self):
         text = render_rule_file("1", "path specific: MMM/*", "Path rule.", ["Some goal"])
         rules_dir, _ = self.build_framework({"path-rule.md": text}, ["- 2026-11-11 — path-rule v1"])

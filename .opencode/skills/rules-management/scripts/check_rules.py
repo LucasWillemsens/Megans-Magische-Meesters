@@ -2,9 +2,13 @@
 """Validate the rule files in rules/ using the version log in rules.md.
 
 Checks that every rule file follows the rule format, that every version log
-entry is well-formed and oldest first, that the log and rules/ agree, that
-every rule's latest logged version is dated the same day the file was last
-edited, and that every task-specific rule's skill exists. Path-specific rules
+entry is well-formed and oldest first, that the log and rules/ agree, that a
+rule file changed in the working tree has its latest logged version dated the
+same day the file was last edited, that a committed rule file's last content
+commit also recorded a version in rules.md, and that every task-specific
+rule's skill exists. Git operations (checkout, stash, clone, reset) rewrite
+file mtimes without editing content, so committed files are dated by git
+history and only working-tree changes fall back to mtimes. Path-specific rules
 are implemented in the AGENTS.md inside their path or a parent directory below
 the repo root — the root AGENTS.md is reserved for repo-wide rules — so the
 script fails when a path-specific rule has none. The files it finds are
@@ -15,8 +19,10 @@ Usage:
     python3 .opencode/skills/rules-management/scripts/check_rules.py
 """
 
+import subprocess
 import sys
 from datetime import date
+from pathlib import Path
 
 from rules_format import find_repo_root, parse_rule_file, parse_version_entry, read_version_log, title_problem
 
@@ -79,7 +85,64 @@ def version_log_problems(entries, rule_stems):
     return problems
 
 
-def version_date_problems(rules_dir, entries):
+def run_git(repo_root, args):
+    """Run one git command in the repo and return its stdout, or None when
+    git is unavailable or the command fails."""
+    try:
+        result = subprocess.run(
+            ["git", *args], cwd=repo_root, capture_output=True, text=True, check=True
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return result.stdout
+
+
+class GitRuleState:
+    """Git's truth about the rule files. `changed` holds the rule filenames
+    that differ from HEAD in the working tree or are untracked; `unlogged`
+    maps each committed, unchanged rule filename to the short sha of its last
+    content commit when that commit recorded no version in rules.md. Git
+    operations — checkout, stash, clone, reset — rewrite file mtimes without
+    editing content, so committed files are judged by history and only a
+    working-tree change is dated by its mtime."""
+
+    def __init__(self, changed, unlogged):
+        self.changed = changed
+        self.unlogged = unlogged
+
+
+def git_rule_state(repo_root):
+    """Collect GitRuleState for the repo's rules/ directory, or None when git
+    is unavailable — the caller then dates every file by its mtime."""
+    status = run_git(repo_root, ["status", "--porcelain", "--", "rules"])
+    if status is None:
+        return None
+    changed = set()
+    for line in status.splitlines():
+        path = line[3:].strip()
+        if " -> " in path:
+            path = path.split(" -> ", 1)[1]
+        changed.add(Path(path).name)
+    unlogged = {}
+    for rule_path in sorted((repo_root / "rules").glob("*.md")):
+        if rule_path.name in changed:
+            continue
+        log_output = run_git(repo_root, ["log", "-1", "--format=%h", "--", f"rules/{rule_path.name}"])
+        if log_output is None:
+            return None
+        commit = log_output.strip()
+        if not commit:
+            changed.add(rule_path.name)
+            continue
+        names = run_git(repo_root, ["diff-tree", "--no-commit-id", "--name-only", "-r", commit])
+        if names is None:
+            return None
+        if "rules.md" not in names.splitlines():
+            unlogged[rule_path.name] = commit
+    return GitRuleState(changed, unlogged)
+
+
+def version_date_problems(rules_dir, entries, git_state):
     latest_by_title = {}
     for entry in entries:
         latest = latest_by_title.get(entry["title"])
@@ -89,6 +152,15 @@ def version_date_problems(rules_dir, entries):
     for title, latest in sorted(latest_by_title.items()):
         rule_path = rules_dir / f"{title}.md"
         if not rule_path.exists():
+            continue
+        committed_unchanged = git_state is not None and rule_path.name not in git_state.changed
+        if committed_unchanged:
+            unlogged_commit = git_state.unlogged.get(rule_path.name)
+            if unlogged_commit:
+                problems.append(
+                    f"{title}.md: last edited in {unlogged_commit} without a rules.md version entry — "
+                    "append the entry for the version that commit introduced"
+                )
             continue
         edited_date = date.fromtimestamp(rule_path.stat().st_mtime)
         if edited_date != latest["date"]:
@@ -157,7 +229,7 @@ def path_verification_notes(rules_dir, repo_root):
     return notes
 
 
-def collect_problems(rules_dir, manifest_path):
+def collect_problems(rules_dir, manifest_path, git_state=None):
     problems = []
     rule_paths = sorted(rules_dir.glob("*.md"))
     rule_stems = {path.stem for path in rule_paths}
@@ -172,7 +244,7 @@ def collect_problems(rules_dir, manifest_path):
         entries, entry_problems = parsed_log_entries(manifest_text)
         problems.extend(entry_problems)
         problems.extend(version_log_problems(entries, rule_stems))
-        problems.extend(version_date_problems(rules_dir, entries))
+        problems.extend(version_date_problems(rules_dir, entries, git_state))
     except ValueError as problem:
         problems.append(f"rules.md: {problem}")
     return problems
@@ -180,7 +252,7 @@ def collect_problems(rules_dir, manifest_path):
 
 def main():
     problems = (
-        collect_problems(RULES_DIR, MANIFEST_PATH)
+        collect_problems(RULES_DIR, MANIFEST_PATH, git_rule_state(REPO_ROOT))
         + task_skill_problems(RULES_DIR, SKILLS_DIR)
         + path_agents_md_problems(RULES_DIR, REPO_ROOT)
     )

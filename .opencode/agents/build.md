@@ -38,7 +38,7 @@ You are the implementation agent for **Megans Magische Meesters** — a Django c
 2. Read the goal's `scratchpad.md` when it exists — it records where the previous session on this goal left off.
 3. The description contains implementation steps, files to modify, and acceptance criteria — treat it as your spec: it states what must be true when the goal is done, never code to paste.
 4. If the goal has subgoals (subdirectories), implement only the one you were assigned.
-5. If the description is wrong or impossible, or its acceptance criteria contradict a sibling goal's or the code's current behavior, stop and report the problem instead of improvising a different approach or picking a side.
+5. If the description is wrong or impossible, or its acceptance criteria contradict a sibling goal's or the code's current behavior, stop and report the problem instead of improvising a different approach or picking a side. A recent user-authored commit (an author other than `git config user.name`) is different: it is the user's direct direction and wins — a coinciding failing test is likely faulty, so update the test to match the commit yourself, asking for the user's comment first only when 100% certain the test is more important than the intention, never reverting or implementing around the commit, and report the divergence in your result.
 
 ### Step 2: Explore the code
 

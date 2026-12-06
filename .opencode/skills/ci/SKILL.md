@@ -30,7 +30,7 @@ The script may automate:
 Inspect the script's output and resulting changes; do not treat a successful exit as proof that every result is correct. Check:
 
 - **Wrong done/ matches** — the keyword matcher can credit the wrong roadmap item. Correct or exclude unrelated matches during the preview, before running the committing pipeline.
-- **Test failures** — the script aborts on failing tests; fix the cause (or ask the user) before re-running.
+- **Test failures** — the script aborts on failing tests; check who caused the failure first (`git log --format='%h %an %s'` against `git config user.name`): when recent user-authored commits plausibly caused it, the test is likely faulty — update it to match the user's change yourself, asking the user first only when 100% certain the test is more important than the intention; otherwise fix the cause before re-running.
 - **README regressions** — skim the regenerated roadmap section for empty headings or items listed under the wrong heading.
 - **Branch/PR mistakes** — steer with `--branch <name>` when the default branch is wrong, and preview with `--dry-run` when unsure.
 

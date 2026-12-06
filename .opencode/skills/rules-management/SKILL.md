@@ -66,7 +66,7 @@ Either way, remove the resolved entry from its `candidates.md` — the rule's ve
 python3 .opencode/skills/rules-management/scripts/check_rules.py
 ```
 
-Validates that every rule file follows the rule format, that every version log entry is well-formed and oldest first, that every rule's versions run v1..vN without gaps or repeats, that the log and `rules/` agree, that every rule's latest logged version is dated the same day the file was last edited, that every task-specific rule's skill exists, and that every path-specific rule has an `AGENTS.md` inside its path or a parent below the repo root. It also prints the `AGENTS.md` files implementing each path-specific rule, for manual verification of their content.
+Validates that every rule file follows the rule format, that every version log entry is well-formed and oldest first, that every rule's versions run v1..vN without gaps or repeats, that the log and `rules/` agree, that a rule file changed in the working tree has its latest logged version dated the same day the file was last edited, that a committed rule file's last content commit also recorded a version in `rules.md`, that every task-specific rule's skill exists, and that every path-specific rule has an `AGENTS.md` inside its path or a parent below the repo root — git operations (checkout, stash, clone, reset) rewrite file mtimes without editing content, so committed files are dated by git history and only working-tree changes fall back to mtimes. It also prints the `AGENTS.md` files implementing each path-specific rule, for manual verification of their content.
 
 ## Verifying implementations
 
