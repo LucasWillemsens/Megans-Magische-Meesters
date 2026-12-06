@@ -92,6 +92,21 @@ body.demoPage a.backlink{
     margin-right: -3rem;
 }
 
+.demoNav details:not([open]) + .playerInfo{
+    width: 2.5rem;
+    height: 2.5rem;
+    margin-right: 0;
+    overflow: hidden;
+}
+
+.demoNav details:not([open]) + .playerInfo h2{
+    display: none;
+}
+
+.demoNav details:not([open]) + .playerInfo .fit-picture{
+    margin: 0 0 0 -1.5rem;
+}
+
 @media (max-width: 41rem) {
     .demoNav {
         max-width: 40%;

@@ -12627,6 +12627,29 @@ class DemoNavigationTests(TestCase):
         self.client.post(reverse("MMM:toggleCardZoom"), {"enable": "true"})
         self.assertIn("zoomCards", self.client.get(board_url).content.decode())
 
+    def test_corner_menu_ships_collapsed_with_the_profile_tucked_behind_the_toggle(self):
+        """The demo corner menu ships tiny: the toggle closed, the profile block
+        tucked beside it in the nav; opening the menu alone restores the identity."""
+        self.client.post(reverse("MMM:pickDeckTeam"), {"team": "Owlbears"})
+        content = self.client.get(reverse("MMM:demoSettings")).content.decode()
+
+        for menu_entry in ("Title", "Deck", "Settings"):
+            self.assertIn(menu_entry, content)
+        self.assertIn("open menu", content)
+        self.assertIn("Playing as", content)
+        self.assertIn("<h2>Owlbears</h2>", content)
+        self.assertIn('class="fit-picture" src="/static/MMM/profile.jpg"', content)
+        self.assertNotIn("<details open", content)
+
+        self.assertEqual(content.count('class="playerInfo"'), 1)
+        nav_start = content.index('<nav class="demoNav">')
+        nav_end = content.index("</nav>")
+        menu_close = content.index("</details>")
+        identity = content.index('<div class="playerInfo">')
+        self.assertTrue(nav_start < menu_close < nav_end)
+        self.assertTrue(nav_start < identity < nav_end)
+        self.assertLess(menu_close, identity)
+
     def test_back_button_follows_the_demo_pages_but_never_the_title_page(self):
         title_content = self.client.get(reverse("MMM:titlePage")).content.decode()
         self.assertNotIn('class="backlink"', title_content)
