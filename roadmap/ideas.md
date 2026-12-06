@@ -5,3 +5,11 @@
 ## rule candidates -> drag drop mechanic does not work. Currently. it is very buggy and the rule candidates are dragged to the box of the other rule. There should be an easy way to edit the rules as well, and they should be on top of the improving page
 ## User info -> On the MMM pages, the user menu should be tiny by default, only showing the hambuger menu button and the corner of the user profile. When pressed, it opens up to the current size.
 ## Ideas -> add a link in the user menu, which opens a modal where user can report a bug or create / edit an idea, same as on the improving page. Just like a bug report should, the idea stores the url and state snapshot of the gamestate when the idea / bug is written for context. This snapshot should include a copy of the source html of the page on time of creating the idea / bug. Open ideas on that page are also shown in the modal so they can be edited easily. All user ideas are shown in the improving page and can be edited there as well. Ideas of other users are not shown in the modal to other users. Admin sees all ideas on the improving page
+## Operational -> Open changes on main (the output of git status in the root directory), should be on the left side of the page next to running sessions, which should both be moved to the top of the page.
+
+It should also be easy to merge pull requests and redeploy to prod from there, this should not involve agents and just rely on pure scripts to minimize token usage. Open pull requests should be mentioned under sessions on the bottom of the page, including github links.
+
+Steering should be on the side and take up less space on the page. It can take up the side next to send a prompt. It should be 1/3th of the screen next to a 2/3th prompt textbox.
+## Improving -> memory ladder should be more easily manageable. There should be a button to automatically prompt the critic agent to go over a selection of them or all of them.
+
+Similarly, for ideas,  it should be easy to pick the ideas up and start converting them to goals. For now this can be done using the brainstorm agent, which should also be able to think them through and compare them with active goals to suggest places to put the goals. The critic should then decide where these goals land and should only write the compact, core idea of the new goal so that new goals are short and to the point
