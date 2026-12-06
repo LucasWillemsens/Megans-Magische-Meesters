@@ -836,7 +836,7 @@ def open_pull_requests():
     when gh cannot answer."""
     try:
         completed = subprocess.run(
-            ["gh", "pr", "list", "--json", "number,title,url"],
+            [gh_executable(), "pr", "list", "--json", "number,title,url"],
             cwd=working_repo(),
             capture_output=True,
             text=True,
@@ -858,7 +858,7 @@ def merge_pull_request(number_text):
         raise ValueError("A pull request is named by its number alone.")
     try:
         completed = subprocess.run(
-            ["gh", "pr", "merge", number, "--merge", "--delete-branch"],
+            [gh_executable(), "pr", "merge", number, "--merge", "--delete-branch"],
             cwd=working_repo(),
             capture_output=True,
             text=True,
@@ -871,6 +871,10 @@ def merge_pull_request(number_text):
             _bounded_text((completed.stderr or completed.stdout).strip(), 400)
         )
     return int(number)
+
+
+def gh_executable():
+    return "gh"
 
 
 def production_deploy_command():

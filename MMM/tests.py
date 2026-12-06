@@ -22171,6 +22171,10 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                     dashboard_data,
                     "production_deploy_command",
                     return_value=[sys.executable, "-c", "print('probe deploy output')"],
+                ), mock.patch.object(
+                    dashboard_data,
+                    "gh_executable",
+                    return_value=str(fake_gh),
                 ):
                     page = self.client.get(dashboard_url).content.decode()
                     browser = _BrowserDom(page).parse()
