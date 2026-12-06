@@ -15129,13 +15129,14 @@ class SessionCookieHostScopeTests(TestCase):
 class _DashboardCandidateLists(HTMLParser):
     """Walks the rendered dashboard and records, for every candidate file
     block, the candidates.md path it edits, the section it renders in,
-    whether it renders outside every file disclosure, and whether it
-    carries a reorder list — so the priority lists are asserted as
-    rendered structure: always visible, in their own top-level section.
-    For every reorder form it also records the file path from its hidden
-    input and the candidates in document order with their
-    data-candidate-index — so the priority order each candidates.md
-    renders is asserted as rendered structure too."""
+    and whether it renders outside every file disclosure; for every
+    candidate row, its title, the path and candidate name its forms
+    carry, the endpoints its forms post to with the button each submits
+    with, the edit textarea's current text, and the prompt text the
+    start-prompt form carries — so the improving page's candidate list
+    is asserted as rendered structure: always visible, leading the
+    improving page, every candidate carrying its text-edit, accept,
+    deny, and start-prompt affordances as plain buttons."""
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
@@ -15143,44 +15144,80 @@ class _DashboardCandidateLists(HTMLParser):
         self.lists = {}
         self._details_depth = 0
         self._section_id = None
-        self._in_candidate_form = False
         self._path = None
-        self._index = None
+        self._candidate = None
+        self._form = None
         self._title_chars = None
+        self._text_chars = None
+        self._button_chars = None
 
     def handle_starttag(self, tag, attrs):
         attributes = dict(attrs)
+        classes = (attributes.get('class') or '').split()
         if tag == 'section':
             self._section_id = attributes.get('id')
         elif tag == 'details':
             self._details_depth += 1
-        elif tag == 'div' and 'dashboardCandidateFile' in (attributes.get('class') or '').split():
-            self.blocks[attributes.get('data-path')] = {
+        elif tag == 'div' and 'dashboardCandidateFile' in classes:
+            self._path = attributes.get('data-path')
+            self.blocks[self._path] = {
                 'section': self._section_id,
                 'visible': self._details_depth == 0,
-                'hasList': False,
             }
-        elif tag == 'form':
-            self._in_candidate_form = 'dashboardCandidateForm' in (attributes.get('class') or '').split()
-        elif tag == 'input' and self._in_candidate_form and attributes.get('name') == 'path':
-            self._path = attributes.get('value')
             self.lists[self._path] = []
-            self.blocks[self._path]['hasList'] = True
-        elif tag == 'li' and 'dashboardCandidate' in (attributes.get('class') or '').split():
-            self._index = attributes.get('data-candidate-index')
-        elif tag == 'span' and 'dashboardCandidateTitle' in (attributes.get('class') or '').split():
+        elif self._path is not None and tag == 'li' and 'dashboardCandidate' in classes:
+            self._candidate = {
+                'title': None,
+                'path': self._path,
+                'candidate': None,
+                'forms': [],
+                'text': None,
+                'promptText': None,
+            }
+        elif self._candidate is not None and tag == 'form':
+            self._form = {'action': attributes.get('action'), 'button': None}
+        elif self._candidate is not None and tag == 'input':
+            name = attributes.get('name')
+            if name == 'candidate':
+                self._candidate['candidate'] = attributes.get('value')
+            elif name == 'prompt':
+                self._candidate['promptText'] = attributes.get('value')
+        elif self._candidate is not None and tag == 'textarea' and attributes.get('name') == 'text':
+            self._text_chars = []
+        elif self._candidate is not None and tag == 'button':
+            self._button_chars = []
+        elif self._candidate is not None and tag == 'span' and 'dashboardCandidateTitle' in classes:
             self._title_chars = []
 
     def handle_data(self, data):
         if self._title_chars is not None:
             self._title_chars.append(data)
+        elif self._text_chars is not None:
+            self._text_chars.append(data)
+        elif self._button_chars is not None:
+            self._button_chars.append(data)
 
     def handle_endtag(self, tag):
         if tag == 'span' and self._title_chars is not None:
-            self.lists[self._path].append((self._index, ''.join(self._title_chars)))
+            self._candidate['title'] = ''.join(self._title_chars)
             self._title_chars = None
-        elif tag == 'form':
-            self._in_candidate_form = False
+        elif tag == 'textarea' and self._text_chars is not None:
+            self._candidate['text'] = ''.join(self._text_chars)
+            self._text_chars = None
+        elif tag == 'button' and self._button_chars is not None:
+            self._form['button'] = ''.join(self._button_chars)
+            self._button_chars = None
+        elif tag == 'form' and self._form is not None:
+            self._candidate['forms'].append(self._form)
+            self._form = None
+        elif tag == 'li' and self._candidate is not None:
+            self._candidate['forms'] = [
+                (form['action'], form['button'])
+                for form in self._candidate['forms']
+                if form['button'] is not None
+            ]
+            self.lists[self._path].append(self._candidate)
+            self._candidate = None
         elif tag == 'details':
             self._details_depth -= 1
         elif tag == 'section':
@@ -17303,37 +17340,6 @@ assert((documentListeners['touchmove'] || []).length === 0,
     'the scroll-losing gesture detaches its touch listeners');
 Date.now = realDateNow;
 
-// The improving page's candidate lists share the same touch drag: a
-// finger reorders a rule candidate the same way, and the save button
-// posts the order the finger left.
-const candidateForm = document.querySelectorAll('.dashboardCandidateForm')
-    .find((form) => form.querySelectorAll('.dashboardCandidate').length === 2);
-assert(candidateForm !== undefined, 'the improving page renders a candidates list with two candidates');
-const candidateList = candidateForm.querySelector('.dashboardCandidateList');
-const firstCandidate = candidateList.children[0];
-const draggedCandidateItem = candidateList.children[1];
-assert(firstCandidate.dataset.candidateIndex === '0'
-        && draggedCandidateItem.dataset.candidateIndex === '1',
-    'the candidates render in their listed order');
-firstCandidate.style.top = '400px';
-draggedCandidateItem.style.top = '500px';
-const candidateTouch = { identifier: 25, clientX: 10, clientY: 515 };
-fireElement(draggedCandidateItem, 'touchstart', { changedTouches: [candidateTouch] });
-const candidateMove = documentTouch('touchmove', { ...candidateTouch, clientY: 405 });
-const candidateEnd = documentTouch('touchend', { ...candidateTouch, clientY: 405 });
-assert(candidateMove.prevented && candidateEnd.prevented
-        && candidateList.children[0] === draggedCandidateItem
-        && candidateList.children[1] === firstCandidate,
-    'the touch-dragged candidate visibly takes its new position');
-fireElement(candidateForm, 'submit');
-candidateForm.submit();
-const candidateCapture = window.__formSubmissions[window.__formSubmissions.length - 1];
-assert(candidateCapture.values.path
-        === 'roadmap/dashboard-usability/memory-and-candidate-priorities/candidates.md',
-    'the touch-dragged order saves to the candidates file the list belongs to');
-assert(candidateCapture.values.order === '1,0',
-    'the posted candidate order is the order the finger left');
-
 // The landing view's mode summaries open their modes at a click, a goal
 // in progress opens the mindmap with its own description, and the pages'
 // links open the overview, the sub pages, and back.
@@ -17580,7 +17586,31 @@ class OrchestrationDashboardEndToEndTests(TestCase):
     data is local storage, never a repository file, and stays
     read-only.
 
-    The improving page leads with the idea capture: a text the user
+    The improving page leads with the rule candidates: every
+    candidates.md's candidates render in their own always-visible list
+    above everything else the page shows — a candidates.md without
+    candidates rendering nothing for them — each candidate carrying
+    plain buttons where the drag-drop used to be: an inline edit
+    textarea holding the candidate's own section text, its heading line
+    included, whose save rewrites only that section of its candidates.md
+    — every other byte preserved, a marked section's marker line with
+    it — and rejects a text without its heading line, a rename onto
+    another candidate's name, a candidate the file does not hold, and a
+    path outside the displayed candidates.md files; an accept that
+    promotes the candidate into a new rule — the rules-management
+    format's rule file beneath rules/ with the candidate's body as its
+    description and the recording goal as its context, the v1 entry
+    appended to the rules.md version log naming the candidates.md it
+    came from, the resolved entry removed from its candidates.md —
+    landing on the rules page that shows the new rule editable; a deny
+    that withdraws the candidate — the entry removed and the denial
+    recorded as a dated lesson beside the candidates.md that held it,
+    carrying the candidate's own substance and the instruction not to
+    re-propose it; and a start prompt that posts the candidate's
+    resolution prompt — its title the candidate's own — through the same
+    send-prompt endpoint the operational page's form uses, so a new
+    agent session picks the candidate up. The idea capture follows the
+    candidates: a text the user
     types and saves appends as one new '## '-headed entry to the
     roadmap's own ideas.md — created by the first capture, the idea's
     first line the entry's heading and its remaining lines the body,
@@ -17602,14 +17632,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
     — the scratchpad, lessons, and candidates files beneath roadmap/
     and done/ — place themselves under the goal they belong to, a
     file whose goal no done item carries staying in the view's own
-    trailing list, every one always in edit mode. The view also
-    promotes every candidates.md's rule candidates into its own
-    always-visible draggable list — a candidates.md without
-    candidates rendering nothing for them — so reordering needs no
-    file disclosure; saving a reordered list rewrites only that
-    candidates.md file, the other files' candidate order and
-    STEERING.md stay as they were, and a path outside the displayed
-    candidates.md files is rejected. The improving page's rules page
+    trailing list, every one always in edit mode. The improving page's rules page
     shows the version log rules.md first, then every rule in rules/,
     and the agents page the agent definitions beside the context
     files agents read, every file always in edit mode. The planning
@@ -17625,8 +17648,8 @@ class OrchestrationDashboardEndToEndTests(TestCase):
     returns to the section the marked row lives in, the section's
     rows render their checkboxes in the saved state, and unmarking
     from the top-priorities page removes the item from it. The
-    existing candidates.md reorder keeps its contract with a mark
-    present: the marked section moves whole with its line, every
+    existing candidates.md text edit keeps its contract with a mark
+    present: the marked section rewrites whole with its line, every
     other byte preserved. A mark outside the rule files in rules/ —
     the version log, another displayed file, a missing file, a path
     outside the repository — or a candidate name the file does not
@@ -17663,9 +17686,8 @@ class OrchestrationDashboardEndToEndTests(TestCase):
     works with touch input, lifting past the finger's slop, blocking
     the page's scrolling while it lasts, saving the order where the
     finger releases, a plain tap keeping the click path that selects
-    the goal and a cancelled or scroll-losing gesture saving nothing,
-    and the improving page's candidate lists sharing the same touch
-    reordering; the new-goal form posts the drilled goal as its
+    the goal and a cancelled or scroll-losing gesture saving nothing;
+    the new-goal form posts the drilled goal as its
     parent, blocked with an explanation on a level deeper than the
     top one. Marking a roadmap goal's checkbox visibly selects it and
     wakes the blocked delete control — a delivered subgoal carries no
@@ -17684,9 +17706,9 @@ class OrchestrationDashboardEndToEndTests(TestCase):
     def _scratch_working_repo(self, repo_root):
         """A miniature working repository with one recognizable artefact per
         dashboard section — including the memory ladder's scratchpad,
-        lessons, and three candidates.md files: two whose candidate order
-        the journey reorders and one with no candidates yet, the
-        roadmap-only second area carrying a scratchpad the memory view
+        lessons, and three candidates.md files: two whose candidates the
+        journey edits, accepts, and denies and one with no candidates yet,
+        the roadmap-only second area carrying a scratchpad the memory view
         keeps in its own list of files no done root carries. Its planning
         mindmap exercises every relationship the map renders: the
         roadmap's own area listing that drag-orders the top-level nodes,
@@ -17856,7 +17878,10 @@ class OrchestrationDashboardEndToEndTests(TestCase):
         (repo_root / "roadmap" / "dashboard-usability" / "unified-project-tree" / "candidates.md").write_text(
             "Probe: candidates file with no candidates yet.\n"
         )
-        (repo_root / "rules.md").write_text("Probe: version log of the rules.")
+        (repo_root / "rules.md").write_text(
+            "## Rules version log\n"
+            "- 2026-11-01 — probe-rule v1 — the probe's first rule\n"
+        )
         (repo_root / "rules").mkdir()
         (repo_root / "rules" / "probe-rule.md").write_text("Probe: rule from the rules directory.")
         (repo_root / "AGENTS.md").write_text("Probe: repository guidance.")
@@ -18307,7 +18332,9 @@ class OrchestrationDashboardEndToEndTests(TestCase):
         dashboard_url = reverse("MMM:dashboard")
         save_url = reverse("MMM:saveSteering")
         capture_idea_url = reverse("MMM:captureIdea")
-        candidate_order_url = reverse("MMM:saveCandidateOrder")
+        candidate_text_url = reverse("MMM:saveCandidateText")
+        candidate_accept_url = reverse("MMM:acceptCandidate")
+        candidate_deny_url = reverse("MMM:denyCandidate")
         toggle_priority_url = reverse("MMM:togglePlanningPriority")
         goal_order_url = reverse("MMM:saveGoalOrder")
         delete_goals_url = reverse("MMM:deleteGoals")
@@ -18326,7 +18353,21 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                 404,
             )
             self.assertEqual(
-                self.client.post(candidate_order_url, {"path": "x", "order": "0"}).status_code,
+                self.client.post(
+                    candidate_text_url, {"path": "x", "candidate": "y", "text": "z"}
+                ).status_code,
+                404,
+            )
+            self.assertEqual(
+                self.client.post(
+                    candidate_accept_url, {"path": "x", "candidate": "y"}
+                ).status_code,
+                404,
+            )
+            self.assertEqual(
+                self.client.post(
+                    candidate_deny_url, {"path": "x", "candidate": "y"}
+                ).status_code,
                 404,
             )
             self.assertEqual(
@@ -18374,6 +18415,20 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                 f"{reverse('account_login')}?next={dashboard_url}",
             )
             self.assertRedirects(
+                self.client.post(
+                    candidate_text_url, {"path": "x", "candidate": "y", "text": "z"}
+                ),
+                f"{reverse('account_login')}?next={dashboard_url}",
+            )
+            self.assertRedirects(
+                self.client.post(candidate_accept_url, {"path": "x", "candidate": "y"}),
+                f"{reverse('account_login')}?next={dashboard_url}",
+            )
+            self.assertRedirects(
+                self.client.post(candidate_deny_url, {"path": "x", "candidate": "y"}),
+                f"{reverse('account_login')}?next={dashboard_url}",
+            )
+            self.assertRedirects(
                 self.client.post(send_prompt_url, {"prompt": "x"}),
                 f"{reverse('account_login')}?next={dashboard_url}",
             )
@@ -18408,7 +18463,21 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                 403,
             )
             self.assertEqual(
-                self.client.post(candidate_order_url, {"path": "x", "order": "0"}).status_code,
+                self.client.post(
+                    candidate_text_url, {"path": "x", "candidate": "y", "text": "z"}
+                ).status_code,
+                403,
+            )
+            self.assertEqual(
+                self.client.post(
+                    candidate_accept_url, {"path": "x", "candidate": "y"}
+                ).status_code,
+                403,
+            )
+            self.assertEqual(
+                self.client.post(
+                    candidate_deny_url, {"path": "x", "candidate": "y"}
+                ).status_code,
                 403,
             )
             self.assertEqual(
@@ -19318,7 +19387,10 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                                 [],
                                 f"No recent session names this goal: {quiet_goal}",
                             )
-                        self.assertIn("Probe: version log of the rules.", page)
+                        self.assertIn(
+                            "## Rules version log\n- 2026-11-01 — probe-rule v1 — the probe",
+                            page,
+                        )
                         self.assertIn("Probe: rule from the rules directory.", page)
                         self.assertIn("Fix the trusted card hover zoom", page)
                         self.assertNotIn("Unrelated other repo session", page)
@@ -19332,17 +19404,32 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         self.assertIn("Probe: scratchpad of the planned goal.", page)
                         self.assertIn("roadmap/dashboard-usability/lessons.md", page)
                         self.assertIn("Probe: lesson distilled from the dashboard usability goals.", page)
+                        memory_text = "".join(overview.sections["memory"]["text"])
+                        self.assertLess(
+                            memory_text.index("Rule candidates"),
+                            memory_text.index("Ideas"),
+                            "The improving page leads with the rule candidates, the idea capture"
+                            " beneath them.",
+                        )
                         rendered_candidates = _DashboardCandidateLists()
                         rendered_candidates.feed(page)
+                        memory_candidates = rendered_candidates.lists[
+                            "roadmap/dashboard-usability/memory-and-candidate-priorities/candidates.md"
+                        ]
                         self.assertEqual(
-                            rendered_candidates.lists[
-                                "roadmap/dashboard-usability/memory-and-candidate-priorities/candidates.md"
-                            ],
-                            [("0", "Probe first candidate"), ("1", "Probe second candidate")],
+                            [candidate["title"] for candidate in memory_candidates],
+                            ["Probe first candidate", "Probe second candidate"],
+                            "The rule candidates list renders every candidate of its"
+                            " candidates.md in file order.",
                         )
                         self.assertEqual(
-                            rendered_candidates.lists["done/dashboard-usability/candidates.md"],
-                            [("0", "Delivered probe candidate")],
+                            [
+                                candidate["title"]
+                                for candidate in rendered_candidates.lists[
+                                    "done/dashboard-usability/candidates.md"
+                                ]
+                            ],
+                            ["Delivered probe candidate"],
                         )
                         self.assertEqual(
                             set(rendered_candidates.blocks),
@@ -19357,16 +19444,55 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             self.assertEqual(
                                 candidate_block["section"],
                                 "memory",
-                                "Every candidates.md's priority list renders in the memory view's rule candidates lists.",
+                                "Every candidates.md's candidate list renders in the memory view.",
                             )
                             self.assertTrue(
                                 candidate_block["visible"],
-                                "Every priority list renders always visible, outside every file disclosure.",
+                                "Every candidate list renders always visible, outside every"
+                                " file disclosure.",
                             )
-                            self.assertTrue(
-                                all(block["hasList"] for block in rendered_candidates.blocks.values()),
-                                "Every rendered candidate block carries its reorder list.",
+                        for candidate in memory_candidates:
+                            self.assertEqual(
+                                candidate["forms"],
+                                [
+                                    (candidate_text_url, "Save candidate text"),
+                                    (candidate_accept_url, "Accept as rule"),
+                                    (candidate_deny_url, "Deny"),
+                                    (send_prompt_url, "Start prompt"),
+                                ],
+                                f"The candidate {candidate['title']} carries its text edit,"
+                                " accept, deny, and start prompt as plain buttons, no"
+                                " drag-drop anywhere.",
                             )
+                            self.assertEqual(
+                                candidate["candidate"],
+                                candidate["title"],
+                                "Every affordance names the candidate its own file holds.",
+                            )
+                        self.assertEqual(
+                            memory_candidates[0]["text"],
+                            "## Probe first candidate\n"
+                            "- Pattern: probe pattern one.\n"
+                            "- Evidence: PR 40.\n\n",
+                            "The edit textarea holds the candidate's own section text, its"
+                            " heading line included.",
+                        )
+                        self.assertIn(
+                            "Resolve the rule candidate 'Probe first candidate'",
+                            memory_candidates[0]["promptText"],
+                            "The start prompt hands the candidate to a resolving agent session.",
+                        )
+                        self.assertIn(
+                            "roadmap/dashboard-usability/memory-and-candidate-priorities"
+                            "/candidates.md",
+                            memory_candidates[0]["promptText"],
+                            "The start prompt names the candidates.md that records the candidate.",
+                        )
+                        self.assertIn(
+                            "probe pattern one",
+                            memory_candidates[0]["promptText"],
+                            "The start prompt carries the candidate's own substance.",
+                        )
                         self.assertNotIn(
                             "This candidates.md has no candidates yet.",
                             page,
@@ -19822,15 +19948,32 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             404,
                         )
 
-                        reordered = self.client.post(
-                            candidate_order_url,
+                        for rejected_candidate_text in (
+                            {
+                                "path": "STEERING.md",
+                                "candidate": "Probe first candidate",
+                                "text": "## Not a candidate file\n",
+                            },
                             {
                                 "path": "roadmap/dashboard-usability/memory-and-candidate-priorities/candidates.md",
-                                "order": "1,0",
+                                "candidate": "No such candidate",
+                                "text": "## No such candidate\n",
                             },
-                        )
-                        self.assertEqual(reordered.status_code, 302)
-                        self.assertEqual(reordered["Location"], dashboard_url + "#memory")
+                            {
+                                "path": "roadmap/dashboard-usability/memory-and-candidate-priorities/candidates.md",
+                                "candidate": "Probe first candidate",
+                                "text": "A heading line is missing.\n",
+                            },
+                        ):
+                            self.assertEqual(
+                                self.client.post(
+                                    candidate_text_url, rejected_candidate_text
+                                ).status_code,
+                                400,
+                                "A candidate text save outside the displayed candidates.md"
+                                " files, a candidate the file does not hold, or a text without"
+                                f" its heading line is rejected: {rejected_candidate_text}",
+                            )
                         self.assertEqual(
                             (
                                 working_repo
@@ -19840,34 +19983,14 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                                 / "candidates.md"
                             ).read_text(),
                             "# memory-and-candidate-priorities candidates\n\n"
-                            "## Probe second candidate\n"
-                            "- Pattern: probe pattern two.\n"
-                            "- Evidence: PR 41.\n"
                             "## Probe first candidate\n"
                             "- Pattern: probe pattern one.\n"
-                            "- Evidence: PR 40.\n\n",
+                            "- Evidence: PR 40.\n\n"
+                            "## Probe second candidate\n"
+                            "- Pattern: probe pattern two.\n"
+                            "- Evidence: PR 41.\n",
+                            "A rejected candidate text save writes nothing.",
                         )
-                        reloaded_candidates = _DashboardCandidateLists()
-                        reloaded_candidates.feed(self.client.get(dashboard_url).content.decode())
-                        self.assertEqual(
-                            reloaded_candidates.lists[
-                                "roadmap/dashboard-usability/memory-and-candidate-priorities/candidates.md"
-                            ],
-                            [("0", "Probe second candidate"), ("1", "Probe first candidate")],
-                        )
-                        self.assertEqual(
-                            reloaded_candidates.lists["done/dashboard-usability/candidates.md"],
-                            [("0", "Delivered probe candidate")],
-                        )
-                        self.assertEqual(
-                            (working_repo / "STEERING.md").read_text(),
-                            "Probe: steering note from before.",
-                        )
-                        rejected = self.client.post(
-                            candidate_order_url,
-                            {"path": "STEERING.md", "order": "1,0"},
-                        )
-                        self.assertEqual(rejected.status_code, 400)
                         self.assertEqual(
                             (working_repo / "STEERING.md").read_text(),
                             "Probe: steering note from before.",
@@ -20589,11 +20712,11 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             [
                                 (
                                     "roadmap/dashboard-usability/memory-and-candidate-priorities/candidates.md",
-                                    "Probe second candidate",
+                                    "Probe first candidate",
                                 ),
                                 (
                                     "roadmap/dashboard-usability/memory-and-candidate-priorities/candidates.md",
-                                    "Probe first candidate",
+                                    "Probe second candidate",
                                 ),
                                 ("done/dashboard-usability/candidates.md", "Delivered probe candidate"),
                             ],
@@ -20640,13 +20763,13 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                                 / "candidates.md"
                             ).read_text(),
                             "# memory-and-candidate-priorities candidates\n\n"
-                            "## Probe second candidate\n"
-                            "- Pattern: probe pattern two.\n"
-                            "- Evidence: PR 41.\n"
                             "## Probe first candidate\n"
                             "priority: current\n"
                             "- Pattern: probe pattern one.\n"
-                            "- Evidence: PR 40.\n\n",
+                            "- Evidence: PR 40.\n\n"
+                            "## Probe second candidate\n"
+                            "- Pattern: probe pattern two.\n"
+                            "- Evidence: PR 41.\n",
                             "Marking writes the standalone marker line beneath the candidate's own"
                             " heading, leaving the file's candidate order and every other byte alone.",
                         )
@@ -20703,14 +20826,14 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         self.assertEqual(
                             [(form["candidate"], form["checked"]) for form in candidates_forms],
                             [
-                                ("Probe second candidate", False),
                                 ("Probe first candidate", True),
+                                ("Probe second candidate", False),
                                 ("Delivered probe candidate", False),
                             ],
                             "The memory view keeps every candidate row's checkbox, only the marked one checked.",
                         )
                         self.assertIn(
-                            "Probe: version log of the rules.",
+                            "## Rules version log\n- 2026-11-01 — probe-rule v1 — the probe's first rule",
                             "".join(marked_sections.sections["rules"]["text"]),
                             "The rules view still shows the unmarkable version log beside the marked rule.",
                         )
@@ -20743,14 +20866,34 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             "Unmarking from the top-priorities section removes the item from it.",
                         )
 
-                        reordered_marked = self.client.post(
-                            candidate_order_url,
+                        marked_text_view = _DashboardCandidateLists()
+                        marked_text_view.feed(marked_page)
+                        self.assertEqual(
+                            marked_text_view.lists[
+                                "roadmap/dashboard-usability/memory-and-candidate-priorities/candidates.md"
+                            ][0]["text"],
+                            "## Probe first candidate\n"
+                            "priority: current\n"
+                            "- Pattern: probe pattern one.\n"
+                            "- Evidence: PR 40.\n\n",
+                            "The marked candidate's edit textarea carries the marker line as"
+                            " part of its own section text, so an edit through it keeps the"
+                            " mark editable too.",
+                        )
+                        edited_marked = self.client.post(
+                            candidate_text_url,
                             {
                                 "path": "roadmap/dashboard-usability/memory-and-candidate-priorities/candidates.md",
-                                "order": "1,0",
+                                "candidate": "Probe first candidate",
+                                "text": (
+                                    "## Probe first candidate\n"
+                                    "priority: current\n"
+                                    "- Pattern: probe pattern one, edited with its mark.\n"
+                                    "- Evidence: PR 40.\n"
+                                ),
                             },
                         )
-                        self.assertEqual(reordered_marked.status_code, 302)
+                        self.assertEqual(edited_marked.status_code, 302)
                         self.assertEqual(
                             (
                                 working_repo
@@ -20762,19 +20905,20 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             "# memory-and-candidate-priorities candidates\n\n"
                             "## Probe first candidate\n"
                             "priority: current\n"
-                            "- Pattern: probe pattern one.\n"
+                            "- Pattern: probe pattern one, edited with its mark.\n"
                             "- Evidence: PR 40.\n\n"
                             "## Probe second candidate\n"
                             "- Pattern: probe pattern two.\n"
                             "- Evidence: PR 41.\n",
-                            "A reorder moves the marked candidate section whole, its marker line with it.",
+                            "An edit rewrites the marked candidate's own section whole, its"
+                            " marker line with it, every other byte preserved.",
                         )
-                        reordered_marked_forms = _DashboardPriorityForms()
-                        reordered_marked_forms.feed(self.client.get(dashboard_url).content.decode())
+                        edited_marked_forms = _DashboardPriorityForms()
+                        edited_marked_forms.feed(self.client.get(dashboard_url).content.decode())
                         self.assertEqual(
                             [
                                 (form["candidate"], form["checked"])
-                                for form in reordered_marked_forms.forms
+                                for form in edited_marked_forms.forms
                                 if form["section"] == "memory"
                             ],
                             [
@@ -20782,7 +20926,8 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                                 ("Probe second candidate", False),
                                 ("Delivered probe candidate", False),
                             ],
-                            "The memory view keeps showing every candidate, the marked one still checked.",
+                            "The memory view keeps showing every candidate, the edited one"
+                            " still checked.",
                         )
 
                         unmarked_candidate = self.client.post(
@@ -20806,7 +20951,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             ).read_text(),
                             "# memory-and-candidate-priorities candidates\n\n"
                             "## Probe first candidate\n"
-                            "- Pattern: probe pattern one.\n"
+                            "- Pattern: probe pattern one, edited with its mark.\n"
                             "- Evidence: PR 40.\n\n"
                             "## Probe second candidate\n"
                             "- Pattern: probe pattern two.\n"
@@ -20846,7 +20991,8 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             )
                         self.assertEqual(
                             (working_repo / "rules.md").read_text(),
-                            "Probe: version log of the rules.",
+                            "## Rules version log\n"
+                            "- 2026-11-01 — probe-rule v1 — the probe's first rule\n",
                         )
                         self.assertEqual(
                             (working_repo / "STEERING.md").read_text(),
@@ -20854,6 +21000,289 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         )
                         self.assertFalse((working_repo / "rules" / "no-such-rule.md").exists())
                         self.assertFalse((Path(scratch) / "outside.md").exists())
+
+                        # The improving page's rule candidates act as plain
+                        # buttons: the text edit rewrites one candidate's own
+                        # section, the start prompt hands the candidate to a
+                        # resolving agent session, the accept promotes the
+                        # candidate into a new rule with its version-log entry,
+                        # and the deny withdraws it with the denial recorded
+                        # as a lesson beside the candidates.md that held it.
+                        edited_candidate = self.client.post(
+                            candidate_text_url,
+                            {
+                                "path": "roadmap/dashboard-usability/memory-and-candidate-priorities/candidates.md",
+                                "candidate": "Probe first candidate",
+                                "text": (
+                                    "## Probe first candidate\n"
+                                    "- Pattern: probe pattern one, sharpened on the board.\n"
+                                    "- Evidence: PR 40.\n"
+                                ),
+                            },
+                        )
+                        self.assertEqual(edited_candidate.status_code, 302)
+                        self.assertEqual(
+                            edited_candidate["Location"],
+                            dashboard_url + "#memory",
+                            "A candidate's text save lands back on the improving page that"
+                            " lists it.",
+                        )
+                        self.assertEqual(
+                            (
+                                working_repo
+                                / "roadmap"
+                                / "dashboard-usability"
+                                / "memory-and-candidate-priorities"
+                                / "candidates.md"
+                            ).read_text(),
+                            "# memory-and-candidate-priorities candidates\n\n"
+                            "## Probe first candidate\n"
+                            "- Pattern: probe pattern one, sharpened on the board.\n"
+                            "- Evidence: PR 40.\n\n"
+                            "## Probe second candidate\n"
+                            "- Pattern: probe pattern two.\n"
+                            "- Evidence: PR 41.\n",
+                            "The text edit rewrites the candidate's own section alone — every"
+                            " other byte of the candidates.md kept.",
+                        )
+                        self.assertEqual(
+                            self.client.post(
+                                candidate_text_url,
+                                {
+                                    "path": "roadmap/dashboard-usability/memory-and-candidate-priorities/candidates.md",
+                                    "candidate": "Probe first candidate",
+                                    "text": "## Probe second candidate\n- Pattern: a taken name.\n",
+                                },
+                            ).status_code,
+                            400,
+                            "An edit that renames a candidate onto another candidate's name is"
+                            " rejected without writing anything.",
+                        )
+                        edited_page = self.client.get(dashboard_url).content.decode()
+                        edited_view = _DashboardCandidateLists()
+                        edited_view.feed(edited_page)
+                        sharpened_candidate = edited_view.lists[
+                            "roadmap/dashboard-usability/memory-and-candidate-priorities/candidates.md"
+                        ][0]
+                        self.assertEqual(
+                            sharpened_candidate["text"],
+                            "## Probe first candidate\n"
+                            "- Pattern: probe pattern one, sharpened on the board.\n"
+                            "- Evidence: PR 40.\n\n",
+                            "The reload shows the edited text in the candidate's textarea.",
+                        )
+                        self.assertIn(
+                            "probe pattern one, sharpened on the board",
+                            sharpened_candidate["promptText"],
+                            "The start prompt carries the candidate's edited substance.",
+                        )
+                        started_candidate = self.client.post(
+                            send_prompt_url,
+                            {
+                                "prompt": sharpened_candidate["promptText"],
+                                "session": "",
+                                "title": "Rule candidate: Probe first candidate",
+                            },
+                        )
+                        self.assertEqual(started_candidate.status_code, 302)
+                        self.assertEqual(
+                            started_candidate["Location"],
+                            dashboard_url + "?prompted=ses_promptprobe#sessions",
+                            "A candidate's start prompt lands on the operational page naming"
+                            " the session it started.",
+                        )
+                        self.assertEqual(
+                            server.capturedPosts[-2],
+                            {
+                                "endpoint": "create",
+                                "body": {
+                                    "location": {"directory": str(working_repo)},
+                                    "title": "Rule candidate: Probe first candidate",
+                                },
+                            },
+                            "The start prompt has the server create a session in the working"
+                            " repository under the candidate's own title, the default agent"
+                            " taking it.",
+                        )
+                        self.assertEqual(
+                            server.capturedPosts[-1],
+                            {
+                                "endpoint": "prompt",
+                                "session": "ses_promptprobe",
+                                "body": {"text": sharpened_candidate["promptText"].strip()},
+                            },
+                            "The new session receives the candidate's resolution prompt as its"
+                            " text, the prompt endpoint's usual trimming of surrounding"
+                            " whitespace aside.",
+                        )
+                        started_page = self.client.get(started_candidate["Location"])
+                        self.assertIn(
+                            "Prompt sent to Rule candidate: Probe first candidate",
+                            started_page.content.decode(),
+                            "The confirmation note names the session the candidate's prompt reached.",
+                        )
+                        accepted = self.client.post(
+                            candidate_accept_url,
+                            {
+                                "path": "roadmap/dashboard-usability/memory-and-candidate-priorities/candidates.md",
+                                "candidate": "Probe first candidate",
+                            },
+                        )
+                        self.assertEqual(accepted.status_code, 302)
+                        self.assertEqual(
+                            accepted["Location"],
+                            dashboard_url + "?saved=rules/probe-first-candidate.md#rules",
+                            "The accept lands on the rules page that shows the new rule"
+                            " editable.",
+                        )
+                        self.assertEqual(
+                            (working_repo / "rules" / "probe-first-candidate.md").read_text(),
+                            "## Strictness\n1\n\n"
+                            "## Scope\nrepo wide\n\n"
+                            "## Description\n"
+                            "- Pattern: probe pattern one, sharpened on the board.\n"
+                            "- Evidence: PR 40.\n\n"
+                            "## Context\n"
+                            "- roadmap/dashboard-usability/memory-and-candidate-priorities"
+                            " — rule candidate accepted from the improving board\n",
+                            "The accept promotes the candidate into a new rule file in the"
+                            " rules-management format, its body the rule's description and the"
+                            " goal that recorded it the context.",
+                        )
+                        self.assertEqual(
+                            (working_repo / "rules.md").read_text(),
+                            "## Rules version log\n"
+                            "- 2026-11-01 — probe-rule v1 — the probe's first rule\n"
+                            "- " + timezone.localtime(timezone.now()).date().isoformat()
+                            + " — probe-first-candidate v1 — promoted from"
+                            " roadmap/dashboard-usability/memory-and-candidate-priorities"
+                            "/candidates.md\n",
+                            "The accept appends the promoted rule's v1 entry to the rules.md"
+                            " version log, the log recording the outcome.",
+                        )
+                        self.assertEqual(
+                            (
+                                working_repo
+                                / "roadmap"
+                                / "dashboard-usability"
+                                / "memory-and-candidate-priorities"
+                                / "candidates.md"
+                            ).read_text(),
+                            "# memory-and-candidate-priorities candidates\n\n"
+                            "## Probe second candidate\n"
+                            "- Pattern: probe pattern two.\n"
+                            "- Evidence: PR 41.\n",
+                            "The accepted candidate leaves its candidates.md.",
+                        )
+                        accepted_page = self.client.get(accepted["Location"]).content.decode()
+                        self.assertIn("Saved rules/probe-first-candidate.md", accepted_page)
+                        accepted_forms = _DashboardFileForms()
+                        accepted_forms.feed(accepted_page)
+                        self.assertEqual(
+                            accepted_forms.forms["rules/probe-first-candidate.md"]["section"],
+                            "rules",
+                            "The accepted rule renders on the rules page, editable like every"
+                            " displayed file.",
+                        )
+                        self.assertEqual(
+                            self.client.post(
+                                candidate_accept_url,
+                                {
+                                    "path": "roadmap/dashboard-usability/memory-and-candidate-priorities/candidates.md",
+                                    "candidate": "Probe first candidate",
+                                },
+                            ).status_code,
+                            400,
+                            "Re-accepting the removed candidate is rejected without writing"
+                            " anything.",
+                        )
+                        denied = self.client.post(
+                            candidate_deny_url,
+                            {
+                                "path": "roadmap/dashboard-usability/memory-and-candidate-priorities/candidates.md",
+                                "candidate": "Probe second candidate",
+                            },
+                        )
+                        self.assertEqual(denied.status_code, 302)
+                        self.assertEqual(
+                            denied["Location"],
+                            dashboard_url + "#memory",
+                            "A denial lands back on the improving page.",
+                        )
+                        self.assertEqual(
+                            (
+                                working_repo
+                                / "roadmap"
+                                / "dashboard-usability"
+                                / "memory-and-candidate-priorities"
+                                / "candidates.md"
+                            ).read_text(),
+                            "# memory-and-candidate-priorities candidates\n\n",
+                            "The denied candidate leaves its candidates.md too.",
+                        )
+                        self.assertEqual(
+                            (
+                                working_repo
+                                / "roadmap"
+                                / "dashboard-usability"
+                                / "memory-and-candidate-priorities"
+                                / "lessons.md"
+                            ).read_text(),
+                            "## " + timezone.localtime(timezone.now()).date().isoformat()
+                            + " — withdrawn rule candidate: Probe second candidate\n"
+                            "- Denied from the improving board: the proposed rule is not"
+                            " wanted as a rule.\n"
+                            "- Pattern: probe pattern two.\n"
+                            "- Evidence: PR 41.\n"
+                            "- Do not re-propose this rule; a PR showing the pattern again"
+                            " records it as a lesson citing this withdrawal.\n",
+                            "The denial is recorded as a dated lesson beside the candidates.md"
+                            " that held it, carrying the candidate's own substance so it is"
+                            " not proposed again.",
+                        )
+                        after_deny_view = _DashboardCandidateLists()
+                        after_deny_view.feed(self.client.get(dashboard_url).content.decode())
+                        self.assertEqual(
+                            set(after_deny_view.blocks),
+                            {"done/dashboard-usability/candidates.md"},
+                            "Only the delivered candidates.md still lists a candidate after"
+                            " the journey.",
+                        )
+                        self.assertEqual(
+                            self.client.post(
+                                candidate_deny_url,
+                                {
+                                    "path": "roadmap/dashboard-usability/memory-and-candidate-priorities/candidates.md",
+                                    "candidate": "Probe second candidate",
+                                },
+                            ).status_code,
+                            400,
+                            "Denying a candidate the file no longer holds is rejected.",
+                        )
+                        self.assertEqual(
+                            self.client.post(
+                                candidate_accept_url,
+                                {
+                                    "path": "STEERING.md",
+                                    "candidate": "Delivered probe candidate",
+                                },
+                            ).status_code,
+                            400,
+                            "An accept outside the displayed candidates.md files is rejected.",
+                        )
+                        self.assertEqual(
+                            self.client.post(
+                                candidate_deny_url,
+                                {"path": "../outside.md", "candidate": "x"},
+                            ).status_code,
+                            400,
+                            "A denial outside the working repository is rejected.",
+                        )
+                        self.assertEqual(
+                            (working_repo / "STEERING.md").read_text(),
+                            "Ship the dashboard polish first.",
+                            "A rejected accept or denial writes no shared guidance.",
+                        )
 
                         for rejected_deletion in (
                             "",
@@ -21309,9 +21738,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
         page's scrolling from then on — and posts the order where the
         finger releases; a tap without movement keeps the native click
         path that selects the goal; a cancelled or scroll-losing gesture
-        posts nothing and the page's scrolling returns, and the
-        improving page's candidate list shares the same touch
-        reordering, its save posting the finger's order. While the
+        posts nothing and the page's scrolling returns. While the
         planning view is the shown mode its body carries the
         touch-scroll lock: the page itself cannot scroll under a
         finger — the board area and the description sidebar scroll

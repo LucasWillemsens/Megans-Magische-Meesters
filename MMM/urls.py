@@ -27,7 +27,21 @@ urlpatterns = [
     path("dashboard/", dashboard_views.dashboard, name="dashboard"),
     path("dashboard/steering/", dashboard_views.saveSteering, name="saveSteering"),
     path("dashboard/idea/", dashboard_views.captureIdea, name="captureIdea"),
-    path("dashboard/candidates/", dashboard_views.saveCandidateOrder, name="saveCandidateOrder"),
+    path(
+        "dashboard/candidate-text/",
+        dashboard_views.saveCandidateText,
+        name="saveCandidateText",
+    ),
+    path(
+        "dashboard/candidate-accept/",
+        dashboard_views.acceptCandidate,
+        name="acceptCandidate",
+    ),
+    path(
+        "dashboard/candidate-deny/",
+        dashboard_views.denyCandidate,
+        name="denyCandidate",
+    ),
     path(
         "dashboard/planning-priority/",
         dashboard_views.togglePlanningPriority,

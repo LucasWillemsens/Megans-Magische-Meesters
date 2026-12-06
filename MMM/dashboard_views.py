@@ -108,7 +108,9 @@ def dashboard(request):
         "promptError": prompt_error,
         "saveSteeringUrl": reverse("MMM:saveSteering"),
         "captureIdeaUrl": reverse("MMM:captureIdea"),
-        "saveCandidateOrderUrl": reverse("MMM:saveCandidateOrder"),
+        "saveCandidateTextUrl": reverse("MMM:saveCandidateText"),
+        "acceptCandidateUrl": reverse("MMM:acceptCandidate"),
+        "denyCandidateUrl": reverse("MMM:denyCandidate"),
         "togglePlanningPriorityUrl": reverse("MMM:togglePlanningPriority"),
         "saveGoalOrderUrl": reverse("MMM:saveGoalOrder"),
         "deleteGoalsUrl": reverse("MMM:deleteGoals"),
@@ -142,16 +144,49 @@ def captureIdea(request):
     return redirect(reverse("MMM:dashboard") + "#memory")
 
 
-def saveCandidateOrder(request):
+def saveCandidateText(request):
     blocked = _dashboard_gate(request)
     if blocked:
         return blocked
     if request.method != "POST":
         return redirect(reverse("MMM:dashboard"))
     try:
-        dashboard_data.save_candidate_order(
+        dashboard_data.save_candidate_text(
             request.POST.get("path", ""),
-            request.POST.get("order", ""),
+            request.POST.get("candidate", ""),
+            request.POST.get("text", ""),
+        )
+    except ValueError as error:
+        return HttpResponseBadRequest(str(error))
+    return redirect(reverse("MMM:dashboard") + "#memory")
+
+
+def acceptCandidate(request):
+    blocked = _dashboard_gate(request)
+    if blocked:
+        return blocked
+    if request.method != "POST":
+        return redirect(reverse("MMM:dashboard"))
+    try:
+        rule_path = dashboard_data.accept_candidate(
+            request.POST.get("path", ""),
+            request.POST.get("candidate", ""),
+        )
+    except ValueError as error:
+        return HttpResponseBadRequest(str(error))
+    return redirect(f"{reverse('MMM:dashboard')}?saved={quote(rule_path)}#rules")
+
+
+def denyCandidate(request):
+    blocked = _dashboard_gate(request)
+    if blocked:
+        return blocked
+    if request.method != "POST":
+        return redirect(reverse("MMM:dashboard"))
+    try:
+        dashboard_data.deny_candidate(
+            request.POST.get("path", ""),
+            request.POST.get("candidate", ""),
         )
     except ValueError as error:
         return HttpResponseBadRequest(str(error))

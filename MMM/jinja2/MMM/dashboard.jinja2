@@ -428,6 +428,53 @@
             {{ section_link('agents', 'Agents') }}
         </nav>
         <h2>Improving</h2>
+        {% if overviewCandidates %}
+        <h3>Rule candidates</h3>
+        {% for file in candidateFiles if file.candidates %}
+        <div class="dashboardCandidateFile" data-path="{{ file.path }}">
+            <p class="dashboardTreePath">{{ file.path }}</p>
+            <ol class="dashboardCandidateList">
+                {% for candidate in file.candidates %}
+                <li class="dashboardCandidate">
+                    <div class="dashboardCandidateHead">
+                        {{ priority_form(file.path, candidate.title, candidate.planningPriority, 'memory', togglePlanningPriorityUrl, csrf_input) }}
+                        <span class="dashboardCandidateTitle">{{ candidate.title }}</span>
+                    </div>
+                    <pre class="dashboardCandidateBody">{{ candidate.body }}</pre>
+                    <form method="post" class="dashboardCandidateEditForm" action="{{ saveCandidateTextUrl }}">
+                        {{ csrf_input }}
+                        <input type="hidden" name="path" value="{{ file.path }}">
+                        <input type="hidden" name="candidate" value="{{ candidate.title }}">
+                        <textarea name="text">## {{ candidate.title }}
+{{ candidate.body }}</textarea>
+                        <button type="submit">Save candidate text</button>
+                    </form>
+                    <div class="dashboardCandidateActions">
+                        <form method="post" action="{{ acceptCandidateUrl }}">
+                            {{ csrf_input }}
+                            <input type="hidden" name="path" value="{{ file.path }}">
+                            <input type="hidden" name="candidate" value="{{ candidate.title }}">
+                            <button type="submit">Accept as rule</button>
+                        </form>
+                        <form method="post" action="{{ denyCandidateUrl }}">
+                            {{ csrf_input }}
+                            <input type="hidden" name="path" value="{{ file.path }}">
+                            <input type="hidden" name="candidate" value="{{ candidate.title }}">
+                            <button type="submit">Deny</button>
+                        </form>
+                        <form method="post" action="{{ sendPromptUrl }}">
+                            {{ csrf_input }}
+                            <input type="hidden" name="prompt" value="{{ candidate.prompt }}">
+                            <input type="hidden" name="title" value="Rule candidate: {{ candidate.title }}">
+                            <button type="submit">Start prompt</button>
+                        </form>
+                    </div>
+                </li>
+                {% endfor %}
+            </ol>
+        </div>
+        {% endfor %}
+        {% endif %}
         <h3>Ideas</h3>
         <form method="post" class="dashboardIdeaForm" action="{{ captureIdeaUrl }}">
             {{ csrf_input }}
@@ -475,31 +522,6 @@
         {% if memoryFiles %}
         <h3>Memory ladder files of goals without a done item</h3>
         {{ artefact_list(memoryFiles, saveFileUrl, csrf_input) }}
-        {% endif %}
-        {% if overviewCandidates %}
-        <h3>Rule candidates</h3>
-        {% for file in candidateFiles if file.candidates %}
-        <div class="dashboardCandidateFile" data-path="{{ file.path }}">
-            <p class="dashboardTreePath">{{ file.path }}</p>
-            <form method="post" class="dashboardCandidateForm" action="{{ saveCandidateOrderUrl }}">
-                {{ csrf_input }}
-                <input type="hidden" name="path" value="{{ file.path }}">
-                <ol class="dashboardCandidateList">
-                    {% for candidate in file.candidates %}
-                    <li class="dashboardCandidate" draggable="true" data-candidate-index="{{ loop.index0 }}">
-                        <div class="dashboardCandidateHead">
-                            {{ priority_form(file.path, candidate.title, candidate.planningPriority, 'memory', togglePlanningPriorityUrl, csrf_input) }}
-                            <span class="dashboardCandidateTitle">{{ candidate.title }}</span>
-                        </div>
-                        <pre class="dashboardCandidateBody">{{ candidate.body }}</pre>
-                    </li>
-                    {% endfor %}
-                </ol>
-                <input type="hidden" name="order" value="{{ file.defaultOrder }}">
-                <button type="submit">Save candidate order</button>
-            </form>
-        </div>
-        {% endfor %}
         {% endif %}
     </section>
 

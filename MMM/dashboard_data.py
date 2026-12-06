@@ -1,3 +1,4 @@
+import importlib.util
 import json
 import re
 import shutil
@@ -7,7 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from django.conf import settings
-from django.utils.timezone import localtime
+from django.utils.timezone import localtime, now
 
 SESSION_LISTING_HOURS = 24
 
@@ -55,6 +56,33 @@ PRIORITY_FIRST_HUE = 12
 
 PRIORITY_LAST_HUE = 235
 
+RULES_FORMAT_SCRIPT = (
+    Path(__file__).resolve().parent.parent
+    / ".opencode"
+    / "skills"
+    / "rules-management"
+    / "scripts"
+    / "rules_format.py"
+)
+
+ACCEPTED_RULE_STRICTNESS = "1"
+
+ACCEPTED_RULE_SCOPE = "repo wide"
+
+KEBAB_WORD_SEPARATORS = re.compile(r"[^a-z0-9]+")
+
+
+def _rules_format():
+    """The rules-management skill's format module — the one source of the
+    rule file and version log formats an accepted candidate becomes."""
+    spec = importlib.util.spec_from_file_location("mmm_rules_format", RULES_FORMAT_SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+rules_format = _rules_format()
+
 
 def working_repo():
     return Path(settings.WORKING_REPO)
@@ -91,13 +119,110 @@ def capture_idea(text):
     )
 
 
-def save_candidate_order(relative_path, order_text):
+def save_candidate_text(relative_path, title, text):
+    """Rewrite one candidate's own section with the posted text — the
+    '## ' heading line it begins with naming the candidate, the lines
+    beneath it its body — every other byte of the candidates.md kept."""
     file_path = _candidate_file_path(relative_path)
     preamble, candidates = _section_parts(file_path.read_text())
-    order = _candidate_order(order_text)
-    if sorted(order) != list(range(len(candidates))):
-        raise ValueError("The candidate order does not match the file's current candidates.")
-    file_path.write_text(preamble + "".join(candidates[index] for index in order))
+    index = _candidate_index(candidates, title)
+    heading, newline, _ = text.partition("\n")
+    if newline == "" or not heading.startswith(SECTION_HEADING):
+        raise ValueError("The candidate text must begin with its '## ' heading line.")
+    new_title = heading[len(SECTION_HEADING):].strip()
+    if not new_title:
+        raise ValueError("The candidate's heading must name it.")
+    for other_index, section in enumerate(candidates):
+        if other_index != index and _section_title(section) == new_title:
+            raise ValueError("The candidates.md already holds a candidate with this name.")
+    trailing_newlines = len(candidates[index]) - len(candidates[index].rstrip("\n"))
+    candidates[index] = text.rstrip("\n") + "\n" * max(trailing_newlines, 1)
+    file_path.write_text(preamble + "".join(candidates))
+
+
+def accept_candidate(relative_path, title):
+    """Promote one rule candidate into a new rule: the rules-management
+    format's rule file beneath rules/ and v1 entry in the rules.md
+    version log, the resolved entry removed from its candidates.md —
+    the log recording the outcome, as the memory ladder prescribes.
+    Returns the created rule's repository-relative path."""
+    file_path = _candidate_file_path(relative_path)
+    preamble, candidates = _section_parts(file_path.read_text())
+    index = _candidate_index(candidates, title)
+    rule_title = _kebab_rule_title(title)
+    if not rule_title:
+        raise ValueError(
+            "The candidate's name gives no kebab-case rule title — edit the candidate first."
+        )
+    description = candidates[index].partition("\n")[2].strip()
+    if not description:
+        raise ValueError("description must not be empty")
+    repo = working_repo().resolve()
+    rule_path = repo / "rules" / f"{rule_title}.md"
+    if rule_path.exists():
+        raise ValueError(
+            f"rules/{rule_title}.md already exists — edit it and note its next"
+            " version in rules.md instead"
+        )
+    manifest_path = repo / "rules.md"
+    if not manifest_path.exists():
+        raise ValueError("rules.md is missing")
+    manifest_text = manifest_path.read_text()
+    rules_format.read_version_log(manifest_text)
+    rule_path.write_text(
+        rules_format.render_rule_file(
+            ACCEPTED_RULE_STRICTNESS,
+            ACCEPTED_RULE_SCOPE,
+            description,
+            [
+                f"{file_path.parent.relative_to(repo)}"
+                " — rule candidate accepted from the improving board"
+            ],
+        )
+    )
+    manifest_path.write_text(
+        rules_format.append_version_log_entry(
+            manifest_text,
+            rules_format.render_version_entry(
+                _today(), rule_title, 1, f"promoted from {relative_path}"
+            ),
+        )
+    )
+    del candidates[index]
+    file_path.write_text(preamble + "".join(candidates))
+    return rule_path.relative_to(repo).as_posix()
+
+
+def deny_candidate(relative_path, title):
+    """Withdraw one rule candidate as denied: the entry removed from its
+    candidates.md and the denial recorded beside it — a dated lessons.md
+    section carrying the candidate's own substance, so a future session
+    reads why this rule is not proposed again."""
+    file_path = _candidate_file_path(relative_path)
+    preamble, candidates = _section_parts(file_path.read_text())
+    index = _candidate_index(candidates, title)
+    section = candidates[index]
+    del candidates[index]
+    file_path.write_text(preamble + "".join(candidates))
+    lessons_path = file_path.parent / "lessons.md"
+    content = lessons_path.read_text() if lessons_path.is_file() else ""
+    if content and not content.endswith("\n"):
+        content += "\n"
+    if content and not content.endswith("\n\n"):
+        content += "\n"
+    lesson = (
+        content
+        + f"## {_today().isoformat()} — withdrawn rule candidate: {title}\n"
+        "- Denied from the improving board: the proposed rule is not wanted as a rule.\n"
+    )
+    body = section.partition("\n")[2].rstrip("\n")
+    if body:
+        lesson += body + "\n"
+    lesson += (
+        "- Do not re-propose this rule; a PR showing the pattern again records it as"
+        " a lesson citing this withdrawal.\n"
+    )
+    lessons_path.write_text(lesson)
 
 
 def set_rule_planning_priority(relative_path, marked):
@@ -120,16 +245,9 @@ def set_rule_planning_priority(relative_path, marked):
 def set_candidate_planning_priority(relative_path, title, marked):
     file_path = _candidate_file_path(relative_path)
     preamble, candidates = _section_parts(file_path.read_text())
-    matching = [
-        index for index, section in enumerate(candidates)
-        if _section_title(section) == title
-    ]
-    if not matching:
-        raise ValueError("The candidates.md holds no candidate with this name.")
-    if len(matching) > 1:
-        raise ValueError("The candidates.md holds more than one candidate with this name.")
-    candidates[matching[0]] = _candidate_section_with_planning_priority(
-        candidates[matching[0]], marked
+    index = _candidate_index(candidates, title)
+    candidates[index] = _candidate_section_with_planning_priority(
+        candidates[index], marked
     )
     file_path.write_text(preamble + "".join(candidates))
 
@@ -441,7 +559,27 @@ def unplaced_memory_files():
 
 
 def candidate_files():
-    return [entry for entry in memory_files() if entry["kind"] == "candidates"]
+    files = [entry for entry in memory_files() if entry["kind"] == "candidates"]
+    for file in files:
+        for candidate in file["candidates"]:
+            candidate["prompt"] = candidate_prompt(file, candidate)
+    return files
+
+
+def candidate_prompt(file, candidate):
+    """The prompt a candidate's start-prompt control sends an agent: hand
+    the recorded candidate to a session that resolves it through the
+    memory and rules-management skills."""
+    return (
+        f"Resolve the rule candidate '{candidate['title']}' recorded in"
+        f" {file['path']} — weigh its Pattern, Evidence, and Proposed-rule,"
+        " check rules/ for a rule that already covers the substance, then"
+        " either absorb it into that rule or promote it as a new one through"
+        " the rules-management skill and remove the resolved entry from its"
+        " candidates.md, or withdraw it with the reason recorded as a lesson"
+        " so it is not proposed again.\n\n"
+        f"{candidate['body']}"
+    )
 
 
 def ideas():
@@ -924,7 +1062,6 @@ def _memory_entry(path, repo):
         entries = _candidate_entries(candidates)
         entry["preamble"] = preamble
         entry["candidates"] = entries
-        entry["defaultOrder"] = ",".join(str(index) for index in range(len(entries)))
     return entry
 
 
@@ -932,9 +1069,9 @@ def _candidate_file_path(relative_path):
     repo = working_repo().resolve()
     file_path = (repo / relative_path).resolve()
     if not file_path.is_relative_to(repo) or file_path.name != "candidates.md":
-        raise ValueError("Only the dashboard's displayed candidates.md files can be reordered.")
+        raise ValueError("Only the dashboard's displayed candidates.md files can be changed.")
     if file_path.relative_to(repo).parts[0] not in PROJECT_SOURCES:
-        raise ValueError("Only candidates.md files beneath roadmap/ or done/ can be reordered.")
+        raise ValueError("Only candidates.md files beneath roadmap/ or done/ can be changed.")
     if not file_path.exists():
         raise ValueError("The candidates.md file does not exist in the working repository.")
     return file_path
@@ -1011,11 +1148,26 @@ def _is_planning_priority_line(line):
     return PLANNING_PRIORITY_MARKER.match(line.strip()) is not None
 
 
-def _candidate_order(order_text):
-    try:
-        return [int(position) for position in order_text.split(",") if position != ""]
-    except ValueError:
-        raise ValueError("The candidate order must be comma-separated positions.")
+def _candidate_index(candidates, title):
+    matching = [
+        index for index, section in enumerate(candidates)
+        if _section_title(section) == title
+    ]
+    if not matching:
+        raise ValueError("The candidates.md holds no candidate with this name.")
+    if len(matching) > 1:
+        raise ValueError("The candidates.md holds more than one candidate with this name.")
+    return matching[0]
+
+
+def _kebab_rule_title(title):
+    return "-".join(
+        part for part in KEBAB_WORD_SEPARATORS.split(title.lower()) if part
+    )
+
+
+def _today():
+    return localtime(now()).date()
 
 
 def _epoch_datetime(epoch_ms):

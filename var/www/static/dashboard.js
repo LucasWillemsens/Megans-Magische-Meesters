@@ -162,47 +162,6 @@ function cancelTouchOrdering() {
     }
 }
 
-const candidateForms = Array.from(document.querySelectorAll('.dashboardCandidateForm'));
-let draggedCandidate = null;
-
-function reorderDraggedCandidate(item, clientY) {
-    if (draggedCandidate === null || draggedCandidate === item) {
-        return false;
-    }
-    const itemBox = item.getBoundingClientRect();
-    const dropEarlier = clientY < itemBox.top + itemBox.height / 2;
-    item.parentNode.insertBefore(draggedCandidate, dropEarlier ? item : item.nextSibling);
-    return true;
-}
-
-for (const form of candidateForms) {
-    const list = form.querySelector('.dashboardCandidateList');
-    for (const item of Array.from(list.children)) {
-        item.addEventListener('dragstart', (event) => {
-            draggedCandidate = item;
-            event.dataTransfer.setData('text/plain', item.dataset.candidateIndex);
-        });
-        item.addEventListener('dragend', () => {
-            draggedCandidate = null;
-        });
-        item.addEventListener('dragover', (event) => {
-            if (reorderDraggedCandidate(item, event.clientY)) {
-                event.preventDefault();
-            }
-        });
-        enableTouchOrdering(item, () => Array.from(list.children), () => {
-            draggedCandidate = item;
-        }, reorderDraggedCandidate, () => {
-            draggedCandidate = null;
-        });
-    }
-    form.addEventListener('submit', () => {
-        form.querySelector('input[name="order"]').value = Array.from(list.children)
-            .map((item) => item.dataset.candidateIndex)
-            .join(',');
-    });
-}
-
 const priorityForms = Array.from(document.querySelectorAll('.dashboardPriorityForm'));
 
 for (const form of priorityForms) {

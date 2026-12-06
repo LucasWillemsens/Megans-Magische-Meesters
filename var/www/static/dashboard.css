@@ -943,7 +943,8 @@ button.dashboardBreadcrumbBlocked {
 
 .dashboardSteeringForm button,
 .dashboardIdeaForm button,
-.dashboardCandidateForm button,
+.dashboardCandidateEditForm button,
+.dashboardCandidateActions button,
 .dashboardFileForm button,
 .dashboardMindmapNewGoalForm button,
 .dashboardPromptSend button {
@@ -958,7 +959,8 @@ button.dashboardBreadcrumbBlocked {
 
 .dashboardSteeringForm button:hover,
 .dashboardIdeaForm button:hover,
-.dashboardCandidateForm button:hover,
+.dashboardCandidateEditForm button:hover,
+.dashboardCandidateActions button:hover,
 .dashboardFileForm button:hover,
 .dashboardMindmapNewGoalForm button:hover:not(:disabled),
 .dashboardPromptSend button:hover {
@@ -1005,8 +1007,35 @@ button.dashboardBreadcrumbBlocked {
     padding: 0;
 }
 
-.dashboardCandidateForm {
-    padding: 0;
+.dashboardCandidateActions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+}
+
+.dashboardCandidateActions form {
+    margin: 0;
+}
+
+.dashboardCandidateEditForm {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+}
+
+.dashboardCandidateEditForm textarea {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+    field-sizing: content;
+    min-height: 5rem;
+    max-height: 20rem;
+    margin: 0;
+    padding: 0.5rem;
+    border: 1px solid var(--dashboard-border);
+    border-radius: 6px;
+    font-size: 0.85rem;
+    font-family: ui-monospace, monospace;
 }
 
 .dashboardCandidateList {
@@ -1023,11 +1052,6 @@ button.dashboardBreadcrumbBlocked {
     border: 1px solid var(--dashboard-border);
     border-radius: 6px;
     background: var(--dashboard-accent-soft);
-    cursor: grab;
-}
-
-.dashboardCandidate:active {
-    cursor: grabbing;
 }
 
 .dashboardCandidateTitle {
