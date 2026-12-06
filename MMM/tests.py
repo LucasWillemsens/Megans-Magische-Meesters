@@ -12700,16 +12700,8 @@ class DemoNavigationTests(TestCase):
             content,
         )
 
-    def test_back_button_lies_after_admin_page_content_instead_of_over_it(self):
-        """A long collection must never run under the back button.
-
-        The link used generic absolute positioning, so it floated over the
-        viewport corner and the player page's cards ran right under it. The
-        plain pages now render the link at the end of the document in normal
-        flow, while the demo shell pages keep their corner link — and the
-        admin pages render through that shell with the rest of the demo
-        pages.
-        """
+    def test_back_button_lies_after_page_content_instead_of_over_it(self):
+        """The link used to be pinned to the viewport corner, floating mid-page on tall pages."""
         self._sign_in_admin()
 
         docs_content = self.client.get(reverse("MMM:apiSwaggerUI")).content.decode()
@@ -12728,6 +12720,11 @@ class DemoNavigationTests(TestCase):
         ):
             content = self.client.get(demo_url).content.decode()
             self.assertIn('<body class="demoPage">', content, demo_url)
+            self.assertGreater(
+                content.index('class="backlink"'),
+                content.rindex("</div>"),
+                f"back button must follow the content on {demo_url}",
+            )
 
     def test_anonymous_play_opens_the_existing_annabel_vs_lucas_game(self):
         response = self.client.post(reverse("MMM:play"))

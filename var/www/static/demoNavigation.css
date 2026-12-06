@@ -20,9 +20,7 @@ body.demoPage{
 }
 
 body.demoPage a.backlink{
-    position: absolute;
-    bottom: 1rem;
-    left: 1rem;
+    margin: 0 0 1rem 1rem;
 }
 
 .demoNav{
