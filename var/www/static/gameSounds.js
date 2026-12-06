@@ -28,6 +28,13 @@ const SOUND_LIBRARY = {
         'End turn/EndTurnPing2.mp3',
         'End turn/EndTurnPing3.mp3',
     ],
+    'special-start': [
+        'Leather/SlowdownWeird1.mp3',
+        'Leather/SlowdownWeird2.mp3',
+        'Leather/SlowdownWeird3.mp3',
+        'Leather/SlowdownWeird4.mp3',
+        'Leather/SlowdownWeird5.mp3',
+    ],
     'board-card-hover': [
         'Knoppen/KnopjeDicht3.mp3',
         'Cards/PlayCard3.mp3',

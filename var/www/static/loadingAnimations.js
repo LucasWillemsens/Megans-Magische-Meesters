@@ -307,12 +307,9 @@ class loadingAnimationsSystem {
             element.classList.add('animating');
             const lane  = element.getAttribute('data-source-lane');
             const ordinal = element.getAttribute('data-source-ordinal');
-            if (parseInt(lane, 10) < 0) {
-                window.gameSounds?.play('draw');
-            } else if (lane === '0') {
-                const slideFlight = element.classList.contains('faceDown')
-                    || Boolean(element.closest('.enemyBoard'));
-                window.gameSounds?.play(slideFlight ? 'play-slide' : 'play');
+            const flightSound = cardFlightSound(element, lane);
+            if (flightSound) {
+                window.gameSounds?.play(flightSound);
             }
             if (lane != null && ordinal != null && lane != "" && ordinal != ""){
                 const duplicate = duplicateCard(element, parseInt(lane), parseInt(ordinal));
@@ -602,6 +599,7 @@ class loadingAnimationsSystem {
     }
 
     _playTriggerStep(step, duration) {
+        window.gameSounds?.play('special-start');
         // Show banner
         if (step.banner) {
             showBanner(step.banner, duration, 'special', this._scheduler);
@@ -645,6 +643,10 @@ class loadingAnimationsSystem {
         const sourceLane = cardInfo.sourceLane;
         const sourceOrdinal = cardInfo.sourceOrdinal;
         this._placeCardAtDestinationLane(element, cardInfo);
+        const flightSound = cardFlightSound(element, sourceLane);
+        if (flightSound) {
+            window.gameSounds?.play(flightSound);
+        }
         const duplicate = duplicateCard(element, sourceLane, sourceOrdinal);
         if (duplicate) {
             const moveDuration = Math.min(1.0, cardDuration / 1000);
@@ -1123,6 +1125,19 @@ function insertHandClone(source, clone) {
     } else {
         source.container.appendChild(clone);
     }
+}
+
+function cardFlightSound(element, sourceLane) {
+    const lane = parseInt(sourceLane, 10);
+    if (lane < 0) {
+        return 'draw';
+    }
+    if (lane === 0) {
+        const slideFlight = element.classList.contains('faceDown')
+            || Boolean(element.closest('.enemyBoard'));
+        return slideFlight ? 'play-slide' : 'play';
+    }
+    return null;
 }
 
 function duplicateCard(element, lane, ordinal, keepFaceUp = false)

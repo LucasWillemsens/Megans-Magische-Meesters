@@ -1639,14 +1639,17 @@ console.log('enemy turn end-turn skip ok');
 
         User story: drawing a card plays the dedicated draw sound while
         the deck->hand flight runs, playing a hand card face up plays the
-        play flight sound while a face-down play or the bot's reveal from
-        the enemy hand slides instead, the bot's deck->lane move sounds
-        like the player's draw, a lane flip stays silent, ending a turn
-        pings once — faster and softer than the rest — as the enemy phase
-        starts, the special's shuffle-back step plays one of the shuffle
-        sounds and its trust card flight slides, and hovering or clicking
-        the player's own cards and the board buttons sounds while blocked
-        and enemy cards stay silent.
+        play flight sound — on the board and from the special timeline's
+        hand card flights alike — while a face-down play or the bot's
+        reveal from the enemy hand slides instead, the bot's deck->lane
+        move sounds like the player's draw, a lane flip stays silent,
+        ending a turn pings once — faster and softer than the rest — as
+        the enemy phase starts, starting a special sounds the weird
+        leather pool once per special start while the bot's hidden hand
+        play has no flight to sound, the special's shuffle-back step
+        plays one of the shuffle sounds and its trust card flight slides,
+        and hovering or clicking the player's own cards and the board
+        buttons sounds while blocked and enemy cards stay silent.
         """
         loading_js = _read_static_asset('loadingAnimations.js')
         sounds_js = _read_static_asset('gameSounds.js')
@@ -1894,6 +1897,59 @@ runPage(timelinePage('playerMoves', [
 ]));
 assert('the special shuffle-back step plays one of the shuffle sounds',
     audioPlays.length === 1 && audioPlays[0].src.startsWith('/static/sounds/Cards/ShuffleCards'));
+
+audioPlays.length = 0;
+const masterPlanPage = timelinePage('playerMoves', [
+    {
+        kind: 'special-trigger', participantId: '3', lane: 1,
+        banner: 'You enact master plan',
+    },
+    {
+        kind: 'card-effect', participantId: '3', lane: 1,
+        affectedCards: [
+            { cardId: 11, sourceLane: 0, sourceOrdinal: 1, destinationLane: 1, destinationOrdinal: 1, flipFaceUp: false, trust: false },
+        ],
+    },
+    {
+        kind: 'shuffle-back', participantId: '3',
+        affectedCards: [{ cardId: 11, sourceLane: 1, sourceOrdinal: 1 }],
+    },
+]);
+const masterPlanCard = restingCard(masterPlanPage.handFan);
+masterPlanCard.setAttribute('data-card-id', '11');
+runPage(masterPlanPage);
+assert('the special sequence sounds from its weird leather start, over the hand card play, to the shuffle wave',
+    audioPlays.length === 3 &&
+    audioPlays.some((play) => play.src.startsWith('/static/sounds/Leather/SlowdownWeird')) &&
+    audioPlays.some((play) => play.src === '/static/sounds/Cards/PlayCard2.mp3') &&
+    audioPlays.some((play) => play.src.startsWith('/static/sounds/Cards/ShuffleCards')));
+
+audioPlays.length = 0;
+runPage(timelinePage('playerMoves', [
+    { kind: 'special-trigger', participantId: '3', lane: 1, banner: 'first special' },
+    { kind: 'special-trigger', participantId: '3', lane: 2, banner: 'second special' },
+]));
+assert('each special start in the timeline plays the weird leather sound once',
+    audioPlays.length === 2 &&
+    audioPlays.every((play) => play.src.startsWith('/static/sounds/Leather/SlowdownWeird')));
+
+audioPlays.length = 0;
+const botPlanPage = timelinePage('playerMoves', [
+    {
+        kind: 'card-effect', participantId: '3', lane: 1,
+        affectedCards: [
+            { cardId: 12, sourceLane: 0, sourceOrdinal: 1, destinationLane: 1, destinationOrdinal: 1, flipFaceUp: false, trust: false },
+        ],
+    },
+]);
+const botHandCard = new FakeElement('li', 'cardContainer faceDown');
+botHandCard.setAttribute('data-source-lane', '0');
+botHandCard.setAttribute('data-source-ordinal', '1');
+botHandCard.appendChild(new FakeElement('div', 'card back smallCard'));
+botPlanPage.enemyHand.appendChild(botHandCard);
+runPage(botPlanPage);
+assert("the bot's hidden hand play has no flight to sound, so the timeline stays silent for it",
+    audioPlays.length === 0);
 
 audioPlays.length = 0;
 const trustPage = timelinePage('playerMoves', [
