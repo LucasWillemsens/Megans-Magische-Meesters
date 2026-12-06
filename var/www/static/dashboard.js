@@ -189,6 +189,46 @@ for (const form of confirmForms) {
     syncConfirmButton();
 }
 
+const memoryCriticForm = document.querySelector('.dashboardMemoryCriticForm');
+const memoryCriticAsk = document.querySelector('.dashboardMemoryCriticAsk');
+
+if (memoryCriticForm !== null && memoryCriticAsk !== null) {
+    const selectedMemoryPaths = new Set();
+
+    function syncMemoryCriticAsk() {
+        const count = selectedMemoryPaths.size;
+        memoryCriticAsk.disabled = count === 0;
+        memoryCriticAsk.textContent = count === 0
+            ? 'Ask the critic about the selected'
+            : `Ask the critic about the selected (${count})`;
+        memoryCriticAsk.setAttribute('title', count === 0
+            ? 'Select at least one memory file first.'
+            : `Hand the ${count === 1 ? 'file' : 'files'} to the critic agent.`);
+    }
+
+    for (const select of document.querySelectorAll('.dashboardMemorySelect')) {
+        select.addEventListener('change', () => {
+            if (select.checked) {
+                selectedMemoryPaths.add(select.dataset.path);
+            } else {
+                selectedMemoryPaths.delete(select.dataset.path);
+            }
+            syncMemoryCriticAsk();
+        });
+    }
+
+    memoryCriticAsk.addEventListener('click', () => {
+        if (selectedMemoryPaths.size === 0) {
+            return;
+        }
+        memoryCriticForm.querySelector('input[name="paths"]').value =
+            Array.from(selectedMemoryPaths).sort().join(',');
+        memoryCriticForm.submit();
+    });
+
+    syncMemoryCriticAsk();
+}
+
 const mindmap = document.getElementById('dashboardMindmap');
 
 if (mindmap) {

@@ -21,6 +21,13 @@
 </details>
 {% endmacro %}
 
+{% macro memory_file_details(item, save_url, csrf) %}
+<div class="dashboardItemRow dashboardMemoryRow">
+    <input type="checkbox" class="dashboardMemorySelect" data-path="{{ item.path }}" title="Select {{ item.path }} for the critic review">
+    {{ artefact_details(item, save_url, csrf) }}
+</div>
+{% endmacro %}
+
 {% macro artefact_list(items, save_url, csrf) %}
     {% for item in items %}
     {{ artefact_details(item, save_url, csrf) }}
@@ -75,7 +82,7 @@
         {{ done_subgoal(child, save_url, csrf) }}
         {% endfor %}
         {% for file in subgoal.memoryFiles %}
-        {{ artefact_details(file, save_url, csrf) }}
+        {{ memory_file_details(file, save_url, csrf) }}
         {% endfor %}
     </div>
     {% endif %}
@@ -493,6 +500,21 @@
             {{ section_link('agents', 'Agents') }}
         </nav>
         <h2>Improving</h2>
+        {% if memoryCriticPaths %}
+        <div class="dashboardMemoryCriticBar">
+            <span class="dashboardMemoryCriticLabel">Memory ladder</span>
+            <form method="post" class="dashboardMemoryCriticForm" action="{{ askCriticUrl }}">
+                {{ csrf_input }}
+                <input type="hidden" name="paths" value="">
+                <button type="button" class="dashboardMemoryCriticAsk" disabled title="Select at least one memory file first.">Ask the critic about the selected</button>
+            </form>
+            <form method="post" class="dashboardMemoryCriticAll" action="{{ askCriticUrl }}">
+                {{ csrf_input }}
+                <input type="hidden" name="paths" value="{{ memoryCriticPaths }}">
+                <button type="submit">Ask the critic about all memory files</button>
+            </form>
+        </div>
+        {% endif %}
         {% if overviewCandidates %}
         <h3>Rule candidates</h3>
         {% for file in candidateFiles if file.candidates %}
@@ -553,6 +575,13 @@
             <li class="dashboardIdea">
                 <span class="dashboardIdeaTitle">{{ idea.title }}</span>
                 {% if idea.body %}<pre class="dashboardCandidateBody">{{ idea.body }}</pre>{% endif %}
+                <form method="post" class="dashboardIdeaConvertForm" action="{{ sendPromptUrl }}">
+                    {{ csrf_input }}
+                    <input type="hidden" name="prompt" value="{{ idea.prompt }}">
+                    <input type="hidden" name="agent" value="brainstorm">
+                    <input type="hidden" name="title" value="Idea: {{ idea.title }}">
+                    <button type="submit">Convert to goal</button>
+                </form>
                 <form method="post" class="dashboardIdeaEditForm" action="{{ saveIdeaUrl }}">
                     {{ csrf_input }}
                     <input type="hidden" name="idea" value="{{ idea.title }}">
@@ -588,7 +617,7 @@
                 {{ done_subgoal(subgoal, saveFileUrl, csrf_input) }}
                 {% endfor %}
                 {% for file in item.memoryFiles %}
-                {{ artefact_details(file, saveFileUrl, csrf_input) }}
+                {{ memory_file_details(file, saveFileUrl, csrf_input) }}
                 {% endfor %}
             </div>
             {% endif %}
@@ -597,7 +626,9 @@
         {% endif %}
         {% if memoryFiles %}
         <h3>Memory ladder files of goals without a done item</h3>
-        {{ artefact_list(memoryFiles, saveFileUrl, csrf_input) }}
+        {% for file in memoryFiles %}
+        {{ memory_file_details(file, saveFileUrl, csrf_input) }}
+        {% endfor %}
         {% endif %}
     </section>
 

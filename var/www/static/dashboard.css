@@ -287,6 +287,18 @@ body.dashboardTabsEnabled .dashboardSection.active {
     padding: 0.55rem 0 0 0.5rem;
 }
 
+.dashboardMemoryRow .dashboardMemorySelect {
+    margin: 0.6rem 0.25rem 0 0.75rem;
+}
+
+.dashboardMemorySelect {
+    flex: none;
+    width: 0.95rem;
+    height: 0.95rem;
+    accent-color: var(--dashboard-accent);
+    cursor: pointer;
+}
+
 .dashboardPriorityForm {
     display: inline-flex;
     align-items: center;
@@ -1091,6 +1103,8 @@ button.dashboardBreadcrumbBlocked {
 .dashboardSteeringForm button,
 .dashboardIdeaForm button,
 .dashboardIdeaEditForm button,
+.dashboardIdeaConvertForm button,
+.dashboardMemoryCriticBar button,
 .dashboardCandidateEditForm button,
 .dashboardCandidateActions button,
 .dashboardFileForm button,
@@ -1108,6 +1122,8 @@ button.dashboardBreadcrumbBlocked {
 .dashboardSteeringForm button:hover,
 .dashboardIdeaForm button:hover,
 .dashboardIdeaEditForm button:hover,
+.dashboardIdeaConvertForm button:hover,
+.dashboardMemoryCriticBar button:hover:not(:disabled),
 .dashboardCandidateEditForm button:hover,
 .dashboardCandidateActions button:hover,
 .dashboardFileForm button:hover,
@@ -1117,7 +1133,8 @@ button.dashboardBreadcrumbBlocked {
     color: #ffffff;
 }
 
-.dashboardMindmapNewGoalForm button:disabled {
+.dashboardMindmapNewGoalForm button:disabled,
+.dashboardMemoryCriticAsk:disabled {
     background: var(--dashboard-nav);
     color: var(--dashboard-muted);
     cursor: not-allowed;
@@ -1223,6 +1240,27 @@ button.dashboardBreadcrumbBlocked {
     display: flex;
     flex-direction: column;
     gap: 0.4rem;
+}
+
+.dashboardIdeaConvertForm {
+    margin: 0.4rem 0 0 0;
+}
+
+.dashboardMemoryCriticBar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+    margin: 0.6rem 0 1rem 0;
+}
+
+.dashboardMemoryCriticBar form {
+    margin: 0;
+}
+
+.dashboardMemoryCriticLabel {
+    color: var(--dashboard-muted);
+    font-weight: 600;
 }
 
 .dashboardIdea {

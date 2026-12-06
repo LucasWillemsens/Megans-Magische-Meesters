@@ -125,6 +125,10 @@ def dashboard(request):
         "createGoalUrl": reverse("MMM:createGoal"),
         "saveFileUrl": reverse("MMM:saveFile"),
         "sendPromptUrl": reverse("MMM:sendPrompt"),
+        "askCriticUrl": reverse("MMM:askCritic"),
+        "memoryCriticPaths": ",".join(
+            entry["path"] for entry in dashboard_data.memory_files()
+        ),
         "mergePullRequestUrl": reverse("MMM:mergePullRequest"),
         "deployProductionUrl": reverse("MMM:deployProduction"),
     }
@@ -304,13 +308,30 @@ def sendPrompt(request):
     prompt_text = request.POST.get("prompt", "").strip()
     if not prompt_text:
         return HttpResponseBadRequest("The prompt is empty.")
+    return _deliver_prompt(
+        prompt_text,
+        request.POST.get("session", ""),
+        request.POST.get("agent", "").strip(),
+        request.POST.get("title", "").strip(),
+    )
+
+
+def askCritic(request):
+    blocked = _dashboard_gate(request)
+    if blocked:
+        return blocked
+    if request.method != "POST":
+        return redirect(reverse("MMM:dashboard"))
     try:
-        sent_session_id = opencode_server.send_prompt(
-            prompt_text,
-            request.POST.get("session", ""),
-            request.POST.get("agent", "").strip(),
-            request.POST.get("title", "").strip(),
-        )
+        prompt_text = dashboard_data.memory_critic_prompt(request.POST.get("paths", ""))
+    except ValueError as error:
+        return HttpResponseBadRequest(str(error))
+    return _deliver_prompt(prompt_text, "", "critic", "Memory ladder review")
+
+
+def _deliver_prompt(prompt_text, session_id="", agent="", title=""):
+    try:
+        sent_session_id = opencode_server.send_prompt(prompt_text, session_id, agent, title)
     except urllib.error.HTTPError:
         return redirect(reverse("MMM:dashboard") + "?promptError=rejected#sessions")
     except (OSError, ValueError, KeyError, TypeError):

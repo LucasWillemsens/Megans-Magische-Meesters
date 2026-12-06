@@ -400,7 +400,7 @@ def save_goal_order(relative_path, order_text):
     lines = file_path.read_text().splitlines(keepends=True)
     child_by_name = _mindmap_child_by_name(_goal_listing_dirs(file_path.parent))
     entry_slots = _goal_entry_line_slots(lines, child_by_name)
-    order = _posted_goal_order(order_text)
+    order = _posted_list(order_text)
     if len(set(order)) != len(order) or sorted(order) != sorted(name for _, name in entry_slots):
         raise ValueError("The goal order does not match the goals the description currently lists.")
     entry_line_by_name = {name: lines[index] for index, name in entry_slots}
@@ -436,7 +436,7 @@ def create_goal(relative_parent, name):
 
 def delete_goals(paths_text):
     repo = working_repo().resolve()
-    paths = _posted_goal_paths(paths_text)
+    paths = _posted_list(paths_text)
     if not paths:
         raise ValueError("The deletion names no goals.")
     goal_dirs = []
@@ -730,7 +730,7 @@ def ideas():
     if not ideas_file.is_file():
         return []
     _, sections = _section_parts(ideas_file.read_text())
-    return [
+    entries = [
         {
             "title": _section_title(section),
             "prose": _idea_parts(section)[1],
@@ -738,6 +738,52 @@ def ideas():
         }
         for section in sections
     ]
+    for entry in entries:
+        entry["prompt"] = idea_prompt(entry)
+    return entries
+
+
+def idea_prompt(idea):
+    """The prompt an idea's convert-to-goal control sends: hand the recorded
+    idea to a brainstorm session that thinks it through and proposes where
+    its goal lands — the proposal routed through the critic agent, which
+    decides the placement and writes only the compact, core idea of the
+    new goal."""
+    return (
+        f"Convert the idea '{idea['title']}' from roadmap/ideas.md into a goal —"
+        " think the idea through, compare it with the active goals in roadmap/,"
+        " and propose where the new goal should land. You propose, the critic"
+        " agent decides: route the proposal through the critic, which decides"
+        " where the goal lands, writes only the compact, core idea of the new"
+        " goal so new goals stay short and to the point, and removes the idea's"
+        " entry from roadmap/ideas.md once its goal exists.\n\n"
+        f"{idea['body']}"
+    )
+
+
+def memory_critic_prompt(paths_text):
+    """The prompt the memory ladder's ask-the-critic control sends: hand the
+    named memory ladder files to a critic session that reviews and
+    consolidates them per the memory and rules-management conventions.
+    Only the memory files the improving page displays can be named."""
+    paths = list(dict.fromkeys(_posted_list(paths_text)))
+    if not paths:
+        raise ValueError("The critic review names no memory files.")
+    memory_paths = {entry["path"] for entry in memory_files()}
+    unknown = [path for path in paths if path not in memory_paths]
+    if unknown:
+        raise ValueError(
+            "Only the memory ladder files the improving page displays can be"
+            " handed to the critic."
+        )
+    return (
+        "Review and consolidate the memory ladder files below per the memory and"
+        " rules-management conventions: promote, absorb, or resolve their rule"
+        " candidates — recording each outcome in the rules.md version log —"
+        " distill finished threads into lessons, and leave each file holding"
+        " only its live state.\n\n"
+        + "\n".join(f"- {path}" for path in paths)
+    )
 
 
 def planning_priorities():
@@ -1156,12 +1202,8 @@ def _goal_entry_line_slots(lines, child_dirs):
     return slots
 
 
-def _posted_goal_order(order_text):
-    return [name.strip() for name in order_text.split(",") if name.strip()]
-
-
-def _posted_goal_paths(paths_text):
-    return [path.strip() for path in paths_text.split(",") if path.strip()]
+def _posted_list(text):
+    return [item.strip() for item in text.split(",") if item.strip()]
 
 
 def _listing_description(goal_dir, repo):

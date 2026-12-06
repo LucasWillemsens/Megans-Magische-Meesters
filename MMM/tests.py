@@ -16363,6 +16363,114 @@ class _DashboardIdeas(HTMLParser):
             self._section = None
 
 
+class _DashboardImprovingPrompts(HTMLParser):
+    """Walks the rendered dashboard's memory section and records the
+    improving page's queued-agent-prompt affordances: the critic bar's
+    selection and all-files forms with the paths each posts, the button
+    each submits with, and the disabled state and explanation the
+    selection button carries while nothing is selected; every memory
+    ladder file's selection checkbox with the path it names; and every
+    idea's convert-to-goal form with the brainstorm prompt, agent, and
+    session title it carries — so the prompts the improving page's
+    buttons queue are asserted as rendered structure."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.criticForms = []
+        self.checkboxes = []
+        self.ideaConverts = []
+        self._section = None
+        self._critic_form = None
+        self._idea = None
+        self._in_convert = False
+        self._title_chars = None
+        self._button_target = None
+        self._button_chars = None
+
+    def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        classes = (attributes.get('class') or '').split()
+        if tag == 'section':
+            self._section = attributes.get('id')
+        elif self._section == 'memory':
+            if tag == 'form' and (
+                'dashboardMemoryCriticForm' in classes
+                or 'dashboardMemoryCriticAll' in classes
+            ):
+                self._critic_form = {
+                    'selected': 'dashboardMemoryCriticForm' in classes,
+                    'action': attributes.get('action'),
+                    'paths': None,
+                    'button': None,
+                    'buttonTitle': None,
+                    'disabled': False,
+                }
+            elif tag == 'form' and 'dashboardIdeaConvertForm' in classes:
+                self._in_convert = True
+                self._idea['action'] = attributes.get('action')
+            elif tag == 'input' and 'dashboardMemorySelect' in classes:
+                self.checkboxes.append(attributes.get('data-path'))
+            elif tag == 'li' and 'dashboardIdea' in classes:
+                self._idea = {
+                    'title': None,
+                    'action': None,
+                    'prompt': None,
+                    'agent': None,
+                    'titlePosted': None,
+                    'button': None,
+                }
+            elif self._idea is not None and tag == 'span' and 'dashboardIdeaTitle' in classes:
+                self._title_chars = []
+            elif tag == 'input':
+                if self._critic_form is not None and attributes.get('name') == 'paths':
+                    self._critic_form['paths'] = attributes.get('value')
+                elif self._in_convert:
+                    name = attributes.get('name')
+                    if name == 'prompt':
+                        self._idea['prompt'] = attributes.get('value')
+                    elif name == 'agent':
+                        self._idea['agent'] = attributes.get('value')
+                    elif name == 'title':
+                        self._idea['titlePosted'] = attributes.get('value')
+            elif tag == 'button':
+                self._button_chars = []
+                if self._critic_form is not None:
+                    self._button_target = self._critic_form
+                    self._critic_form['disabled'] = 'disabled' in attributes
+                    self._critic_form['buttonTitle'] = attributes.get('title')
+                elif self._in_convert:
+                    self._button_target = self._idea
+                else:
+                    self._button_target = None
+
+    def handle_data(self, data):
+        if self._title_chars is not None:
+            self._title_chars.append(data)
+        elif self._button_chars is not None:
+            self._button_chars.append(data)
+
+    def handle_endtag(self, tag):
+        if tag == 'span' and self._title_chars is not None:
+            self._idea['title'] = ''.join(self._title_chars)
+            self._title_chars = None
+        elif tag == 'button' and self._button_chars is not None:
+            if self._button_target is not None:
+                self._button_target['button'] = ''.join(self._button_chars)
+            self._button_chars = None
+            self._button_target = None
+        elif tag == 'form':
+            if self._critic_form is not None:
+                self.criticForms.append(self._critic_form)
+                self._critic_form = None
+            elif self._in_convert:
+                self._in_convert = False
+        elif tag == 'li' and self._idea is not None:
+            self.ideaConverts.append(self._idea)
+            self._idea = None
+        elif tag == 'section':
+            self._section = None
+
+
 def _expected_clock_text(epoch_ms):
     """The clock time the dashboard renders for one session epoch: the
     hour and minute of that instant in the deployment's local time —
@@ -17728,13 +17836,26 @@ class OrchestrationDashboardEndToEndTests(TestCase):
     re-propose it; and a start prompt that posts the candidate's
     resolution prompt — its title the candidate's own — through the same
     send-prompt endpoint the operational page's form uses, so a new
-    agent session picks the candidate up. The idea capture follows the
+    agent session picks the candidate up. The memory ladder's own
+    review queues the same way: every memory file the page shows —
+    nested in done work or trailing beneath — carries the selection
+    checkbox, and the bar above the candidates hands the selection, or
+    every memory file at once, to the critic agent as one queued
+    prompt naming the files' paths and the memory and rules
+    conventions to consolidate them under — a path outside the
+    displayed memory files, or a review naming none, refused without
+    prompting anyone. The idea capture follows the
     candidates: a text the user
     types and saves appends as one new '## '-headed entry to the
     roadmap's own ideas.md — created by the first capture, the idea's
     first line the entry's heading and its remaining lines the body,
     the text stored verbatim — and the captured ideas list beneath the
-    form shows every stored entry for later review, newest last, a
+    form shows every stored entry for later review, newest last, each
+    carrying its convert-to-goal control: one queued prompt to the
+    brainstorm agent — think the idea through, compare it with the
+    active goals in roadmap/, and propose where its goal lands, the
+    critic agent deciding the placement and writing only the compact,
+    core idea of the new goal — a
     repository that captured none listing nothing for them; a text of
     nothing but whitespace is answered with the validation message
     rather than stored. The delivered root goals of done/ follow,
@@ -18460,6 +18581,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
         create_goal_url = reverse("MMM:createGoal")
         file_save_url = reverse("MMM:saveFile")
         send_prompt_url = reverse("MMM:sendPrompt")
+        ask_critic_url = reverse("MMM:askCritic")
         merge_pr_url = reverse("MMM:mergePullRequest")
         deploy_url = reverse("MMM:deployProduction")
         session_history_url = reverse("MMM:sessionHistory", args=["ses_dashboardprobe"])
@@ -18518,6 +18640,10 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                 404,
             )
             self.assertEqual(
+                self.client.post(ask_critic_url, {"paths": "x"}).status_code,
+                404,
+            )
+            self.assertEqual(
                 self.client.post(merge_pr_url, {"number": "1", "confirm": "confirmed"}).status_code,
                 404,
             )
@@ -18559,6 +18685,10 @@ class OrchestrationDashboardEndToEndTests(TestCase):
             )
             self.assertRedirects(
                 self.client.post(send_prompt_url, {"prompt": "x"}),
+                f"{reverse('account_login')}?next={dashboard_url}",
+            )
+            self.assertRedirects(
+                self.client.post(ask_critic_url, {"paths": "x"}),
                 f"{reverse('account_login')}?next={dashboard_url}",
             )
             self.assertRedirects(
@@ -18641,6 +18771,10 @@ class OrchestrationDashboardEndToEndTests(TestCase):
             )
             self.assertEqual(
                 self.client.post(send_prompt_url, {"prompt": "x"}).status_code,
+                403,
+            )
+            self.assertEqual(
+                self.client.post(ask_critic_url, {"paths": "x"}).status_code,
                 403,
             )
             self.assertEqual(
@@ -22703,6 +22837,245 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         self.client.get(deployed["Location"]).content.decode(),
                         "The page the redeploy lands on says the deploy is underway and"
                         " where its outcome reports.",
+                    )
+
+    def test_the_improving_page_queues_the_critic_over_the_memory_ladder_and_the_brainstorm_over_an_idea(self):
+        dashboard_url = reverse("MMM:dashboard")
+        ask_critic_url = reverse("MMM:askCritic")
+        send_prompt_url = reverse("MMM:sendPrompt")
+        capture_idea_url = reverse("MMM:captureIdea")
+        admin = _verified_account("paintedpillars", ADMIN_ACCOUNT_EMAIL)
+        memory_paths = {
+            "roadmap/dashboard-usability/lessons.md",
+            "roadmap/dashboard-usability/memory-and-candidate-priorities/candidates.md",
+            "roadmap/dashboard-usability/unified-project-tree/candidates.md",
+            "roadmap/dashboard-usability/unified-project-tree/scratchpad.md",
+            "roadmap/second-area/second-leaf/scratchpad.md",
+            "done/dashboard-usability/agent-session-history/scratchpad.md",
+            "done/dashboard-usability/candidates.md",
+            "done/dashboard-usability/lessons.md",
+        }
+
+        self.client.force_login(admin)
+        with tempfile.TemporaryDirectory() as scratch:
+            working_repo = self._scratch_working_repo(Path(scratch) / "working-repo")
+            db_path = Path(scratch) / "opencode.db"
+            session_times = self._fake_opencode_db(db_path, working_repo)
+            server = self._fake_opencode_server(scratch, working_repo, session_times)
+            with mock.patch.object(
+                dashboard_data, "opencode_db_path", return_value=db_path
+            ), mock.patch.object(
+                opencode_server, "opencode_service_path", return_value=server.servicePath
+            ):
+                with override_settings(WORKING_REPO=working_repo, DASHBOARD_ENABLED=True):
+                    self.client.post(
+                        capture_idea_url,
+                        {
+                            "idea": "Probe: convert this idea into a goal.\n"
+                            "It wants a second line of detail."
+                        },
+                    )
+                    prompts_view = _DashboardImprovingPrompts()
+                    prompts_view.feed(self.client.get(dashboard_url).content.decode())
+
+                    self.assertEqual(
+                        set(prompts_view.checkboxes),
+                        memory_paths,
+                        "Every memory ladder file the improving page shows — nested in"
+                        " done work and in the trailing list — carries its"
+                        " critic-selection checkbox naming its path.",
+                    )
+                    self.assertEqual(
+                        len(prompts_view.checkboxes),
+                        len(memory_paths),
+                        "No memory file carries two selection checkboxes.",
+                    )
+                    self.assertEqual(
+                        len(prompts_view.criticForms),
+                        2,
+                        "The critic bar renders its selection form and its all-files form.",
+                    )
+                    selection_form, all_form = prompts_view.criticForms
+                    self.assertEqual(
+                        selection_form,
+                        {
+                            "selected": True,
+                            "action": ask_critic_url,
+                            "paths": "",
+                            "button": "Ask the critic about the selected",
+                            "buttonTitle": "Select at least one memory file first.",
+                            "disabled": True,
+                        },
+                        "The selection form posts the checked paths to the critic endpoint,"
+                        " its button visibly blocked with its reason until a file is"
+                        " selected.",
+                    )
+                    self.assertEqual(all_form["selected"], False)
+                    self.assertEqual(all_form["action"], ask_critic_url)
+                    self.assertFalse(all_form["disabled"])
+                    self.assertEqual(
+                        all_form["button"],
+                        "Ask the critic about all memory files",
+                    )
+                    self.assertEqual(
+                        set(all_form["paths"].split(",")),
+                        memory_paths,
+                        "The all-files form hands every memory file the page shows to the"
+                        " critic at one click.",
+                    )
+
+                    asked_all = self.client.post(ask_critic_url, {"paths": all_form["paths"]})
+                    self.assertEqual(asked_all.status_code, 302)
+                    self.assertEqual(
+                        asked_all["Location"],
+                        dashboard_url + "?prompted=ses_promptprobe#sessions",
+                        "The all-files review lands on the operational page naming the"
+                        " session it started.",
+                    )
+                    self.assertEqual(
+                        server.capturedPosts[-2],
+                        {
+                            "endpoint": "create",
+                            "body": {
+                                "location": {"directory": str(working_repo)},
+                                "agent": "critic",
+                                "title": "Memory ladder review",
+                            },
+                        },
+                        "The critic review starts a new session in the working repository"
+                        " under the critic agent and its own title.",
+                    )
+                    delivered_all = server.capturedPosts[-1]["body"]["text"]
+                    for path in memory_paths:
+                        self.assertIn(
+                            path,
+                            delivered_all,
+                            "The delivered critic prompt names every memory file.",
+                        )
+                    self.assertIn(
+                        "rules.md version log",
+                        delivered_all,
+                        "The delivered critic prompt points the consolidation at the"
+                        " memory and rules conventions.",
+                    )
+
+                    asked_selected = self.client.post(
+                        ask_critic_url,
+                        {
+                            "paths": "done/dashboard-usability/lessons.md,"
+                            "roadmap/second-area/second-leaf/scratchpad.md"
+                        },
+                    )
+                    self.assertEqual(asked_selected.status_code, 302)
+                    delivered_selected = server.capturedPosts[-1]["body"]["text"]
+                    self.assertIn(
+                        "done/dashboard-usability/lessons.md",
+                        delivered_selected,
+                    )
+                    self.assertIn(
+                        "roadmap/second-area/second-leaf/scratchpad.md",
+                        delivered_selected,
+                    )
+                    self.assertNotIn(
+                        "roadmap/dashboard-usability/lessons.md",
+                        delivered_selected,
+                        "A selection review names only the selected memory files.",
+                    )
+
+                    self.assertEqual(
+                        self.client.post(
+                            ask_critic_url, {"paths": "roadmap/no-such/scratchpad.md"}
+                        ).status_code,
+                        400,
+                        "A path outside the displayed memory files is refused without"
+                        " prompting anyone.",
+                    )
+                    self.assertEqual(
+                        self.client.post(ask_critic_url, {"paths": ""}).status_code,
+                        400,
+                        "A review naming no memory files prompts no one.",
+                    )
+
+                    self.assertEqual(
+                        len(prompts_view.ideaConverts),
+                        1,
+                        "The captured idea carries one convert-to-goal control.",
+                    )
+                    convert = prompts_view.ideaConverts[0]
+                    self.assertEqual(
+                        convert["title"],
+                        "Probe: convert this idea into a goal.",
+                    )
+                    self.assertEqual(
+                        convert["action"],
+                        send_prompt_url,
+                        "The convert control posts through the same send-prompt endpoint"
+                        " the candidate start prompt uses.",
+                    )
+                    self.assertEqual(
+                        convert["agent"],
+                        "brainstorm",
+                        "The convert control queues its prompt to the brainstorm agent.",
+                    )
+                    self.assertEqual(
+                        convert["titlePosted"],
+                        "Idea: Probe: convert this idea into a goal.",
+                    )
+                    self.assertEqual(convert["button"], "Convert to goal")
+                    for carried in (
+                        "Probe: convert this idea into a goal.",
+                        "roadmap/ideas.md",
+                        "compare it with the active goals in roadmap/",
+                        "the critic agent decides",
+                        "compact, core idea of the new goal",
+                        "It wants a second line of detail.",
+                    ):
+                        self.assertIn(
+                            carried,
+                            convert["prompt"],
+                            "The conversion prompt carries the idea's own references and"
+                            " its hand-off to the critic.",
+                        )
+
+                    converted = self.client.post(
+                        send_prompt_url,
+                        {
+                            "prompt": convert["prompt"],
+                            "session": "",
+                            "agent": convert["agent"],
+                            "title": convert["titlePosted"],
+                        },
+                    )
+                    self.assertEqual(converted.status_code, 302)
+                    self.assertEqual(
+                        converted["Location"],
+                        dashboard_url + "?prompted=ses_promptprobe#sessions",
+                        "The convert-to-goal prompt lands on the operational page naming"
+                        " the session it started.",
+                    )
+                    self.assertEqual(
+                        server.capturedPosts[-2],
+                        {
+                            "endpoint": "create",
+                            "body": {
+                                "location": {"directory": str(working_repo)},
+                                "agent": "brainstorm",
+                                "title": "Idea: Probe: convert this idea into a goal.",
+                            },
+                        },
+                        "The conversion starts a new session in the working repository"
+                        " under the brainstorm agent and the idea's own title.",
+                    )
+                    self.assertEqual(
+                        server.capturedPosts[-1],
+                        {
+                            "endpoint": "prompt",
+                            "session": "ses_promptprobe",
+                            "body": {"text": convert["prompt"].strip()},
+                        },
+                        "The new session receives the conversion prompt as its text, the"
+                        " prompt endpoint's usual trimming of surrounding whitespace"
+                        " aside.",
                     )
 
 
