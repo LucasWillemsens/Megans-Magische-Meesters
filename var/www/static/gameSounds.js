@@ -1,11 +1,3 @@
-/**
- * Board sound effects. Each entry maps a board event to the sound files
- * under /static/sounds/ it picks from at random — put custom files in
- * there and list their paths to hear them. A file that fails to load is
- * warned about once and never retried this page; a browser that blocks
- * autoplay until a gesture stays silent. loadingAnimations.js fires the
- * events: draw, play, shuffle, end-turn.
- */
 const SOUND_LIBRARY = {
     'draw': [
         'Cards/DrawCard1.mp3',

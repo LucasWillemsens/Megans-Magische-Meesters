@@ -1,8 +1,3 @@
-/* The allauth account pages render their bare forms and links inside the
-   demo settings panel. This file gives that markup the demo button and
-   list look; the shell around it comes from style.css and
-   demoNavigation.css. */
-
 .demoSettingsPanel h1 {
     margin: 0;
     font-size: 1.75rem;

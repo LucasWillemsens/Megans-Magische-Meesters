@@ -1,17 +1,3 @@
-"""Views serving the archived Painted Pillars band site at the domain root.
-
-The page content below is copied from the Wayback Machine snapshots of
-paintedpillars.com (home, about, music, songs, contact and every news
-post, 2021-2025): the band biography, the member descriptions from the
-band's own press kit, the news feed with one page per post at its
-archived URL, the release list and the streaming/social links. Post
-content holds only the text the snapshots preserved; imagery and embeds
-the Wayback Machine never captured is left out.
-
-The contact page is live functionality rather than archived content: it
-offers signed-in accounts a mail form whose messages reach the band at
-the configured contact address with a copy to the sender's own email.
-"""
 from django.conf import settings
 from django.core.mail import EmailMessage
 from django.shortcuts import redirect, render
@@ -66,12 +52,6 @@ RELEASES = (
     ("The Stoic", "https://open.spotify.com/track/78cvux8yNmKMgcbPs3ypBS"),
 )
 
-# Every archived news post, newest first. "url" is the post's historical
-# path on paintedpillars.com and "urlName" the route name it keeps under
-# the rebuilt site. "content" holds the paragraphs the Wayback Machine
-# captured, each paragraph as a tuple of (kind, text, linkUrl) runs with
-# kind "text", "strong" or "link"; paragraphs whose snapshots preserved
-# no text at all stay empty.
 NEWS_ITEMS = (
     {
         "categories": ("Announcement", "Live performance"),
@@ -354,8 +334,6 @@ def band_post(request, post):
 
 
 def band_post_urlpatterns():
-    """One root URL per archived post, keeping every historical post link
-    of paintedpillars.com working under the rebuilt site."""
     return [
         path(post["url"], band_post, kwargs={"post": post}, name=post["urlName"])
         for post in NEWS_ITEMS

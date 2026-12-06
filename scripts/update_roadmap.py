@@ -1,28 +1,15 @@
 #!/usr/bin/env python3
-"""Update the README roadmap section based on roadmap/ and done/ directories.
-
-Status rules:
-  - Only in roadmap/  → todo         [ ]
-  - In both           → in progress  [~]
-  - Only in done/     → complete     [x]
-
-Usage:
-    python scripts/update_roadmap.py
-"""
-
 import os
 import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-# Roadmap and done data are scaffolding: they normally live in this
-# repository, and MMM_SCAFFOLDING_REPO points at the checkout that holds
-# them when they live elsewhere. The README stays a game-repo artefact.
 SCAFFOLDING_REPO = Path(os.environ.get("MMM_SCAFFOLDING_REPO") or REPO_ROOT).expanduser()
 ROADMAP_DIR = SCAFFOLDING_REPO / "roadmap"
 DONE_DIR = SCAFFOLDING_REPO / "done"
 README_PATH = REPO_ROOT / "README.md"
 
+##REMOVE:
 SECTION_ORDER = [
     "current-state",
     "prototype-target",
@@ -60,7 +47,7 @@ def kebab_to_title(name):
 def get_section_title(name):
     return SECTION_TITLES.get(name, kebab_to_title(name))
 
-
+##REMOVE untill here, at least
 def read_first_paragraph(path):
     desc_file = path / "description.txt"
     if not desc_file.exists():
@@ -117,7 +104,6 @@ def merge_trees(roadmap_tree, done_tree, leaf_map=None):
     merged = dict(roadmap_tree)
     for name, node in done_tree.items():
         if name not in merged:
-            # Skip flat done leaves that belong somewhere inside the roadmap tree
             if leaf_map and node["type"] == "leaf" and name in leaf_map:
                 continue
             merged[name] = node
@@ -171,8 +157,6 @@ def render_category(name, node, rset, dset, level=3):
         lines.append("")
 
     children = node.get("children", {})
-    # Render leaves before sub-categories so bullets never end up
-    # visually attached to a sub-category heading.
     leaves = sorted(
         (n, c) for n, c in children.items() if c["type"] == "leaf"
     )
@@ -244,7 +228,6 @@ def collect_flat_items(base_dir):
 
 
 def build_leaf_name_map(tree, prefix=""):
-    """Map leaf directory names → full roadmap relative paths."""
     mapping = {}
     for name, node in tree.items():
         full = f"{prefix}/{name}" if prefix else name
@@ -256,14 +239,6 @@ def build_leaf_name_map(tree, prefix=""):
 
 
 def normalize_done_directory(roadmap_tree):
-    """Move flat done leaves to their correct nested locations based on roadmap.
-
-    If a folder in the root of done/ has the same name as a leaf that lives
-    nested inside a roadmap category, physically move it to the proper path
-    inside done/ so the directory mirrors the roadmap structure.
-
-    Returns True if any directories were moved.
-    """
     if not DONE_DIR.exists():
         return False
 
@@ -282,10 +257,8 @@ def normalize_done_directory(roadmap_tree):
         target_dir = DONE_DIR / target_rel
 
         if target_dir.exists():
-            # Target already exists — can't merge safely, skip
             continue
 
-        # Create parent directories in done/ as needed
         target_dir.parent.mkdir(parents=True, exist_ok=True)
         item.rename(target_dir)
         print(f"  Moved done/{name} -> done/{target_rel}")
@@ -295,7 +268,6 @@ def normalize_done_directory(roadmap_tree):
 
 
 def normalize_done_set(dset, leaf_map):
-    """Resolve flat done paths to their roadmap counterparts by leaf name."""
     normalized = set()
     roadmap_paths = set(leaf_map.values())
     for done_path in dset:
@@ -341,7 +313,6 @@ def update_readme(section_text):
 def main():
     roadmap_tree = build_tree(ROADMAP_DIR)
 
-    # Move flat done leaves into their correct nested locations first
     normalize_done_directory(roadmap_tree)
 
     done_tree = build_tree(DONE_DIR) if DONE_DIR.exists() else {}

@@ -93,8 +93,6 @@ IDEA_CONTEXT_LINES_IN_CAPTURE_ORDER = (
 
 
 def _rules_format():
-    """The rules-management skill's format module — the one source of the
-    rule file and version log formats an accepted candidate becomes."""
     spec = importlib.util.spec_from_file_location("mmm_rules_format", RULES_FORMAT_SCRIPT)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -140,10 +138,6 @@ def capture_idea(text):
 
 
 def capture_user_report(note, page_path, game_id, reporter_name):
-    """Append a player's on-page report to roadmap/ideas.md as one '## '
-    entry: the note as its heading, then the compact context the agent
-    loop reads — the page it was written on, the game the page showed,
-    and who reported it when."""
     heading, _, body = note.partition("\n")
     context = [f"- page: {page_path}"]
     if game_id is not None:
@@ -160,11 +154,6 @@ def capture_user_report(note, page_path, game_id, reporter_name):
 
 
 def capture_user_idea(text, page_path, game_id, author_name, page_html):
-    """Append a player's on-page idea to roadmap/ideas.md as one '## '
-    entry: the idea's own text beneath its heading, then the compact
-    context the agent loop reads — the page it was written on, the game
-    that page showed, the roadmap/attachments/ copy of that page's html,
-    and who wrote it when."""
     heading, _, body = text.partition("\n")
     context = [f"- page: {page_path}"]
     if game_id is not None:
@@ -184,10 +173,6 @@ def capture_user_idea(text, page_path, game_id, author_name, page_html):
 
 
 def save_page_snapshot(page_path, page_html):
-    """Write one copy of a page's html into roadmap/attachments/, named
-    by the moment, the page, and the html itself, and return its
-    repository-relative path — None when the copy is empty. The idea
-    entries reference it compactly instead of carrying the html."""
     if not page_html.strip():
         return None
     attachments_dir = working_repo() / SNAPSHOT_ATTACHMENTS_DIR
@@ -200,9 +185,6 @@ def save_page_snapshot(page_path, page_html):
 
 
 def user_idea_entries(page_path, author_name):
-    """The ideas the corner-menu dialog lists on one page for one
-    player: the roadmap/ideas.md user-idea sections that player wrote on
-    that page — no other player's ideas."""
     ideas_file = ideas_path()
     if not ideas_file.is_file():
         return []
@@ -219,13 +201,6 @@ def user_idea_entries(page_path, author_name):
 
 
 def idea_entry(title, author_name):
-    """One roadmap/ideas.md idea by its heading and the player who must
-    have written it — None requiring no player: the prose beneath the
-    heading and the player its 'idea by' context line names, what an
-    edit's authorization reads. A heading another player also holds
-    keeps the required player's own idea resolvable; with none of the
-    player's own, another player's same-named idea stands for the
-    authorization's refusal."""
     ideas_file = ideas_path()
     if not ideas_file.is_file():
         raise ValueError("roadmap/ideas.md holds no idea with this name.")
@@ -236,10 +211,6 @@ def idea_entry(title, author_name):
 
 
 def save_idea_text(title, author_name, new_title, prose):
-    """Rewrite the roadmap/ideas.md idea its heading and required player
-    resolve to — None requiring no player: the '## ' heading takes the
-    new title, the prose beneath it becomes the posted prose, and the
-    generated context lines at the section's end stay as they were."""
     ideas_file = ideas_path()
     preamble, sections = _section_parts(ideas_file.read_text())
     _, own = _idea_section_indices(sections, title, author_name)
@@ -263,9 +234,6 @@ def save_idea_text(title, author_name, new_title, prose):
 
 
 def save_candidate_text(relative_path, title, text):
-    """Rewrite one candidate's own section with the posted text — the
-    '## ' heading line it begins with naming the candidate, the lines
-    beneath it its body — every other byte of the candidates.md kept."""
     file_path = _candidate_file_path(relative_path)
     preamble, candidates = _section_parts(file_path.read_text())
     index = _candidate_index(candidates, title)
@@ -284,11 +252,6 @@ def save_candidate_text(relative_path, title, text):
 
 
 def accept_candidate(relative_path, title):
-    """Promote one rule candidate into a new rule: the rules-management
-    format's rule file beneath rules/ and v1 entry in the rules.md
-    version log, the resolved entry removed from its candidates.md —
-    the log recording the outcome, as the memory ladder prescribes.
-    Returns the created rule's repository-relative path."""
     file_path = _candidate_file_path(relative_path)
     preamble, candidates = _section_parts(file_path.read_text())
     index = _candidate_index(candidates, title)
@@ -327,7 +290,7 @@ def accept_candidate(relative_path, title):
         rules_format.append_version_log_entry(
             manifest_text,
             rules_format.render_version_entry(
-                _today(), rule_title, 1, f"promoted from {relative_path}"
+                localtime(now()).date(), rule_title, 1, f"promoted from {relative_path}"
             ),
         )
     )
@@ -337,10 +300,6 @@ def accept_candidate(relative_path, title):
 
 
 def deny_candidate(relative_path, title):
-    """Withdraw one rule candidate as denied: the entry removed from its
-    candidates.md and the denial recorded beside it — a dated lessons.md
-    section carrying the candidate's own substance, so a future session
-    reads why this rule is not proposed again."""
     file_path = _candidate_file_path(relative_path)
     preamble, candidates = _section_parts(file_path.read_text())
     index = _candidate_index(candidates, title)
@@ -355,7 +314,7 @@ def deny_candidate(relative_path, title):
         content += "\n"
     lesson = (
         content
-        + f"## {_today().isoformat()} — withdrawn rule candidate: {title}\n"
+        + f"## {localtime(now()).date().isoformat()} — withdrawn rule candidate: {title}\n"
         "- Denied from the improving board: the proposed rule is not wanted as a rule.\n"
     )
     body = section.partition("\n")[2].rstrip("\n")
@@ -708,11 +667,8 @@ def candidate_files():
             candidate["prompt"] = candidate_prompt(file, candidate)
     return files
 
-
+#TODO: shorthen
 def candidate_prompt(file, candidate):
-    """The prompt a candidate's start-prompt control sends an agent: hand
-    the recorded candidate to a session that resolves it through the
-    memory and rules-management skills."""
     return (
         f"Resolve the rule candidate '{candidate['title']}' recorded in"
         f" {file['path']} — weigh its Pattern, Evidence, and Proposed-rule,"
@@ -744,11 +700,6 @@ def ideas():
 
 
 def idea_prompt(idea):
-    """The prompt an idea's convert-to-goal control sends: hand the recorded
-    idea to a brainstorm session that thinks it through and proposes where
-    its goal lands — the proposal routed through the critic agent, which
-    decides the placement and writes only the compact, core idea of the
-    new goal."""
     return (
         f"Convert the idea '{idea['title']}' from roadmap/ideas.md into a goal —"
         " think the idea through, compare it with the active goals in roadmap/,"
@@ -762,10 +713,6 @@ def idea_prompt(idea):
 
 
 def memory_critic_prompt(paths_text):
-    """The prompt the memory ladder's ask-the-critic control sends: hand the
-    named memory ladder files to a critic session that reviews and
-    consolidates them per the memory and rules-management conventions.
-    Only the memory files the improving page displays can be named."""
     paths = list(dict.fromkeys(_posted_list(paths_text)))
     if not paths:
         raise ValueError("The critic review names no memory files.")
@@ -865,9 +812,6 @@ GH_TIMEOUT_SECONDS = 60
 
 
 def open_changes():
-    """The working repository's open changes as 'git status --porcelain'
-    reports them, one entry per line — the two-letter state beside the
-    path it names — None when git cannot answer."""
     try:
         completed = subprocess.run(
             ["git", "status", "--porcelain"],
@@ -886,19 +830,13 @@ def open_changes():
     ]
 
 
-def gh_executable():
-    """The GitHub CLI the dashboard's pull-request reads and writes go
-    through — the seam a test points at a stand-in cli."""
-    return "gh"
-
-
 def open_pull_requests():
     """The working repository's open pull requests as gh lists them —
     each its number, title, and GitHub url, in gh's own order — None
     when gh cannot answer."""
     try:
         completed = subprocess.run(
-            [gh_executable(), "pr", "list", "--json", "number,title,url"],
+            ["gh", "pr", "list", "--json", "number,title,url"],
             cwd=working_repo(),
             capture_output=True,
             text=True,
@@ -915,16 +853,12 @@ def open_pull_requests():
 
 
 def merge_pull_request(number_text):
-    """Merge one open pull request through gh's own merge — the merge
-    commit on GitHub, the branch deleted as the repository's merges do —
-    raising ValueError with gh's answer when the merge does not go
-    through. Returns the merged pull request's number."""
     number = number_text.strip()
     if not BASE10_DIGITS.match(number):
         raise ValueError("A pull request is named by its number alone.")
     try:
         completed = subprocess.run(
-            [gh_executable(), "pr", "merge", number, "--merge", "--delete-branch"],
+            ["gh", "pr", "merge", number, "--merge", "--delete-branch"],
             cwd=working_repo(),
             capture_output=True,
             text=True,
@@ -940,18 +874,10 @@ def merge_pull_request(number_text):
 
 
 def production_deploy_command():
-    """The command the dashboard's redeploy starts: the repository's own
-    production deploy manager under the interpreter serving the page —
-    the seam a test points at a stand-in script."""
     return [sys.executable, "scripts/production.py", "deploy"]
 
 
 def deploy_production():
-    """Start the working repository's production redeploy in the
-    background: the manager's gates run and the server swaps in its own
-    serialized process — its output appended to the deploy log beside
-    the state it keeps — raising ValueError only when the manager
-    cannot even be started."""
     repo = working_repo()
     if not repo.is_dir():
         raise ValueError("The working repository does not exist; the deploy manager cannot run from it.")
@@ -1469,10 +1395,6 @@ def _kebab_name(text):
 
 
 def _idea_section_indices(sections, title, author_name):
-    """The roadmap/ideas.md sections one heading names, and among them
-    those the required player wrote — None requiring no player: what an
-    edit resolves between, the missing name and the name the required
-    player holds twice both refused."""
     matching = [
         index for index, section in enumerate(sections)
         if _section_title(section) == title
@@ -1493,18 +1415,11 @@ def _idea_section_indices(sections, title, author_name):
 
 
 def _idea_parts(section):
-    """One roadmap/ideas.md section as its heading title, its prose, and
-    the generated context lines a capture appended beneath the prose."""
     prose, context = _prose_and_context(section.partition("\n")[2])
     return _section_title(section), prose, context
 
 
 def _prose_and_context(body):
-    """Split an idea's body into its prose and the generated context
-    lines a capture appended beneath it — the context block is consumed
-    from the end in the capture's own writing order (author line last,
-    page line first), so a player's prose bullet that merely looks like
-    one of those lines stays prose."""
     lines = body.splitlines(keepends=True)
     context_start = len(lines)
     for line_pattern in reversed(IDEA_CONTEXT_LINES_IN_CAPTURE_ORDER):
@@ -1518,11 +1433,6 @@ def _idea_author(context):
         if line.startswith("- idea by "):
             return line[len("- idea by "):].rsplit(" at ", 1)[0]
     return None
-
-
-def _today():
-    return localtime(now()).date()
-
 
 def _epoch_datetime(epoch_ms):
     return datetime.fromtimestamp(epoch_ms / 1000, tz=timezone.utc)
@@ -1653,8 +1563,6 @@ SHORT_MONTHS = (
 
 
 def day_stamp(moment):
-    """The day-and-clock stamp a date field shows: the local day, its
-    Dutch short month, and the clock time."""
     local = localtime(moment)
     return f"{local.day} {SHORT_MONTHS[local.month - 1]} {local:%H:%M}"
 

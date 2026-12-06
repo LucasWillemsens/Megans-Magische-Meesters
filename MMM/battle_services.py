@@ -105,10 +105,6 @@ SPECIAL_WAITING_MESSAGE = "A special is waiting for input; continue it first."
 
 
 def perform_board_action(game, participant, action_name, staged_plays, specials_autochoose=True):
-    """Consume the staged plays, then execute one supported board action.
-
-    While a special is paused waiting for input, continuing it is the only
-    action that runs; every other action reports the waiting special."""
     error_message = ""
     action_plays = []
     timeline_steps = []
@@ -165,8 +161,6 @@ def resolve_draw(participant, specials_autochoose=True):
 
 
 def resolve_special_sequence(participant):
-    """Run a last-card special sequence to its end: the specials, the
-    shuffle-back timeline, the board shuffle, and the turn reset."""
     timeline = []
     run_specials(participant, timeline)
     from MMM.special_timeline import build_shuffle_step
@@ -177,7 +171,6 @@ def resolve_special_sequence(participant):
 
 
 def pause_special_sequence(participant):
-    """Hold the participant's special sequence until the user continues it."""
     game = participant.getGame()
     game.pendingSpecial = participant
     game.save(update_fields=["pendingSpecial"])
@@ -406,17 +399,6 @@ def chunk_hand_cards(hand_cards):
 
 
 def context_board(game_cards, participant_id, pre_shuffle_cards=None):
-    """Build one participant's board render.
-
-    pre_shuffle_cards holds the shuffle-back timeline entries of a special
-    sequence (cardId, sourceLane, sourceOrdinal) for cards the server has
-    already shuffled into the deck: they render back on their pre-shuffle
-    lane or hand position and stay out of the deck presentation, so the
-    board keeps its pre-shuffle look — including the emptied deck of the
-    draw that started the sequence — until the client plays the
-    shuffle-back step that flies them into the deck. Their inDeck truth is
-    left as the database holds it, so a hand card already swept into the
-    deck renders with the deck-card affordance instead of a drag hook."""
     user_cards = [gameCard for gameCard in game_cards if gameCard.user_id == participant_id]
     pre_shuffle_entries = {card["cardId"]: card for card in pre_shuffle_cards or []}
     for game_card in user_cards:

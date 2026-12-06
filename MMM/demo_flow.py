@@ -67,8 +67,6 @@ def latest_unfinished_participant_game(player):
 
 
 def resumable_begun_game(player):
-    """The player's only unfinished game with a dealt board, or None when
-    no such game exists or several compete."""
     begun_games = [
         game
         for game in Game.objects.filter(history__participants__player=player).distinct()

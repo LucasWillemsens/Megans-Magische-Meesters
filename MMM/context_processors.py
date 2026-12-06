@@ -1,8 +1,3 @@
-"""Request context shared by every Jinja2 render: what the request's
-authenticated account is allowed to see in the band-site navigation, the
-on-page user-report controls every Magical Masters page carries, and the
-corner user menu's idea dialog the demo pages carry."""
-
 from django.urls import reverse
 
 from . import account_access, dashboard_data

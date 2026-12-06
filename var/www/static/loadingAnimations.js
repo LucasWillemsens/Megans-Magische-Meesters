@@ -630,26 +630,18 @@ class loadingAnimationsSystem {
     }
 
     _animateCardEffect(cardInfo, cardDuration, delay) {
-        // Find the card element by data-card-id
         const selector = `[data-card-id="${cardInfo.cardId}"]`;
         const element = document.querySelector(selector);
         if (!element) return;
 
-        // Determine if this is a trust-only effect (no lane change, just the
-        // flight into the lane's trusted row)
         if (cardInfo.trust && cardInfo.sourceLane === cardInfo.destinationLane) {
             this._flyTrustedCard(element, cardInfo, cardDuration);
             return;
         }
 
-        // Use duplicateCard for flight animations
         const sourceLane = cardInfo.sourceLane;
         const sourceOrdinal = cardInfo.sourceOrdinal;
-        // A play that moves the card onto a lane puts the real element at its
-        // destination slot first, hidden, so the flight lands on the card in
-        // the lane where it stays until the shuffle-back wave takes it.
         this._placeCardAtDestinationLane(element, cardInfo);
-        // Create duplicate flying from source to the element's current position
         const duplicate = duplicateCard(element, sourceLane, sourceOrdinal);
         if (duplicate) {
             const moveDuration = Math.min(1.0, cardDuration / 1000);
@@ -697,11 +689,6 @@ class loadingAnimationsSystem {
     }
 
     _flyTrustedCard(element, cardInfo, cardDuration) {
-        // The board renders the newly trusted card on its untrusted lane
-        // slot; move the real card, hidden, into its lane's trusted row
-        // and fly an upright clone from the old slot onto it, so the card
-        // visibly travels into the trusted row and lands rotated into the
-        // sideways trusted presentation.
         this._placeCardAtTrustedRow(element, cardInfo);
         const duplicate = duplicateCard(element, cardInfo.sourceLane, cardInfo.sourceOrdinal, true);
         if (!duplicate) {
@@ -1223,8 +1210,6 @@ function duplicateCard(element, lane, ordinal, keepFaceUp = false)
             laneElement.appendChild(duplicate);
         }
         if (keepFaceUp) {
-            // A trust flight departs from a face-up lane card: the clone
-            // keeps the card's upright face-up look at its source slot.
             return duplicate;
         }
         duplicate.classList.add('flipFaceUp');
