@@ -161,6 +161,7 @@ TEMPLATES = [
                 'django.contrib.messages.context_processors.messages',
                 'MMM.context_processors.band_navigation',
                 'MMM.context_processors.user_report_controls',
+                'MMM.context_processors.user_idea_controls',
             ],
         },
     },

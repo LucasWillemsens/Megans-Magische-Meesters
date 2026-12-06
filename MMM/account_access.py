@@ -20,6 +20,15 @@ def linked_player(user):
     return Player.objects.filter(account=user).first()
 
 
+def account_display_name(user):
+    """The name a signed-in account's captured ideas and reports carry:
+    its linked player's name, else the account's username."""
+    if not getattr(user, "is_authenticated", False):
+        return ""
+    linked = linked_player(user)
+    return linked.name if linked is not None else user.get_username()
+
+
 def is_admin_account(user):
     if not getattr(user, "is_authenticated", False):
         return False

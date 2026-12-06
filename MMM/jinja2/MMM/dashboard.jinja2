@@ -488,6 +488,17 @@
             <li class="dashboardIdea">
                 <span class="dashboardIdeaTitle">{{ idea.title }}</span>
                 {% if idea.body %}<pre class="dashboardCandidateBody">{{ idea.body }}</pre>{% endif %}
+                <form method="post" class="dashboardIdeaEditForm" action="{{ saveIdeaUrl }}">
+                    {{ csrf_input }}
+                    <input type="hidden" name="idea" value="{{ idea.title }}">
+                    <input type="hidden" name="page" value="{{ url('MMM:dashboard') }}#memory">
+                    <label for="ideaEditTitle{{ loop.index }}">Title</label>
+                    <input type="text" id="ideaEditTitle{{ loop.index }}" name="title"
+                        value="{{ idea.title }}" required>
+                    <label for="ideaEditProse{{ loop.index }}">The idea's prose — its recorded page, game and snapshot lines stay beneath it.</label>
+                    <textarea id="ideaEditProse{{ loop.index }}" name="prose" rows="4">{{ idea.prose }}</textarea>
+                    <button type="submit">Save idea</button>
+                </form>
             </li>
             {% endfor %}
         </ul>

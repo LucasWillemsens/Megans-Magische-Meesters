@@ -1,3 +1,4 @@
+import hashlib
 import importlib.util
 import json
 import re
@@ -71,6 +72,23 @@ ACCEPTED_RULE_SCOPE = "repo wide"
 
 KEBAB_WORD_SEPARATORS = re.compile(r"[^a-z0-9]+")
 
+SNAPSHOT_ATTACHMENTS_DIR = "roadmap/attachments"
+
+IDEA_PAGE_LINE = re.compile(r"^- page: \S.*$")
+
+IDEA_GAME_LINE = re.compile(r"^- game: \d+$")
+
+IDEA_SNAPSHOT_LINE = re.compile(r"^- snapshot: \S.*$")
+
+IDEA_AUTHOR_LINE = re.compile(r"^- (?:idea|reported) by .+ at .+$")
+
+IDEA_CONTEXT_LINES_IN_CAPTURE_ORDER = (
+    IDEA_PAGE_LINE,
+    IDEA_GAME_LINE,
+    IDEA_SNAPSHOT_LINE,
+    IDEA_AUTHOR_LINE,
+)
+
 
 def _rules_format():
     """The rules-management skill's format module — the one source of the
@@ -139,6 +157,100 @@ def capture_user_report(note, page_path, game_id, reporter_name):
     )
 
 
+def capture_user_idea(text, page_path, game_id, author_name, page_html):
+    """Append a player's on-page idea to roadmap/ideas.md as one '## '
+    entry: the idea's own text beneath its heading, then the compact
+    context the agent loop reads — the page it was written on, the game
+    that page showed, the roadmap/attachments/ copy of that page's html,
+    and who wrote it when."""
+    heading, _, body = text.partition("\n")
+    context = [f"- page: {page_path}"]
+    if game_id is not None:
+        context.append(f"- game: {game_id}")
+    snapshot_path = save_page_snapshot(page_path, page_html)
+    if snapshot_path is not None:
+        context.append(f"- snapshot: {snapshot_path}")
+    context.append(
+        f"- idea by {author_name} at"
+        f" {localtime(now()).strftime('%d %B %Y %H:%M')}"
+    )
+    capture_idea(
+        f"User idea: {heading}\n"
+        + (body + "\n" if body else "")
+        + "\n".join(context)
+    )
+
+
+def save_page_snapshot(page_path, page_html):
+    """Write one copy of a page's html into roadmap/attachments/, named
+    by the moment, the page, and the html itself, and return its
+    repository-relative path — None when the copy is empty. The idea
+    entries reference it compactly instead of carrying the html."""
+    if not page_html.strip():
+        return None
+    attachments_dir = working_repo() / SNAPSHOT_ATTACHMENTS_DIR
+    attachments_dir.mkdir(parents=True, exist_ok=True)
+    stamp = localtime(now()).strftime("%Y%m%d-%H%M%S")
+    digest = hashlib.sha1(page_html.encode()).hexdigest()[:8]
+    file_name = f"{stamp}-{_kebab_name(page_path)}-{digest}.html"
+    (attachments_dir / file_name).write_text(page_html)
+    return f"{SNAPSHOT_ATTACHMENTS_DIR}/{file_name}"
+
+
+def user_idea_entries(page_path, author_name):
+    """The ideas the corner-menu dialog lists on one page for one
+    player: the roadmap/ideas.md user-idea sections that player wrote on
+    that page — no other player's ideas."""
+    ideas_file = ideas_path()
+    if not ideas_file.is_file():
+        return []
+    _, sections = _section_parts(ideas_file.read_text())
+    entries = []
+    for section in sections:
+        title, prose, context = _idea_parts(section)
+        if f"- page: {page_path}" not in context.splitlines():
+            continue
+        if _idea_author(context) != author_name:
+            continue
+        entries.append({"title": title, "prose": prose})
+    return entries
+
+
+def idea_entry(title):
+    """One roadmap/ideas.md idea by its heading — the prose beneath the
+    heading and the player its 'idea by' context line names, None naming
+    no player: what an edit's authorization reads."""
+    ideas_file = ideas_path()
+    if not ideas_file.is_file():
+        raise ValueError("roadmap/ideas.md holds no idea with this name.")
+    _, sections = _section_parts(ideas_file.read_text())
+    entry_title, prose, context = _idea_parts(sections[_idea_index(sections, title)])
+    return {"title": entry_title, "prose": prose, "author": _idea_author(context)}
+
+
+def save_idea_text(title, new_title, prose):
+    """Rewrite one roadmap/ideas.md idea: the '## ' heading takes the new
+    title, the prose beneath it becomes the posted prose, and the
+    generated context lines at the section's end stay as they were."""
+    ideas_file = ideas_path()
+    preamble, sections = _section_parts(ideas_file.read_text())
+    index = _idea_index(sections, title)
+    if not new_title:
+        raise ValueError("The idea's heading must name it.")
+    for other_index, section in enumerate(sections):
+        if other_index != index and _section_title(section) == new_title:
+            raise ValueError("roadmap/ideas.md already holds an idea with this name.")
+    _, context = _prose_and_context(sections[index].partition("\n")[2])
+    trailing_newlines = len(sections[index]) - len(sections[index].rstrip("\n"))
+    sections[index] = (
+        f"## {new_title}\n"
+        + (prose.rstrip("\n") + "\n" if prose.strip() else "")
+        + context.rstrip("\n")
+        + "\n" * max(trailing_newlines, 1)
+    )
+    ideas_file.write_text(preamble + "".join(sections))
+
+
 def save_candidate_text(relative_path, title, text):
     """Rewrite one candidate's own section with the posted text — the
     '## ' heading line it begins with naming the candidate, the lines
@@ -169,7 +281,7 @@ def accept_candidate(relative_path, title):
     file_path = _candidate_file_path(relative_path)
     preamble, candidates = _section_parts(file_path.read_text())
     index = _candidate_index(candidates, title)
-    rule_title = _kebab_rule_title(title)
+    rule_title = _kebab_name(title)
     if not rule_title:
         raise ValueError(
             "The candidate's name gives no kebab-case rule title — edit the candidate first."
@@ -608,7 +720,11 @@ def ideas():
         return []
     _, sections = _section_parts(ideas_file.read_text())
     return [
-        {"title": _section_title(section), "body": section.partition("\n")[2]}
+        {
+            "title": _section_title(section),
+            "prose": _idea_parts(section)[1],
+            "body": section.partition("\n")[2],
+        }
         for section in sections
     ]
 
@@ -1180,10 +1296,50 @@ def _candidate_index(candidates, title):
     return matching[0]
 
 
-def _kebab_rule_title(title):
+def _kebab_name(text):
     return "-".join(
-        part for part in KEBAB_WORD_SEPARATORS.split(title.lower()) if part
+        part for part in KEBAB_WORD_SEPARATORS.split(text.lower()) if part
     )
+
+
+def _idea_index(sections, title):
+    matching = [
+        index for index, section in enumerate(sections)
+        if _section_title(section) == title
+    ]
+    if not matching:
+        raise ValueError("roadmap/ideas.md holds no idea with this name.")
+    if len(matching) > 1:
+        raise ValueError("roadmap/ideas.md holds more than one idea with this name.")
+    return matching[0]
+
+
+def _idea_parts(section):
+    """One roadmap/ideas.md section as its heading title, its prose, and
+    the generated context lines a capture appended beneath the prose."""
+    prose, context = _prose_and_context(section.partition("\n")[2])
+    return _section_title(section), prose, context
+
+
+def _prose_and_context(body):
+    """Split an idea's body into its prose and the generated context
+    lines a capture appended beneath it — the context block is consumed
+    from the end in the capture's own writing order (author line last,
+    page line first), so a player's prose bullet that merely looks like
+    one of those lines stays prose."""
+    lines = body.splitlines(keepends=True)
+    context_start = len(lines)
+    for line_pattern in reversed(IDEA_CONTEXT_LINES_IN_CAPTURE_ORDER):
+        if context_start > 0 and line_pattern.match(lines[context_start - 1]):
+            context_start -= 1
+    return "".join(lines[:context_start]).rstrip("\n"), "".join(lines[context_start:])
+
+
+def _idea_author(context):
+    for line in context.splitlines():
+        if line.startswith("- idea by "):
+            return line[len("- idea by "):].rsplit(" at ", 1)[0]
+    return None
 
 
 def _today():

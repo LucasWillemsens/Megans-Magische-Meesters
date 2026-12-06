@@ -1,0 +1,125 @@
+:root{
+    --user-idea-border: #2b0320;
+    --user-idea-background: #a447b636;
+}
+
+.demoNav > details.userIdeas{
+    width: auto;
+}
+
+.demoNav > details.userIdeas > summary{
+    padding: 0.2rem 0.5rem;
+    cursor: pointer;
+    list-style: none;
+    text-align: center;
+}
+
+.demoNav > details.userIdeas > summary::marker,
+.demoNav > details.userIdeas[open] > summary::marker{
+    content: "";
+}
+
+.demoNav > details.userIdeas > summary::-webkit-details-marker{
+    display: none;
+}
+
+.demoNav > details.userIdeas > summary:hover{
+    background: #f0f6f6;
+}
+
+.demoNav > details.userIdeas > summary:focus-visible{
+    outline: 3px solid var(--user-idea-border);
+    outline-offset: 2px;
+}
+
+.demoNav > details.userIdeas[open]{
+    position: fixed;
+    top: 8vh;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 4;
+    box-sizing: border-box;
+    width: min(92vw, 32rem);
+    max-height: 84vh;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.5rem;
+    padding: 0.75rem;
+    border-radius: 0.5rem;
+    background: #fff;
+    border: 1px solid var(--user-idea-border);
+    box-shadow: 0 1rem 1.5rem rgba(0, 0, 0, 0.3);
+}
+
+.demoNav > details.userIdeas[open] > summary{
+    align-self: flex-end;
+    padding: 0;
+}
+
+.demoNav > details.userIdeas[open] > summary::after{
+    content: " ✕";
+}
+
+.userIdeasState,
+.userIdeasBugNote,
+.userIdeasOwn{
+    margin: 0;
+}
+
+.userIdeasState{
+    padding: 0.4rem 0.75rem;
+    border-radius: 0.5rem;
+    background: #fff;
+    border: 1px solid var(--user-idea-border);
+    font-weight: 600;
+}
+
+.userIdeasBugNote{
+    font-size: 0.9rem;
+}
+
+.userIdeasOwn{
+    font-weight: 600;
+}
+
+.userIdeaForm,
+.userIdeaEditForm{
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
+.userIdeaForm textarea,
+.userIdeaEditForm input[type="text"],
+.userIdeaEditForm textarea{
+    padding: 0.4rem 0.5rem;
+    border: 1px solid #777;
+    border-radius: 0.3rem;
+    font: inherit;
+    font-size: 1rem;
+}
+
+.userIdeaForm textarea:focus-visible,
+.userIdeaEditForm input[type="text"]:focus-visible,
+.userIdeaEditForm textarea:focus-visible{
+    outline: 3px solid var(--user-idea-border);
+    outline-offset: 1px;
+}
+
+.userIdeaForm button,
+.userIdeaEditForm button{
+    padding: 0.4rem 0.75rem;
+    border: 1px solid #777;
+    border-radius: 0.3rem;
+    background: #fff;
+    cursor: pointer;
+    align-self: flex-end;
+}
+
+.userIdeaForm button:focus-visible,
+.userIdeaEditForm button:focus-visible{
+    outline: 3px solid var(--user-idea-border);
+    outline-offset: 1px;
+}

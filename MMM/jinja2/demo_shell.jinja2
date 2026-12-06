@@ -5,13 +5,18 @@
 {% block extra_head %}
 <link rel="preload" as="image" href="{{ static('woodtextureorangedark2.jpg') }}">
 <link rel="stylesheet" href="{{ static('demoNavigation.css') }}">
+{% if user.is_authenticated %}
+<link rel="stylesheet" href="{{ static('userIdeas.css') }}">
+<script defer src="{{ static('userIdeas.js') }}"></script>
+{% endif %}
 {% endblock %}
 
 {% block content %}{% endblock %}
 
 {% block demo_content %}
+{% set idea_recorded = request.GET.get("idea") == "recorded" %}
 <nav class="demoNav">
-    <details>
+    <details{% if idea_recorded %} open{% endif %}>
         <summary>
             <p class="invisible">
                 open menu
@@ -20,9 +25,50 @@
         <a href="{{ url('MMM:titlePage') }}">Title</a>
         <a href="{{ url('MMM:deckPage') }}">Deck</a>
         <a href="{{ url('MMM:demoSettings') }}">Settings</a>
+        {% if user.is_authenticated %}
+        <details class="userIdeas"{% if idea_recorded %} open{% endif %}>
+            <summary>Ideas</summary>
+            <div class="userIdeasDialog">
+                {% if idea_recorded %}
+                <p class="userIdeasState">Your idea was recorded.</p>
+                {% endif %}
+                {% if userReportsEnabled %}
+                <p class="userIdeasBugNote">
+                    Found a bug instead? Send it with the Report button at the bottom
+                    right of this page.
+                </p>
+                {% endif %}
+                <form method="post" class="userIdeaForm" action="{{ captureUserIdeaUrl }}">
+                    {{ csrf_input }}
+                    <input type="hidden" name="page" value="{{ request.path }}">
+                    <input type="hidden" name="html" value="">
+                    <label for="userIdeaText">An idea about this page</label>
+                    <textarea id="userIdeaText" name="idea" rows="3" required
+                        placeholder="The first line titles the idea. A copy of this page is kept with it for context."></textarea>
+                    <button type="submit" draggable="false">Save idea</button>
+                </form>
+                {% if userIdeas %}
+                <p class="userIdeasOwn">Your open ideas on this page</p>
+                {% for idea in userIdeas %}
+                <form method="post" class="userIdeaEditForm" action="{{ saveUserIdeaUrl }}">
+                    {{ csrf_input }}
+                    <input type="hidden" name="idea" value="{{ idea.title }}">
+                    <input type="hidden" name="page" value="{{ request.path }}">
+                    <label for="userIdeaTitle{{ loop.index }}">Idea title</label>
+                    <input type="text" id="userIdeaTitle{{ loop.index }}" name="title"
+                        value="{{ idea.title }}" required>
+                    <label for="userIdeaProse{{ loop.index }}">The idea</label>
+                    <textarea id="userIdeaProse{{ loop.index }}" name="prose" rows="3">{{ idea.prose }}</textarea>
+                    <button type="submit" draggable="false">Save</button>
+                </form>
+                {% endfor %}
+                {% endif %}
+            </div>
+        </details>
+        {% endif %}
         {% if isAdminAccount %}<a href="{{ url('MMM:index') }}">Admin</a>{% endif %}
     </details>
-    
+
     {% if player %}
     <div class="playerInfo">
         <p class="invisible">
@@ -39,5 +85,5 @@
     </div>
     {% endif %}
 </nav>
-    <img draggable="false" class="fit-picture fullpage-background" src="{{ static('woodtextureorangedark2.jpg') }}" />
+<img draggable="false" class="fit-picture fullpage-background" src="{{ static('woodtextureorangedark2.jpg') }}" />
 {% endblock %}

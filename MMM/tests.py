@@ -74,6 +74,15 @@ def _verified_account(username, email):
     EmailAddress.objects.create(user=user, email=email, verified=True, primary=True)
     return user
 
+
+def _linked_account(player, username, email):
+    """One verified account a player is linked to, as a completed Google
+    sign-in leaves the pair."""
+    account = _verified_account(username, email)
+    player.account = account
+    player.save(update_fields=["account"])
+    return account
+
 FAKE_ELEMENT_NAVIGATION_CORE = r'''const matchPart = (el, part) => {
     if (!el || !el.tagName) return false;
     const tagMatch = part.match(/^[a-zA-Z][\w-]*/);
@@ -22059,12 +22068,6 @@ class UserReportEndToEndTests(BattleBoardFixture):
     the sign-in page, and a note of nothing is rejected without writing
     anything."""
 
-    def _linked_account(self, player, username, email):
-        account = _verified_account(username, email)
-        player.account = account
-        player.save(update_fields=["account"])
-        return account
-
     def test_a_signed_in_player_reports_a_page_and_the_agent_loop_picks_it_up(self):
         report_url = reverse("MMM:submitUserReport")
         game_url = reverse("MMM:viewGame", args=[self.game.id])
@@ -22083,7 +22086,7 @@ class UserReportEndToEndTests(BattleBoardFixture):
             working_repo.mkdir()
             with override_settings(WORKING_REPO=working_repo):
                 self.client.force_login(
-                    self._linked_account(
+                    _linked_account(
                         self.human, "human.player", "human.player@gmail.com"
                     )
                 )
@@ -22181,7 +22184,7 @@ class UserReportEndToEndTests(BattleBoardFixture):
 
     def test_the_user_reports_switch_is_admin_only_and_takes_the_form_off_the_pages(self):
         admin = _verified_account("paintedpillars", ADMIN_ACCOUNT_EMAIL)
-        player_account = self._linked_account(
+        player_account = _linked_account(
             self.human, "someone.else", "someone.else@gmail.com"
         )
         settings_url = reverse("MMM:demoSettings")
@@ -22231,3 +22234,286 @@ class UserReportEndToEndTests(BattleBoardFixture):
         self.assertIn(
             'class="userReport"', self.client.get(game_url).content.decode()
         )
+
+
+class UserIdeaEndToEndTests(BattleBoardFixture):
+    """The corner user menu of every demo page opens an idea dialog for
+    signed-in players; a bug found instead belongs to the floating Report
+    button the dialog points at. Saving an idea records it — with the
+    page it was written on, the game that page showed, a
+    roadmap/attachments/ copy of the page's html, and who wrote it when —
+    as one '## User idea:' entry of roadmap/ideas.md, then lands back on
+    the page with the dialog open confirming the recording. The dialog
+    lists the player's own open ideas on that page, each editable there;
+    another player's dialog lists none of them and may not edit them. The
+    admin's improving page shows every player's ideas with their recorded
+    context and edits them there as well. Anonymous visitors never see
+    the dialog, their posts are sent to the sign-in page, and an idea of
+    nothing, a heading of nothing, a page that is not this site's path,
+    or an idea roadmap/ideas.md does not hold is rejected without
+    writing anything."""
+
+    def test_a_signed_in_player_writes_edits_and_keeps_page_ideas_in_the_user_menu_dialog(self):
+        capture_url = reverse("MMM:captureUserIdea")
+        edit_url = reverse("MMM:saveUserIdea")
+        board_url = reverse("MMM:viewBoard", args=[self.game.id, self.human.id])
+        self.client.post(
+            reverse("MMM:confirmChallenge", args=[self.game.id, self.human.id])
+        )
+
+        anonymous_board = self.client.get(board_url).content.decode()
+        self.assertNotIn('class="userIdeas"', anonymous_board)
+        self.assertNotIn("userIdeas.css", anonymous_board)
+        self.assertRedirects(
+            self.client.post(capture_url, {"idea": "x", "page": board_url}),
+            f"{reverse('account_login')}?next={capture_url}",
+        )
+        self.assertRedirects(
+            self.client.post(edit_url, {"idea": "x", "title": "y", "page": board_url}),
+            f"{reverse('account_login')}?next={edit_url}",
+        )
+
+        with tempfile.TemporaryDirectory() as scratch:
+            working_repo = Path(scratch) / "working-repo"
+            working_repo.mkdir()
+            with override_settings(WORKING_REPO=working_repo):
+                human_account = _linked_account(
+                    self.human, "human.player", "human.player@gmail.com"
+                )
+                self.client.force_login(human_account)
+                board_page = self.client.get(board_url).content.decode()
+                self.assertIn('<details class="userIdeas">', board_page)
+                self.assertIn(f'action="{capture_url}"', board_page)
+                self.assertIn(
+                    f'<input type="hidden" name="page" value="{board_url}">', board_page
+                )
+                self.assertIn('name="idea"', board_page)
+                self.assertIn("Report button", board_page)
+                self.assertNotIn("Your open ideas on this page", board_page)
+
+                page_html = "<html><body>Round 0 of Test game</body></html>"
+                response = self.client.post(
+                    capture_url,
+                    {
+                        "idea": "Lane stacking hides the second card.\nIt happens once both lanes hold three cards.",
+                        "page": board_url,
+                        "html": page_html,
+                    },
+                )
+                self.assertRedirects(response, f"{board_url}?idea=recorded")
+                recorded_page = self.client.get(
+                    f"{board_url}?idea=recorded"
+                ).content.decode()
+                self.assertIn("Your idea was recorded.", recorded_page)
+                self.assertIn(
+                    '<details class="userIdeas" open>',
+                    recorded_page,
+                    "The recorded state re-opens the dialog on the updated idea list.",
+                )
+
+                ideas_file = working_repo / "roadmap" / "ideas.md"
+                recorded_entry = ideas_file.read_text()
+                self.assertIn(
+                    "## User idea: Lane stacking hides the second card.", recorded_entry
+                )
+                self.assertIn("It happens once both lanes hold three cards.", recorded_entry)
+                self.assertIn(f"- page: {board_url}", recorded_entry)
+                self.assertIn(f"- game: {self.game.id}", recorded_entry)
+                self.assertRegex(
+                    recorded_entry, r"- idea by Human at \d{2} \w+ \d{4} \d{2}:\d{2}"
+                )
+                snapshot_match = re.search(
+                    r"- snapshot: (roadmap/attachments/\S+)", recorded_entry
+                )
+                self.assertIsNotNone(
+                    snapshot_match,
+                    "The idea carries a compact snapshot reference beside its page context.",
+                )
+                self.assertEqual(
+                    (working_repo / snapshot_match.group(1)).read_text(),
+                    page_html,
+                    "The referenced roadmap/attachments/ file holds the copy of the"
+                    " page's html at idea time.",
+                )
+
+                self.assertIn("Your open ideas on this page", recorded_page)
+                self.assertIn(f'action="{edit_url}"', recorded_page)
+                self.assertIn(
+                    '<input type="hidden" name="idea"'
+                    ' value="User idea: Lane stacking hides the second card.">',
+                    recorded_page,
+                )
+                self.assertIn("It happens once both lanes hold three cards.", recorded_page)
+
+                self.client.force_login(
+                    _linked_account(self.bot, "bot.player", "bot.player@gmail.com")
+                )
+                bot_board = self.client.get(board_url).content.decode()
+                self.assertIn(f'action="{capture_url}"', bot_board)
+                self.assertNotIn("Your open ideas on this page", bot_board)
+                self.assertNotIn("Lane stacking hides the second card", bot_board)
+                self.assertEqual(
+                    self.client.post(
+                        edit_url,
+                        {
+                            "idea": "User idea: Lane stacking hides the second card.",
+                            "title": "User idea: overwritten",
+                            "prose": "not by this player",
+                            "page": board_url,
+                        },
+                    ).status_code,
+                    403,
+                    "Another player's dialog neither lists nor edits the idea.",
+                )
+
+                self.client.force_login(human_account)
+                edited = self.client.post(
+                    edit_url,
+                    {
+                        "idea": "User idea: Lane stacking hides the second card.",
+                        "title": "User idea: Lane spacing crowds the second card.",
+                        "prose": "Both three-card lanes overlap.",
+                        "page": board_url,
+                    },
+                )
+                self.assertRedirects(edited, f"{board_url}?idea=recorded")
+                edited_entry = ideas_file.read_text()
+                self.assertIn(
+                    "## User idea: Lane spacing crowds the second card.", edited_entry
+                )
+                self.assertIn("Both three-card lanes overlap.", edited_entry)
+                self.assertNotIn("## User idea: Lane stacking hides the second card.", edited_entry)
+                for kept_context in (
+                    f"- page: {board_url}",
+                    f"- game: {self.game.id}",
+                    f"- snapshot: {snapshot_match.group(1)}",
+                ):
+                    self.assertIn(
+                        kept_context,
+                        edited_entry,
+                        "An edit rewrites the idea's heading and prose and keeps its"
+                        " recorded context.",
+                    )
+
+                self.assertRedirects(
+                    self.client.post(
+                        capture_url,
+                        {"idea": "Deck sorting thought.", "page": reverse("MMM:deckPage")},
+                    ),
+                    f"{reverse('MMM:deckPage')}?idea=recorded",
+                )
+                deck_entry = ideas_file.read_text().partition(
+                    "## User idea: Deck sorting thought."
+                )[2]
+                self.assertIn("- page: /MMM/deck/", deck_entry)
+                self.assertNotIn(
+                    "- game:", deck_entry,
+                    "An idea written on a page without a game carries no game line.",
+                )
+                self.assertNotIn(
+                    "- snapshot:", deck_entry,
+                    "An idea written without a page copy carries no snapshot reference.",
+                )
+
+                for rejected_post in (
+                    {"idea": "   ", "page": board_url},
+                    {"idea": "An idea without a page.", "page": "https://evil.example/MMM/"},
+                    {"idea": "A headingless edit.", "page": "https://evil.example/MMM/"},
+                ):
+                    self.assertEqual(
+                        self.client.post(capture_url, rejected_post).status_code,
+                        400,
+                        f"A malformed idea capture is rejected: {rejected_post}",
+                    )
+                for rejected_edit in (
+                    {"idea": "Unknown idea", "title": "Whatever", "page": board_url},
+                    {"idea": "User idea: Deck sorting thought.", "title": "   ", "page": board_url},
+                ):
+                    self.assertEqual(
+                        self.client.post(edit_url, rejected_edit).status_code,
+                        400,
+                        f"A malformed idea edit is rejected: {rejected_edit}",
+                    )
+                self.assertEqual(
+                    ideas_file.read_text().count("## User idea:"), 2,
+                    "A rejected capture or edit writes nothing.",
+                )
+
+    def test_the_improving_page_shows_every_players_ideas_and_the_admin_edits_them_there(self):
+        capture_url = reverse("MMM:captureUserIdea")
+        edit_url = reverse("MMM:saveUserIdea")
+        board_url = reverse("MMM:viewBoard", args=[self.game.id, self.human.id])
+        dashboard_url = reverse("MMM:dashboard")
+        admin = _verified_account("paintedpillars", ADMIN_ACCOUNT_EMAIL)
+
+        with tempfile.TemporaryDirectory() as scratch:
+            working_repo = Path(scratch) / "working-repo"
+            working_repo.mkdir()
+            with override_settings(WORKING_REPO=working_repo, DASHBOARD_ENABLED=True):
+                self.client.force_login(
+                    _linked_account(self.human, "human.player", "human.player@gmail.com")
+                )
+                self.client.post(
+                    capture_url,
+                    {
+                        "idea": "Lane stacking hides the second card.",
+                        "page": board_url,
+                        "html": "<html><body>Round 0 of Test game</body></html>",
+                    },
+                )
+
+                self.client.force_login(admin)
+                improving_view = _DashboardIdeas()
+                improving_view.feed(self.client.get(dashboard_url).content.decode())
+                self.assertEqual(len(improving_view.ideas), 1)
+                admin_side_idea = improving_view.ideas[0]
+                self.assertEqual(admin_side_idea["title"], "User idea: Lane stacking hides the second card.")
+                for carried_context in (
+                    f"- page: {board_url}",
+                    f"- game: {self.game.id}",
+                    "roadmap/attachments/",
+                    "- idea by Human at",
+                ):
+                    self.assertIn(
+                        carried_context,
+                        admin_side_idea["body"],
+                        "The improving page shows the player's idea with its recorded context.",
+                    )
+                improving_page = self.client.get(dashboard_url).content.decode()
+                self.assertIn(f'action="{edit_url}"', improving_page)
+                self.assertIn(
+                    '<input type="hidden" name="page" value="/MMM/dashboard/#memory">',
+                    improving_page,
+                )
+
+                admin_edit = self.client.post(
+                    edit_url,
+                    {
+                        "idea": "User idea: Lane stacking hides the second card.",
+                        "title": "User idea: Lane spacing crowds the second card.",
+                        "prose": "Both three-card lanes overlap.",
+                        "page": f"{dashboard_url}#memory",
+                    },
+                )
+                self.assertEqual(
+                    admin_edit["Location"],
+                    f"{dashboard_url}?idea=recorded#memory",
+                    "An improving-page edit lands back on the memory section that lists it.",
+                )
+                edited_file = working_repo / "roadmap" / "ideas.md"
+                edited_entry = edited_file.read_text()
+                self.assertIn(
+                    "## User idea: Lane spacing crowds the second card.", edited_entry
+                )
+                self.assertIn("Both three-card lanes overlap.", edited_entry)
+                for kept_context in (f"- page: {board_url}", f"- game: {self.game.id}"):
+                    self.assertIn(
+                        kept_context, edited_entry,
+                        "The admin's edit keeps the recorded context beside the new prose.",
+                    )
+                edited_view = _DashboardIdeas()
+                edited_view.feed(self.client.get(dashboard_url).content.decode())
+                self.assertEqual(
+                    edited_view.ideas[0]["title"],
+                    "User idea: Lane spacing crowds the second card.",
+                )

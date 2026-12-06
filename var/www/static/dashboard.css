@@ -904,6 +904,36 @@ button.dashboardBreadcrumbBlocked {
     margin-bottom: 0.6rem;
 }
 
+.dashboardIdeaEditForm {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    margin-top: 0.4rem;
+}
+
+.dashboardIdeaEditForm input[type="text"] {
+    padding: 0.35rem 0.5rem;
+    border: 1px solid var(--dashboard-border);
+    border-radius: 6px;
+    font: inherit;
+    font-size: 0.85rem;
+}
+
+.dashboardIdeaEditForm textarea {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+    field-sizing: content;
+    min-height: 5rem;
+    max-height: 20rem;
+    margin: 0;
+    padding: 0.5rem;
+    border: 1px solid var(--dashboard-border);
+    border-radius: 6px;
+    font-size: 0.85rem;
+    font-family: ui-monospace, monospace;
+}
+
 .dashboardPromptSend {
     display: flex;
     flex-wrap: wrap;
@@ -943,6 +973,7 @@ button.dashboardBreadcrumbBlocked {
 
 .dashboardSteeringForm button,
 .dashboardIdeaForm button,
+.dashboardIdeaEditForm button,
 .dashboardCandidateEditForm button,
 .dashboardCandidateActions button,
 .dashboardFileForm button,
@@ -959,6 +990,7 @@ button.dashboardBreadcrumbBlocked {
 
 .dashboardSteeringForm button:hover,
 .dashboardIdeaForm button:hover,
+.dashboardIdeaEditForm button:hover,
 .dashboardCandidateEditForm button:hover,
 .dashboardCandidateActions button:hover,
 .dashboardFileForm button:hover,

@@ -108,6 +108,7 @@ def dashboard(request):
         "promptError": prompt_error,
         "saveSteeringUrl": reverse("MMM:saveSteering"),
         "captureIdeaUrl": reverse("MMM:captureIdea"),
+        "saveIdeaUrl": reverse("MMM:saveUserIdea"),
         "saveCandidateTextUrl": reverse("MMM:saveCandidateText"),
         "acceptCandidateUrl": reverse("MMM:acceptCandidate"),
         "denyCandidateUrl": reverse("MMM:denyCandidate"),

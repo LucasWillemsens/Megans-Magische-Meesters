@@ -18,6 +18,7 @@ from django.urls import path
 
 from . import api_views
 from . import dashboard_views
+from . import idea_views
 from . import report_views
 from . import views
 
@@ -76,6 +77,9 @@ urlpatterns = [
     ),
 
     path("report/", report_views.submitUserReport, name="submitUserReport"),
+
+    path("idea/", idea_views.captureUserIdea, name="captureUserIdea"),
+    path("idea/edit/", idea_views.saveUserIdea, name="saveUserIdea"),
 
     path("player/<int:player_id>/", views.viewPlayer, name="viewPlayer"),
 
