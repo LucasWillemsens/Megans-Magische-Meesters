@@ -1984,38 +1984,38 @@ audioPlays.length = 0;
 hoverListener(null);
 assert('the hover going quiet plays nothing', audioPlays.length === 0);
 
-const fireScreenEvent = (eventName, event) =>
-    (homePage.playerScreen.eventHandlers[eventName] ?? []).forEach((handler) => handler(event));
+const fireBodyEvent = (eventName, event) =>
+    (homePage.body.eventHandlers[eventName] ?? []).forEach((handler) => handler(event));
 
 audioPlays.length = 0;
-fireScreenEvent('mouseover', { target: homePage.endTurnButton, relatedTarget: null });
+fireBodyEvent('mouseover', { target: homePage.endTurnButton, relatedTarget: null });
 assert('hovering a board button plays one of the button hover sounds',
     audioPlays.length === 1 && audioPlays[0].src.startsWith('/static/sounds/Knoppen/KnopjeDicht'));
 
 audioPlays.length = 0;
-fireScreenEvent('mouseover', { target: homePage.endTurnButton, relatedTarget: homePage.endTurnButton });
+fireBodyEvent('mouseover', { target: homePage.endTurnButton, relatedTarget: homePage.endTurnButton });
 assert('moving within the same button does not replay its hover sound', audioPlays.length === 0);
 
 audioPlays.length = 0;
-fireScreenEvent('click', { target: homePage.endTurnButton });
+fireBodyEvent('click', { target: homePage.endTurnButton });
 assert('clicking a board button plays one of the switch click sounds',
     audioPlays.length === 1 &&
     (audioPlays[0].src === '/static/sounds/Knoppen/Schakelaar1.mp3' ||
         audioPlays[0].src === '/static/sounds/Knoppen/SchakelaarDicht1.mp3'));
 
 audioPlays.length = 0;
-fireScreenEvent('click', { target: restingCard(homePage.handFan) });
+fireBodyEvent('click', { target: restingCard(homePage.handFan) });
 assert('clicking an own card plays one of the card pick sounds',
     audioPlays.length === 1 && audioPlays[0].src.startsWith('/static/sounds/Cards/PickCard'));
 
 audioPlays.length = 0;
 const blockedCard = restingCard(homePage.handFan);
 blockedCard.classList.add('blocked');
-fireScreenEvent('click', { target: blockedCard });
+fireBodyEvent('click', { target: blockedCard });
 assert('clicking a blocked card stays silent', audioPlays.length === 0);
 
 audioPlays.length = 0;
-fireScreenEvent('click', { target: restingCard(homePage.enemyHand) });
+fireBodyEvent('click', { target: restingCard(homePage.enemyHand) });
 assert('clicking an enemy card stays silent', audioPlays.length === 0);
 
 audioPlays.length = 0;
@@ -12857,6 +12857,142 @@ class BoardCardPresentationTests(BattleBoardFixture):
 
         response = self.client.get(reverse("MMM:toggleSounds"))
         self.assertEqual(response.status_code, 302)
+
+    def test_button_sounds_reach_every_page_button(self):
+        """The button sounds follow every button of the game, not just
+        the board's.
+
+        User story: on the boardless pages — the title page's PLAY
+        button, the settings page's toggles, the deck page's team
+        buttons — hovering a button sounds the little knob and
+        clicking it sounds the switch, while a disabled button, a
+        button inside a blocked container, a link styled as a button,
+        and a card listed off the board all stay silent. The one
+        sounds gate still decides all of it: while sounds are off no
+        page ships the sound script at all, and the battle music keeps
+        shipping only on the board."""
+        sounds_js = _read_static_asset('gameSounds.js')
+        title_url = reverse("MMM:titlePage")
+        settings_url = reverse("MMM:demoSettings")
+        deck_url = reverse("MMM:deckPage")
+
+        title_page = self.client.get(title_url)
+        self.assertContains(title_page, "/static/gameSounds.js")
+        self.assertNotContains(title_page, "/static/battleMusic.js")
+        settings_page = self.client.get(settings_url)
+        self.assertContains(settings_page, "/static/gameSounds.js")
+        self.assertNotContains(settings_page, "/static/battleMusic.js")
+        self.assertContains(self.client.get(deck_url), "/static/gameSounds.js")
+
+        self.client.post(reverse("MMM:toggleSounds"), {"enable": "false"})
+        for page_url in (title_url, settings_url, deck_url):
+            self.assertNotContains(self.client.get(page_url), "/static/gameSounds.js")
+
+        self.client.post(reverse("MMM:toggleSounds"), {"enable": "true"})
+        self.assertContains(self.client.get(title_url), "/static/gameSounds.js")
+
+        harness = FAKE_ELEMENT_NAVIGATION_CORE + r"""
+const audioPlays = [];
+
+class FakeAudio {
+    constructor(src) { this.src = src; FakeAudio.instances.push(this); }
+    addEventListener() {}
+    play() {
+        audioPlays.push({src: this.src, playbackRate: this.playbackRate, volume: this.volume});
+        return Promise.resolve();
+    }
+}
+FakeAudio.instances = [];
+global.Audio = FakeAudio;
+
+const body = new FakeElement('body');
+const settingsPanel = new FakeElement('div', 'demoSettingsPanel');
+body.appendChild(settingsPanel);
+const toggleForm = new FakeElement('form', 'demoNameForm');
+settingsPanel.appendChild(toggleForm);
+const toggleButton = new FakeElement('button');
+toggleButton.appendChild(new FakeElement('span'));
+toggleForm.appendChild(toggleButton);
+const disabledForm = new FakeElement('form', 'demoNameForm');
+settingsPanel.appendChild(disabledForm);
+const disabledButton = new FakeElement('button', 'end-turn');
+disabledButton.disabled = true;
+disabledButton.title = 'End turn is unavailable while your moves animate';
+disabledForm.appendChild(disabledButton);
+const blockedForm = new FakeElement('form', 'cardActionForm');
+settingsPanel.appendChild(blockedForm);
+const blockedDeck = new FakeElement('ul', 'deck blocked');
+blockedForm.appendChild(blockedDeck);
+const blockedButton = new FakeElement('button', 'card back draw blocked');
+blockedDeck.appendChild(blockedButton);
+const linkButton = new FakeElement('a', 'createButton');
+linkButton.setAttribute('href', '/MMM/deck/');
+settingsPanel.appendChild(linkButton);
+const deckList = new FakeElement('ul', 'basic-mat');
+settingsPanel.appendChild(deckList);
+const listedCard = new FakeElement('li', 'cardContainer');
+listedCard.appendChild(new FakeElement('a', 'card smallCard'));
+deckList.appendChild(listedCard);
+
+const documentListeners = {};
+global.window = { addEventListener() {} };
+global.document = {
+    querySelector(selector) { return body.querySelector(selector); },
+    addEventListener(name, handler) { (documentListeners[name] ??= []).push(handler); },
+    readyState: 'complete',
+    body,
+};
+
+eval(__SOUNDS_JS__);
+(documentListeners['DOMContentLoaded'] ?? []).forEach((handler) => handler());
+
+const fireBodyEvent = (eventName, event) =>
+    (body.eventHandlers[eventName] ?? []).forEach((handler) => handler(event));
+
+const assert = (label, condition) => {
+    if (!condition) throw new Error('FAILED: ' + label);
+    console.log('ok: ' + label);
+};
+
+audioPlays.length = 0;
+fireBodyEvent('mouseover', { target: toggleButton.children[0], relatedTarget: null });
+assert('hovering a settings button from its inner label plays one of the button hover sounds',
+    audioPlays.length === 1 && audioPlays[0].src.startsWith('/static/sounds/Knoppen/KnopjeDicht'));
+
+audioPlays.length = 0;
+fireBodyEvent('click', { target: toggleButton });
+assert('clicking a settings button plays one of the switch click sounds',
+    audioPlays.length === 1 &&
+    (audioPlays[0].src === '/static/sounds/Knoppen/Schakelaar1.mp3' ||
+        audioPlays[0].src === '/static/sounds/Knoppen/SchakelaarDicht1.mp3'));
+
+audioPlays.length = 0;
+fireBodyEvent('mouseover', { target: disabledButton, relatedTarget: null });
+fireBodyEvent('click', { target: disabledButton });
+assert('a disabled button stays silent on hover and click', audioPlays.length === 0);
+
+audioPlays.length = 0;
+fireBodyEvent('mouseover', { target: blockedButton, relatedTarget: null });
+fireBodyEvent('click', { target: blockedButton });
+assert('a button inside a blocked container stays silent on hover and click', audioPlays.length === 0);
+
+audioPlays.length = 0;
+fireBodyEvent('mouseover', { target: linkButton, relatedTarget: null });
+fireBodyEvent('click', { target: linkButton });
+assert('a link styled as a button stays silent', audioPlays.length === 0);
+
+audioPlays.length = 0;
+fireBodyEvent('click', { target: listedCard });
+assert('a card listed off the board stays silent — card sounds keep belonging to the board',
+    audioPlays.length === 0);
+
+console.log('page-wide button sounds ok');
+""".replace('__SOUNDS_JS__', repr(sounds_js))
+
+        self.assertIn(
+            'page-wide button sounds ok',
+            _run_node_harness(harness, 'page-wide button sounds rehearsal'),
+        )
 
     def test_battle_music_keeps_its_place_through_the_turn_cycle(self):
         """The battle music never restarts from the top across a battle's

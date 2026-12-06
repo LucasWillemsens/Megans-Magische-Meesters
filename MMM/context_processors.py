@@ -2,11 +2,18 @@ from django.urls import reverse
 
 from . import account_access, dashboard_data
 from .models import SiteSetting
+from .views import SOUNDS_ENABLED_SESSION_KEY
 
 
 def band_navigation(request):
     return {
         "isAdminAccount": account_access.is_admin_account(getattr(request, "user", None)),
+    }
+
+
+def sound_controls(request):
+    return {
+        "soundsEnabled": bool(request.session.get(SOUNDS_ENABLED_SESSION_KEY, True)),
     }
 
 

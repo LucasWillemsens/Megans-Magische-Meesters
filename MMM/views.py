@@ -142,10 +142,6 @@ def shortcut_hold_ms(request):
     return request.session.get(SHORTCUT_HOLD_SESSION_KEY, SHORTCUT_HOLD_DEFAULT_MS)
 
 
-def sounds_enabled(request):
-    return bool(request.session.get(SOUNDS_ENABLED_SESSION_KEY, True))
-
-
 def demoSettings(request):
     context = {
         "player": current_demo_player(request),
@@ -155,7 +151,6 @@ def demoSettings(request):
         "saveHoldUrl": reverse("MMM:setShortcutHold"),
         "specialsAutochoose": specials_autochoose(request),
         "toggleSpecialsUrl": reverse("MMM:toggleSpecialsAutochoose"),
-        "soundsEnabled": sounds_enabled(request),
         "toggleSoundsUrl": reverse("MMM:toggleSounds"),
         "toggleUserReportsUrl": reverse("MMM:toggleUserReports"),
     }
@@ -571,7 +566,6 @@ def viewBoard(request, game_id, player_id, error_message="", clear_cookies=False
         "timelineSteps": timeline_steps or [],
         "cardZoomEnabled": card_zoom_enabled(request),
         "shortcutHoldMs": shortcut_hold_ms(request),
-        "soundsEnabled": sounds_enabled(request),
     }
     response = _render(request, "MMM/battle/viewBoard.jinja2", context, clear_cookies=clear_cookies)
 

@@ -96,18 +96,16 @@ class GameSounds {
     }
 }
 
-class BoardSoundTriggers {
+class GameSoundTriggers {
     constructor(sounds) {
         this.sounds = sounds;
     }
 
     start() {
-        const playerScreen = document.querySelector('.playerScreen');
-        if (!playerScreen) return false;
+        document.body.addEventListener('mouseover', (event) => this.playButtonHoverSound(event));
+        document.body.addEventListener('click', (event) => this.playClickSound(event));
+        if (!document.querySelector('.playerScreen')) return;
         window.cardHoverManager?.addHoverListener((hovered) => this.playCardHoverSound(hovered));
-        playerScreen.addEventListener('mouseover', (event) => this.playButtonHoverSound(event));
-        playerScreen.addEventListener('click', (event) => this.playClickSound(event));
-        return true;
     }
 
     playCardHoverSound(hovered) {
@@ -136,7 +134,8 @@ class BoardSoundTriggers {
             return;
         }
         const card = target.closest('.cardContainer');
-        if (!card || card.classList.contains('loading') || card.classList.contains('duplicate')) return;
+        if (!card || !card.closest('.playerScreen')) return;
+        if (card.classList.contains('loading') || card.classList.contains('duplicate')) return;
         if (card.closest('.blocked, .enemyBoard, .keyboard-preview, .cardZoomStage')) return;
         this.sounds.play('card-click');
     }
@@ -145,5 +144,5 @@ class BoardSoundTriggers {
 window.gameSounds = new GameSounds();
 
 document.addEventListener('DOMContentLoaded', () => {
-    new BoardSoundTriggers(window.gameSounds).start();
+    new GameSoundTriggers(window.gameSounds).start();
 });

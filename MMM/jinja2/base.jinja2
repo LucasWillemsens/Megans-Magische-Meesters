@@ -36,5 +36,8 @@
     </aside>
     {% endif %}
     {% block back_button %}<a class="backlink" href="{{ returnURL|default(url('MMM:titlePage')) }}">back</a>{% endblock %}
+    {% if soundsEnabled %}
+    <script type="module" src="{{ static('gameSounds.js') }}"></script>
+    {% endif %}
 </body>
 </html>
