@@ -1,0 +1,9 @@
+Make the battle board's turn state single-source and split the monolithic board script along its seams. Explicitly behavior-preserving — no product changes: every player-visible behavior stays exactly as it is today.
+
+Objective + end-to-end intent: after this goal, the backtick debug overlay's numbers always agree with what the server enforces (mid-turn included), the persisted hand-card focus slot lives in exactly one DOM location and survives the end-turn round trip, the client no longer re-implements the server's turn-allowance arithmetic, and the board's keyboard/drag/flip surface behaves identically while living in focused modules with a data-driven key router.
+
+## Context — fault history (why this goal exists)
+
+- viewBoard.jinja2 stores the turn state three times over: the persisted focus slot renders both as a data attribute on the hidden turn-limits block and as a hidden input on the end-turn form — only the input is ever written after a selection, so the attribute copy goes stale on every selection; the hidden block also ships remaining-allowance attributes no JavaScript ever reads (they appear only in a mutation-observer watch list, and the tests pin them as if they were a live contract); and the backtick overlay displays per-turn counters the JavaScript never updates, so its numbers are only true at render time.
+- The turn-allowance arithmetic is duplicated: the server computes the remaining draw/play/flip budgets in one place (the same values the enforcement in the card-draw/card-play rules uses), and the client re-derives the same formula from raw stat and count attributes to track staged plays and flips. AGENTS.md warns these must stay in sync — this goal removes the duplication instead of maintaining it.
+

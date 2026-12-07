@@ -1,7 +1,6 @@
 The roadmap's areas in the order the plan works them — the mindmap's
 top level, which its root-node drag reorders.
 
-- [ ] battle-page-polish
 - [ ] refactor-parallel-project
 - [ ] mobile-board-experience
 - [ ] agent-loops
