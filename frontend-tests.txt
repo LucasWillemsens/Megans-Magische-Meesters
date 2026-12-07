@@ -1,8 +1,8 @@
 frontend-tests.txt — working notes on frontend (board HTML/JS/CSS) testing in this repo
-Last updated: 2026-12-07 (turn-state carrier: #turnLimits moved onto the .deckHand
-counter paragraph; the hidden duplicate block is deleted). Update this file when you
-add or change a frontend testing method; it exists so the next agent iterates on
-working patterns instead of rediscovering them.
+Last updated: 2026-12-07 (card-drag module split: the board script now ships as five
+type=module files sharing through window globals; harnesses boot all five in load
+order). Update this file when you add or change a frontend testing method; it exists
+so the next agent iterates on working patterns instead of rediscovering them.
 
 There is NO real browser in this repo. "Frontend tests" are two layers, all in
 MMM/tests.py (no separate frontend runner, per AGENTS.md):
@@ -108,9 +108,12 @@ or test_enemy_deck_play_flight_clone_keeps_the_landed_card_face):
      (capture timers), location: {pathname}}, global.requestAnimationFrame
      (capture rafCallbacks), global.sessionStorage (Map), global.CSS,
      global.MutationObserver, global.Element as needed.
-  3. Embed the real JS: harness.replace('__LOADING_JS__', repr(loading_js))
-     — Python repr() yields a valid JS string literal — then
-     eval(dragCode); eval(loadingCode);
+  3. Embed the real JS: the five board module placeholders
+     (__SHORTCUT_HOLD_JS__ / __REGION_NAVIGATOR_JS__ / __KEYBOARD_SELECTION_JS__
+     / __HOLOGRAM_ARROWS_JS__ / __DRAG_JS__) go into one sources array eval'd
+     in order (copy the boardModuleSources boot block from any drag harness);
+     other scripts embed as harness.replace('__LOADING_JS__', repr(loading_js))
+     — Python repr() yields a valid JS string literal.
   4. Fire (documentListeners['DOMContentLoaded'] || []).forEach(h => h()) to
      boot the modules; grab systems from window.cardDragDrop /
      window.loadingAnimations.
@@ -162,9 +165,17 @@ Board hooks reference (stable ids/classes/data attributes to drive or assert)
   staged play cookies — name = GameCard id (digits only), value = URL-encoded
                     JSON {laneValue, sourceLane, sourceOrdinal, flipFaceUp}
   window globals    cardDragDrop, loadingAnimations, laneCardStacking,
-                    boardViewportFit (modules init on DOMContentLoaded)
-  board scripts     type=module: cardDragDrop.js, loadingAnimations.js,
-                    laneStacking.js, hoverCooldown.js, cardZoom.js
+                    boardViewportFit (instances, init on DOMContentLoaded);
+                    ShortcutHoldAction, RegionNavigator,
+                    KeyboardSelectionControl, HologramArrows (classes the
+                    cardDragDrop modules publish at module evaluation —
+                    cardDragDrop.js constructs its control/holds through them)
+  board scripts     type=module, in load order: shortcutHold.js,
+                    regionNavigator.js, keyboardSelection.js,
+                    hologramArrows.js, cardDragDrop.js (the drag/drop core,
+                    keeps the DOMContentLoaded boot and window.cardDragDrop),
+                    then loadingAnimations.js, laneStacking.js,
+                    hoverCooldown.js, cardZoom.js, boardScroll.js
                     (+ cardDragDrop.css, cardZoom.css; base: style.css, cards.css)
   keyboard during enemy phase / timeline: E/Enter/Escape skip, W/Space pause
                     (AnimationControls in loadingAnimations.js)

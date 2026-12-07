@@ -4441,14 +4441,6 @@ console.log('board action sounds ok');
         plays the card drop sound once, while dropping back on the hand
         follows the hand card selection and stays silent.
         """
-        import os
-        import subprocess
-        import tempfile
-
-        static_dir = os.path.join(os.path.dirname(__file__), '..', 'var', 'www', 'static')
-        with open(os.path.join(static_dir, 'cardDragDrop.js')) as js_file:
-            drag_js = js_file.read()
-
         harness = FAKE_ELEMENT_NAVIGATION_CORE + r"""
 const documentListeners = {};
 const windowListeners = {};
@@ -4598,8 +4590,14 @@ global.MutationObserver = function (handler) {
     this.disconnect = () => {};
 };
 
-const dragCode = __DRAG_JS__;
-eval(dragCode);
+const boardModuleSources = [
+    __SHORTCUT_HOLD_JS__,
+    __REGION_NAVIGATOR_JS__,
+    __KEYBOARD_SELECTION_JS__,
+    __HOLOGRAM_ARROWS_JS__,
+    __DRAG_JS__,
+];
+for (const boardModuleSource of boardModuleSources) eval(boardModuleSource);
 (documentListeners['DOMContentLoaded'] || []).forEach((entry) => entry());
 const system = global.window.cardDragDrop;
 if (!system) throw new Error('cardDragDrop not instantiated');
@@ -4787,38 +4785,10 @@ assert('hiding the page mid-drag clears the gesture completely',
     cookieWrites.length === 1);
 
 console.log('touch drag staging ok');
-""".replace('__DRAG_JS__', repr(drag_js))
+"""
 
-        try:
-            node_binary = subprocess.run(
-                ['node', '--version'],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-        except FileNotFoundError:
-            self.skipTest('node binary unavailable; skipping touch drag staging DOM test')
-        if node_binary.returncode != 0:
-            self.skipTest('node binary unavailable; skipping touch drag staging DOM test')
-
-        with tempfile.NamedTemporaryFile('w', suffix='.js', delete=False) as handle:
-            handle.write(harness)
-            temp_path = handle.name
-        try:
-            completed = subprocess.run(
-                ['node', temp_path],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-        finally:
-            os.unlink(temp_path)
-        if completed.returncode != 0:
-            self.fail(
-                'touch drag staging harness failed:\n'
-                f'stdout={completed.stdout}\nstderr={completed.stderr}'
-            )
-        self.assertIn('touch drag staging ok', completed.stdout)
+        self.assertIn('touch drag staging ok', _run_node_harness(
+            _embed_board_drag_modules(harness), 'touch drag staging rehearsal'))
 
     def test_click_staged_hand_play_is_immediate_ghost_below_remaining_hand_via_dom(self):
         """Staging a hand play ghosts the card before any POST or reload.
@@ -4830,8 +4800,6 @@ console.log('touch drag staging ok');
         hover, arrow and focus states are active on it.
         """
         static_dir = os.path.join(os.path.dirname(__file__), '..', 'var', 'www', 'static')
-        with open(os.path.join(static_dir, 'cardDragDrop.js')) as js_file:
-            drag_js = js_file.read()
         with open(os.path.join(static_dir, 'cardDragDrop.css')) as css_file:
             drag_css = css_file.read()
         with open(os.path.join(static_dir, 'cards.css')) as css_file:
@@ -4982,8 +4950,14 @@ global.MutationObserver = function (handler) {
     this.disconnect = () => {};
 };
 
-const dragCode = __DRAG_JS__;
-eval(dragCode);
+const boardModuleSources = [
+    __SHORTCUT_HOLD_JS__,
+    __REGION_NAVIGATOR_JS__,
+    __KEYBOARD_SELECTION_JS__,
+    __HOLOGRAM_ARROWS_JS__,
+    __DRAG_JS__,
+];
+for (const boardModuleSource of boardModuleSources) eval(boardModuleSource);
 (documentListeners['DOMContentLoaded'] || []).forEach((entry) => entry());
 const system = global.window.cardDragDrop;
 if (!system) throw new Error('cardDragDrop not instantiated');
@@ -5079,11 +5053,12 @@ assert('the staged ghost renders below every unplayed hand card',
     Number(effectiveProperty(handB, {}, 'z-index')));
 
 console.log('staged hand ghost timing ok');
-""".replace('__DRAG_JS__', repr(drag_js)).replace('__CARDS_CSS__', repr(cards_css)).replace('__DRAG_CSS__', repr(drag_css))
+""".replace('__CARDS_CSS__', repr(cards_css)).replace('__DRAG_CSS__', repr(drag_css))
 
         self.assertIn(
             'staged hand ghost timing ok',
-            _run_node_harness(harness, 'staged hand ghost timing DOM test'),
+            _run_node_harness(
+                _embed_board_drag_modules(harness), 'staged hand ghost timing DOM test'),
         )
 
     def test_focused_board_card_paints_above_every_region_via_dom(self):
@@ -5329,14 +5304,6 @@ console.log('focused board card stacking ok');
         self.assertContains(response, 'autofocus')
 
     def test_enter_and_space_on_focused_end_turn_button_start_the_loading_hold_via_dom(self):
-        import os
-        import subprocess
-        import tempfile
-
-        static_dir = os.path.join(os.path.dirname(__file__), '..', 'var', 'www', 'static')
-        with open(os.path.join(static_dir, 'cardDragDrop.js')) as js_file:
-            drag_js = js_file.read()
-
         harness = r"""
 const matchPart = (el, part) => {
     if (!el || !el.tagName) return false;
@@ -5680,8 +5647,14 @@ global.MutationObserver = function (handler) {
 const endTurnSubmits = { count: 0 };
 endTurnButton.click = () => { endTurnSubmits.count += 1; };
 
-const dragCode = __DRAG_JS__;
-eval(dragCode);
+const boardModuleSources = [
+    __SHORTCUT_HOLD_JS__,
+    __REGION_NAVIGATOR_JS__,
+    __KEYBOARD_SELECTION_JS__,
+    __HOLOGRAM_ARROWS_JS__,
+    __DRAG_JS__,
+];
+for (const boardModuleSource of boardModuleSources) eval(boardModuleSource);
 
 (documentListeners['DOMContentLoaded'] || []).forEach((entry) => entry());
 const system = global.window.cardDragDrop;
@@ -5785,47 +5758,15 @@ assert('during running enemy animations Enter on the end turn button stays nativ
     !pressKey('Enter') && !holdLoading() && submits() === 3);
 
 console.log('focused end turn keyboard loading ok');
-""".replace('__DRAG_JS__', repr(drag_js))
+"""
 
-        try:
-            node_binary = subprocess.run(
-                ['node', '--version'],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-        except FileNotFoundError:
-            self.skipTest('node binary unavailable; skipping focused end turn loading DOM test')
-        if node_binary.returncode != 0:
-            self.skipTest('node binary unavailable; skipping focused end turn loading DOM test')
-
-        with tempfile.NamedTemporaryFile('w', suffix='.js', delete=False) as handle:
-            handle.write(harness)
-            temp_path = handle.name
-        try:
-            completed = subprocess.run(
-                ['node', temp_path],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-        finally:
-            os.unlink(temp_path)
-        if completed.returncode != 0:
-            self.fail(
-                'focused end turn loading harness failed:\n'
-                f'stdout={completed.stdout}\nstderr={completed.stderr}'
-            )
-        self.assertIn('focused end turn keyboard loading ok', completed.stdout)
+        self.assertIn('focused end turn keyboard loading ok', _run_node_harness(
+            _embed_board_drag_modules(harness), 'focused end turn loading rehearsal'))
 
     def test_space_draw_stages_and_restores_draw_button_focus_via_dom(self):
         import os
-        import subprocess
-        import tempfile
 
         static_dir = os.path.join(os.path.dirname(__file__), '..', 'var', 'www', 'static')
-        with open(os.path.join(static_dir, 'cardDragDrop.js')) as js_file:
-            drag_js = js_file.read()
         with open(os.path.join(static_dir, 'loadingAnimations.js')) as js_file:
             loading_js = js_file.read()
 
@@ -5943,9 +5884,15 @@ global.requestAnimationFrame = (callback) => {
 
 const drawFocusStored = () => (sessionStorage.getItem(drawFocusKey) ?? null);
 
-const dragCode = __DRAG_JS__;
+const boardModuleSources = [
+    __SHORTCUT_HOLD_JS__,
+    __REGION_NAVIGATOR_JS__,
+    __KEYBOARD_SELECTION_JS__,
+    __HOLOGRAM_ARROWS_JS__,
+    __DRAG_JS__,
+];
+for (const boardModuleSource of boardModuleSources) eval(boardModuleSource);
 const loadingCode = __LOADING_JS__;
-eval(dragCode);
 eval(loadingCode);
 (documentListeners['DOMContentLoaded'] || []).forEach((entry) => entry());
 const system = global.window.cardDragDrop;
@@ -6098,38 +6045,10 @@ assert('a mouse draw (no keydown) leaves the end turn autofocus in place',
     !focusIs(mouseDrawButton) && !focusIs(endTurnButton));
 
 console.log('space draw focus round trip ok');
-""".replace('__DRAG_JS__', repr(drag_js)).replace('__LOADING_JS__', repr(loading_js))
+""".replace('__LOADING_JS__', repr(loading_js))
 
-        try:
-            node_binary = subprocess.run(
-                ['node', '--version'],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-        except FileNotFoundError:
-            self.skipTest('node binary unavailable; skipping space draw focus DOM test')
-        if node_binary.returncode != 0:
-            self.skipTest('node binary unavailable; skipping space draw focus DOM test')
-
-        with tempfile.NamedTemporaryFile('w', suffix='.js', delete=False) as handle:
-            handle.write(harness)
-            temp_path = handle.name
-        try:
-            completed = subprocess.run(
-                ['node', temp_path],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-        finally:
-            os.unlink(temp_path)
-        if completed.returncode != 0:
-            self.fail(
-                'space draw focus harness failed:\n'
-                f'stdout={completed.stdout}\nstderr={completed.stderr}'
-            )
-        self.assertIn('space draw focus round trip ok', completed.stdout)
+        self.assertIn('space draw focus round trip ok', _run_node_harness(
+            _embed_board_drag_modules(harness), 'space draw focus rehearsal'))
 
     def test_draw_hold_keeps_existing_draw_form_hook(self):
         self.client.post(reverse("MMM:confirmChallenge", args=[self.game.id, self.human.id]))
@@ -6451,14 +6370,6 @@ console.log('enemy deck play flight face ok');
                     self.assertIn('tabindex="0"', li_tag)
 
     def test_focus_arrow_targets_own_flipped_clone_in_mixed_hologram_lane_via_dom(self):
-        import os
-        import subprocess
-        import tempfile
-
-        static_dir = os.path.join(os.path.dirname(__file__), '..', 'var', 'www', 'static')
-        with open(os.path.join(static_dir, 'cardDragDrop.js')) as js_file:
-            drag_js = js_file.read()
-
         harness = FAKE_ELEMENT_DATASET_CORE + r'''
 const documentListeners = {};
 const body = new FakeElement('body');
@@ -6570,8 +6481,14 @@ deckHand.appendChild(handScroll);
 const handList = new FakeElement('ul', 'hand');
 handScroll.appendChild(handList);
 
-const dragCode = __DRAG_JS__;
-eval(dragCode);
+const boardModuleSources = [
+    __SHORTCUT_HOLD_JS__,
+    __REGION_NAVIGATOR_JS__,
+    __KEYBOARD_SELECTION_JS__,
+    __HOLOGRAM_ARROWS_JS__,
+    __DRAG_JS__,
+];
+for (const boardModuleSource of boardModuleSources) eval(boardModuleSource);
 (documentListeners['DOMContentLoaded'] || []).forEach((entry) => entry());
 const system = global.window.cardDragDrop;
 if (!system) throw new Error('cardDragDrop not instantiated');
@@ -6606,20 +6523,20 @@ const secondFlipClone = secondFlipHologram.querySelector('.cardContainer');
 assert('the lane row now holds three ghosts', hologramRow.children.length === 3);
 
 assert('focus resolves the first flipped card to its own clone',
-    system._focusArrowTarget(flipCardFirst) === firstFlipClone);
+    system.control._focusArrowTarget(flipCardFirst) === firstFlipClone);
 assert('focus never lands on the earlier staged play ghost of the same lane',
-    system._focusArrowTarget(flipCardFirst) !== stagedPlayClone);
+    system.control._focusArrowTarget(flipCardFirst) !== stagedPlayClone);
 assert('focus never lands on the other flipped clone',
-    system._focusArrowTarget(flipCardFirst) !== secondFlipClone);
+    system.control._focusArrowTarget(flipCardFirst) !== secondFlipClone);
 assert('focus resolves the second flipped card to its own clone',
-    system._focusArrowTarget(flipCardSecond) === secondFlipClone);
+    system.control._focusArrowTarget(flipCardSecond) === secondFlipClone);
 assert('an unflipped face-down card draws no focus arrow target',
-    system._focusArrowTarget(flipCardUnflipped) === null);
+    system.control._focusArrowTarget(flipCardUnflipped) === null);
 assert('hand ghosts still pair with their staged play ghost',
-    system._focusArrowTarget(handGhost) === stagedPlayClone);
+    system.control._focusArrowTarget(handGhost) === stagedPlayClone);
 
 const arrowCalls = [];
-system._createCurvedArrow = (source, target) => {
+window.HologramArrows.createCurvedArrow = (source, target) => {
     arrowCalls.push({ source, target });
     return new FakeElement('svg');
 };
@@ -6649,48 +6566,12 @@ assert('unflipped field focus leaves no arrow',
     system._keyboardSelectionControl._focusArrow === null && arrowCalls.length === 2);
 
 console.log('flipped-clone focus arrow ok');
-'''.replace('__DRAG_JS__', repr(drag_js))
+'''
 
-        try:
-            node_binary = subprocess.run(
-                ['node', '--version'],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-        except FileNotFoundError:
-            self.skipTest('node binary unavailable; skipping flipped-clone focus arrow test')
-        if node_binary.returncode != 0:
-            self.skipTest('node binary unavailable; skipping flipped-clone focus arrow test')
-
-        with tempfile.NamedTemporaryFile('w', suffix='.js', delete=False) as handle:
-            handle.write(harness)
-            temp_path = handle.name
-        try:
-            completed = subprocess.run(
-                ['node', temp_path],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-        finally:
-            os.unlink(temp_path)
-        if completed.returncode != 0:
-            self.fail(
-                'flipped-clone focus arrow harness failed:\n'
-                f'stdout={completed.stdout}\nstderr={completed.stderr}'
-            )
-        self.assertIn('flipped-clone focus arrow ok', completed.stdout)
+        self.assertIn('flipped-clone focus arrow ok', _run_node_harness(
+            _embed_board_drag_modules(harness), 'flipped-clone focus arrow rehearsal'))
 
     def test_focus_on_played_face_down_clone_arrows_from_original_hand_card(self):
-        import os
-        import subprocess
-        import tempfile
-
-        static_dir = os.path.join(os.path.dirname(__file__), '..', 'var', 'www', 'static')
-        with open(os.path.join(static_dir, 'cardDragDrop.js')) as js_file:
-            drag_js = js_file.read()
-
         harness = FAKE_ELEMENT_DATASET_CORE + r'''
 const documentListeners = {};
 const body = new FakeElement('body');
@@ -6796,8 +6677,14 @@ global.MutationObserver = function () {
     this.disconnect = () => {};
 };
 
-const dragCode = __DRAG_JS__;
-eval(dragCode);
+const boardModuleSources = [
+    __SHORTCUT_HOLD_JS__,
+    __REGION_NAVIGATOR_JS__,
+    __KEYBOARD_SELECTION_JS__,
+    __HOLOGRAM_ARROWS_JS__,
+    __DRAG_JS__,
+];
+for (const boardModuleSource of boardModuleSources) eval(boardModuleSource);
 (documentListeners['DOMContentLoaded'] || []).forEach((entry) => entry());
 const system = global.window.cardDragDrop;
 if (!system) throw new Error('cardDragDrop not instantiated');
@@ -6817,7 +6704,7 @@ assert('staging marks the hand card as the played ghost',
     handCard.classList.contains('ghost') && handCard.dataset.stagedLane === '2');
 
 const arrowCalls = [];
-system._createCurvedArrow = (source, target) => {
+window.HologramArrows.createCurvedArrow = (source, target) => {
     arrowCalls.push({ source, target });
     return new FakeElement('svg', 'hologram-arrow');
 };
@@ -6892,48 +6779,12 @@ assert('focusing a flipped field ghost still flies to its own clone',
     arrowCalls[3].source === unrelatedFaceDownCard && arrowCalls[3].target === unrelatedFlipClone);
 
 console.log('played-clone focus arrow ok');
-'''.replace('__DRAG_JS__', repr(drag_js))
+'''
 
-        try:
-            node_binary = subprocess.run(
-                ['node', '--version'],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-        except FileNotFoundError:
-            self.skipTest('node binary unavailable; skipping played-clone focus arrow test')
-        if node_binary.returncode != 0:
-            self.skipTest('node binary unavailable; skipping played-clone focus arrow test')
-
-        with tempfile.NamedTemporaryFile('w', suffix='.js', delete=False) as handle:
-            handle.write(harness)
-            temp_path = handle.name
-        try:
-            completed = subprocess.run(
-                ['node', temp_path],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-        finally:
-            os.unlink(temp_path)
-        if completed.returncode != 0:
-            self.fail(
-                'played-clone focus arrow harness failed:\n'
-                f'stdout={completed.stdout}\nstderr={completed.stderr}'
-            )
-        self.assertIn('played-clone focus arrow ok', completed.stdout)
+        self.assertIn('played-clone focus arrow ok', _run_node_harness(
+            _embed_board_drag_modules(harness), 'played-clone focus arrow rehearsal'))
 
     def test_hand_click_then_lane_click_stages_zero_based_ordinal_cookie_via_dom(self):
-        import os
-        import subprocess
-        import tempfile
-
-        static_dir = os.path.join(os.path.dirname(__file__), '..', 'var', 'www', 'static')
-        with open(os.path.join(static_dir, 'cardDragDrop.js')) as js_file:
-            drag_js = js_file.read()
-
         harness = r'''
 const matchPart = (el, part) => {
     if (!el || !el.tagName) return false;
@@ -7262,8 +7113,14 @@ global.MutationObserver = function (handler) {
     this.disconnect = () => {};
 };
 
-const dragCode = __DRAG_JS__;
-eval(dragCode);
+const boardModuleSources = [
+    __SHORTCUT_HOLD_JS__,
+    __REGION_NAVIGATOR_JS__,
+    __KEYBOARD_SELECTION_JS__,
+    __HOLOGRAM_ARROWS_JS__,
+    __DRAG_JS__,
+];
+for (const boardModuleSource of boardModuleSources) eval(boardModuleSource);
 
 (documentListeners['DOMContentLoaded'] || []).forEach((entry) => entry());
 const system = global.window.cardDragDrop;
@@ -7357,48 +7214,12 @@ assert('the end turn submit fills the focus input from the carrier',
     focusedHandCardInput.value === '3' && turnLimits.dataset.focusedHandCard === '3');
 
 console.log('hand click then lane click ordinal flow ok');
-'''.replace('__DRAG_JS__', repr(drag_js))
+'''
 
-        try:
-            node_binary = subprocess.run(
-                ['node', '--version'],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-        except FileNotFoundError:
-            self.skipTest('node binary unavailable; skipping hand click lane click DOM test')
-        if node_binary.returncode != 0:
-            self.skipTest('node binary unavailable; skipping hand click lane click DOM test')
-
-        with tempfile.NamedTemporaryFile('w', suffix='.js', delete=False) as handle:
-            handle.write(harness)
-            temp_path = handle.name
-        try:
-            completed = subprocess.run(
-                ['node', temp_path],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-        finally:
-            os.unlink(temp_path)
-        if completed.returncode != 0:
-            self.fail(
-                'hand click then lane click ordinal harness failed:\n'
-                f'stdout={completed.stdout}\nstderr={completed.stderr}'
-            )
-        self.assertIn('hand click then lane click ordinal flow ok', completed.stdout)
+        self.assertIn('hand click then lane click ordinal flow ok', _run_node_harness(
+            _embed_board_drag_modules(harness), 'hand click lane click ordinal rehearsal'))
 
     def test_focus_arrow_lifecycle_via_dom(self):
-        import os
-        import subprocess
-        import tempfile
-
-        static_dir = os.path.join(os.path.dirname(__file__), '..', 'var', 'www', 'static')
-        with open(os.path.join(static_dir, 'cardDragDrop.js')) as js_file:
-            drag_js = js_file.read()
-
         harness_parts = [
             'const makeElement = (tag) => ({',
             '    tagName: tag,',
@@ -7471,8 +7292,14 @@ console.log('hand click then lane click ordinal flow ok');
             'global.window = fakeWindow;',
             'global.MutationObserver = function(handler) { this.observe = () => {}; this.disconnect = () => {}; };',
             '',
-            'const dragCode = ' + repr(drag_js) + ';',
-            'eval(dragCode);',
+            'const boardModuleSources = [',
+            '    __SHORTCUT_HOLD_JS__,',
+            '    __REGION_NAVIGATOR_JS__,',
+            '    __KEYBOARD_SELECTION_JS__,',
+            '    __HOLOGRAM_ARROWS_JS__,',
+            '    __DRAG_JS__,',
+            '];',
+            'for (const boardModuleSource of boardModuleSources) eval(boardModuleSource);',
             '',
             'const domReadyHandlers = documentListeners["DOMContentLoaded"] || [];',
             'if (domReadyHandlers.length === 0) throw new Error("DOMContentLoaded handler missing");',
@@ -7482,20 +7309,13 @@ console.log('hand click then lane click ordinal flow ok');
             'if (!system) throw new Error("cardDragDrop not instantiated");',
             '',
             'const arrowCreated = [];',
-            'system._createCurvedArrow = function(source, target) {',
+            'window.HologramArrows.createCurvedArrow = function(source, target) {',
             '    arrowCreated.push({ source, target });',
             '    return makeElement("svg");',
             '};',
-            'system._createFocusArrow = function(source, target) {',
-            '    const arrow = system._createCurvedArrow(source, target);',
-            '    fakeDocument.body.appendChild(arrow);',
-            '    source.classList.add("hover");',
-            '    target.classList.add("hover");',
-            '    return arrow;',
-            '};',
             '',
             'const fakeTarget = makeElement("div");',
-            'system._focusArrowTarget = () => fakeTarget;',
+            'system.control._focusArrowTarget = () => fakeTarget;',
             '',
             'const fakeCard = makeElement("li");',
             'fakeCard.closest = (selector) => {',
@@ -7532,46 +7352,10 @@ console.log('hand click then lane click ordinal flow ok');
         ]
         harness = '\n'.join(harness_parts)
 
-        try:
-            node_binary = subprocess.run(
-                ['node', '--version'],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-        except FileNotFoundError:
-            self.skipTest('node binary unavailable; skipping focus-arrow lifecycle test')
-        if node_binary.returncode != 0:
-            self.skipTest('node binary unavailable; skipping focus-arrow lifecycle test')
-
-        with tempfile.NamedTemporaryFile('w', suffix='.js', delete=False) as handle:
-            handle.write(harness)
-            temp_path = handle.name
-        try:
-            completed = subprocess.run(
-                ['node', temp_path],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-        finally:
-            os.unlink(temp_path)
-        if completed.returncode != 0:
-            self.fail(
-                'focus arrow lifecycle harness failed:\n'
-                f'stdout={completed.stdout}\nstderr={completed.stderr}'
-            )
-        self.assertIn('focus-arrow lifecycle ok', completed.stdout)
+        self.assertIn('focus-arrow lifecycle ok', _run_node_harness(
+            _embed_board_drag_modules(harness), 'focus arrow lifecycle rehearsal'))
 
     def test_move_keyboard_selection_refreshes_focus_arrow_via_dom(self):
-        import os
-        import subprocess
-        import tempfile
-
-        static_dir = os.path.join(os.path.dirname(__file__), '..', 'var', 'www', 'static')
-        with open(os.path.join(static_dir, 'cardDragDrop.js')) as js_file:
-            drag_js = js_file.read()
-
         harness = r'''
 const makeElement = (tag) => {
     const classes = new Set();
@@ -7755,8 +7539,14 @@ global.window = fakeWindow;
 global.CSS = { escape: (value) => String(value).replace(/"/g, '\\"') };
 global.MutationObserver = function (handler) { this.observe = () => {}; this.disconnect = () => {}; };
 
-const dragCode = __DRAG_JS__;
-eval(dragCode);
+const boardModuleSources = [
+    __SHORTCUT_HOLD_JS__,
+    __REGION_NAVIGATOR_JS__,
+    __KEYBOARD_SELECTION_JS__,
+    __HOLOGRAM_ARROWS_JS__,
+    __DRAG_JS__,
+];
+for (const boardModuleSource of boardModuleSources) eval(boardModuleSource);
 
 const domReadyHandlers = documentListeners['DOMContentLoaded'] || [];
 if (domReadyHandlers.length === 0) throw new Error('DOMContentLoaded handler missing');
@@ -7766,8 +7556,8 @@ const system = global.window.cardDragDrop;
 if (!system) throw new Error('cardDragDrop not instantiated');
 
 const arrowTargets = [];
-const realCreateCurvedArrow = system._createCurvedArrow.bind(system);
-system._createCurvedArrow = (source, target) => {
+const realCreateCurvedArrow = window.HologramArrows.createCurvedArrow;
+window.HologramArrows.createCurvedArrow = (source, target) => {
     arrowTargets.push(target);
     return realCreateCurvedArrow(source, target);
 };
@@ -7843,48 +7633,12 @@ system.destroy();
 if (bodyArrows().length !== 0) throw new Error('destroy left an arrow svg in the body');
 
 console.log('move-keyboard-selection arrow refresh ok');
-'''.replace('__DRAG_JS__', repr(drag_js))
+'''
 
-        try:
-            node_binary = subprocess.run(
-                ['node', '--version'],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-        except FileNotFoundError:
-            self.skipTest('node binary unavailable; skipping keyboard lane-move arrow test')
-        if node_binary.returncode != 0:
-            self.skipTest('node binary unavailable; skipping keyboard lane-move arrow test')
-
-        with tempfile.NamedTemporaryFile('w', suffix='.js', delete=False) as handle:
-            handle.write(harness)
-            temp_path = handle.name
-        try:
-            completed = subprocess.run(
-                ['node', temp_path],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-        finally:
-            os.unlink(temp_path)
-        if completed.returncode != 0:
-            self.fail(
-                'keyboard lane-move arrow harness failed:\n'
-                f'stdout={completed.stdout}\nstderr={completed.stderr}'
-            )
-        self.assertIn('move-keyboard-selection arrow refresh ok', completed.stdout)
+        self.assertIn('move-keyboard-selection arrow refresh ok', _run_node_harness(
+            _embed_board_drag_modules(harness), 'keyboard lane-move arrow rehearsal'))
 
     def test_keyboard_flow_after_escape_cancellation_via_dom(self):
-        import os
-        import subprocess
-        import tempfile
-
-        static_dir = os.path.join(os.path.dirname(__file__), '..', 'var', 'www', 'static')
-        with open(os.path.join(static_dir, 'cardDragDrop.js')) as js_file:
-            drag_js = js_file.read()
-
         harness = r'''
 const matchPart = (el, part) => {
     if (!el || !el.tagName) return false;
@@ -8216,8 +7970,14 @@ global.MutationObserver = function (handler) {
     this.disconnect = () => {};
 };
 
-const dragCode = __DRAG_JS__;
-eval(dragCode);
+const boardModuleSources = [
+    __SHORTCUT_HOLD_JS__,
+    __REGION_NAVIGATOR_JS__,
+    __KEYBOARD_SELECTION_JS__,
+    __HOLOGRAM_ARROWS_JS__,
+    __DRAG_JS__,
+];
+for (const boardModuleSource of boardModuleSources) eval(boardModuleSource);
 
 (documentListeners['DOMContentLoaded'] || []).forEach((entry) => entry());
 const system = global.window.cardDragDrop;
@@ -8276,6 +8036,18 @@ assert('cycling writes the playable ordinal to the carrier', turnLimits.dataset.
 pressKey('Escape');
 assert('ArrowLeft cycles back to the previous hand card', pressKey('ArrowLeft') && state().selectedCard === handA && activeIs(handA));
 pressKey('Escape');
+assert('plus with nothing selected starts at the first hand card',
+    pressKey('+') && state().selectedCard === handA && activeIs(handA));
+assert('held plus keeps stepping through the fan',
+    pressKey('+', { repeat: true }) && state().selectedCard === handB && activeIs(handB));
+assert('plus wraps from the last card back to the first',
+    pressKey('+') && state().selectedCard === handC &&
+    pressKey('+') && state().selectedCard === handA && activeIs(handA));
+assert('minus steps backward through the fan',
+    pressKey('-') && state().selectedCard === handC && activeIs(handC));
+assert('minus wraps from the first card back to the last',
+    pressKey('-') && state().selectedCard === handB && activeIs(handB));
+pressKey('Escape');
 fakeDocument.activeElement = handC;
 assert('ArrowRight from the last hand card focuses the end turn button', pressKey('ArrowRight') && activeIs(endTurnButton) && state().selectedCard === null);
 fakeDocument.activeElement = handA;
@@ -8302,48 +8074,12 @@ pressKey('Enter');
 assert('focus on the end turn button does not re-select a hand card via Enter', state().selectedCard === null);
 
 console.log('keyboard flow after escape cancellation ok');
-'''.replace('__DRAG_JS__', repr(drag_js))
+'''
 
-        try:
-            node_binary = subprocess.run(
-                ['node', '--version'],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-        except FileNotFoundError:
-            self.skipTest('node binary unavailable; skipping keyboard flow DOM test')
-        if node_binary.returncode != 0:
-            self.skipTest('node binary unavailable; skipping keyboard flow DOM test')
-
-        with tempfile.NamedTemporaryFile('w', suffix='.js', delete=False) as handle:
-            handle.write(harness)
-            temp_path = handle.name
-        try:
-            completed = subprocess.run(
-                ['node', temp_path],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-        finally:
-            os.unlink(temp_path)
-        if completed.returncode != 0:
-            self.fail(
-                'keyboard flow after escape harness failed:\n'
-                f'stdout={completed.stdout}\nstderr={completed.stderr}'
-            )
-        self.assertIn('keyboard flow after escape cancellation ok', completed.stdout)
+        self.assertIn('keyboard flow after escape cancellation ok', _run_node_harness(
+            _embed_board_drag_modules(harness), 'keyboard flow after escape rehearsal'))
 
     def test_reselection_after_escape_recreates_focus_arrow_via_dom(self):
-        import os
-        import subprocess
-        import tempfile
-
-        static_dir = os.path.join(os.path.dirname(__file__), '..', 'var', 'www', 'static')
-        with open(os.path.join(static_dir, 'cardDragDrop.js')) as js_file:
-            drag_js = js_file.read()
-
         harness = r'''
 const matchPart = (el, part) => {
     if (!el || !el.tagName) return false;
@@ -8707,8 +8443,14 @@ global.MutationObserver = function () {
     this.disconnect = () => {};
 };
 
-const dragCode = __DRAG_JS__;
-eval(dragCode);
+const boardModuleSources = [
+    __SHORTCUT_HOLD_JS__,
+    __REGION_NAVIGATOR_JS__,
+    __KEYBOARD_SELECTION_JS__,
+    __HOLOGRAM_ARROWS_JS__,
+    __DRAG_JS__,
+];
+for (const boardModuleSource of boardModuleSources) eval(boardModuleSource);
 
 (documentListeners['DOMContentLoaded'] || []).forEach((entry) => entry());
 const system = global.window.cardDragDrop;
@@ -8771,7 +8513,7 @@ assert('reselect after Escape leaves exactly one arrow svg',
 assert('reselect arrow targets the current lane clone',
     currentFocusArrow() !== null && currentFocusArrow().source === handA &&
     currentFocusArrow().target === secondClone &&
-    system._focusArrowTarget(handA) === secondClone &&
+    system.control._focusArrowTarget(handA) === secondClone &&
     secondClone.parentNode !== null &&
     secondClone.parentNode.parentNode !== null,
     'arrow missing or targeting a detached clone');
@@ -8805,48 +8547,12 @@ assert('reselecting a different card after Escape keeps exactly one arrow on its
     `arrows=${arrows().length}`);
 
 console.log('reselection focus arrow after escape ok');
-'''.replace('__DRAG_JS__', repr(drag_js))
+'''
 
-        try:
-            node_binary = subprocess.run(
-                ['node', '--version'],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-        except FileNotFoundError:
-            self.skipTest('node binary unavailable; skipping reselection arrow DOM test')
-        if node_binary.returncode != 0:
-            self.skipTest('node binary unavailable; skipping reselection arrow DOM test')
-
-        with tempfile.NamedTemporaryFile('w', suffix='.js', delete=False) as handle:
-            handle.write(harness)
-            temp_path = handle.name
-        try:
-            completed = subprocess.run(
-                ['node', temp_path],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-        finally:
-            os.unlink(temp_path)
-        if completed.returncode != 0:
-            self.fail(
-                'reselection focus arrow harness failed:\n'
-                f'stdout={completed.stdout}\nstderr={completed.stderr}'
-            )
-        self.assertIn('reselection focus arrow after escape ok', completed.stdout)
+        self.assertIn('reselection focus arrow after escape ok', _run_node_harness(
+            _embed_board_drag_modules(harness), 'reselection focus arrow rehearsal'))
 
     def test_hand_arrow_boundaries_focus_draw_and_end_turn_via_dom(self):
-        import os
-        import subprocess
-        import tempfile
-
-        static_dir = os.path.join(os.path.dirname(__file__), '..', 'var', 'www', 'static')
-        with open(os.path.join(static_dir, 'cardDragDrop.js')) as js_file:
-            drag_js = js_file.read()
-
         harness = r'''
 const matchPart = (el, part) => {
     if (!el || !el.tagName) return false;
@@ -9195,8 +8901,14 @@ global.MutationObserver = function (handler) {
     this.disconnect = () => {};
 };
 
-const dragCode = __DRAG_JS__;
-eval(dragCode);
+const boardModuleSources = [
+    __SHORTCUT_HOLD_JS__,
+    __REGION_NAVIGATOR_JS__,
+    __KEYBOARD_SELECTION_JS__,
+    __HOLOGRAM_ARROWS_JS__,
+    __DRAG_JS__,
+];
+for (const boardModuleSource of boardModuleSources) eval(boardModuleSource);
 
 (documentListeners['DOMContentLoaded'] || []).forEach((entry) => entry());
 const system = global.window.cardDragDrop;
@@ -9268,48 +8980,12 @@ assert('ArrowDown from the last hand card still focuses the end turn button',
     pressKey('ArrowDown') && activeIs(endTurnButton) && state().selectedCard === null);
 
 console.log('hand arrow boundary exit ok');
-'''.replace('__DRAG_JS__', repr(drag_js))
+'''
 
-        try:
-            node_binary = subprocess.run(
-                ['node', '--version'],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-        except FileNotFoundError:
-            self.skipTest('node binary unavailable; skipping hand arrow boundary test')
-        if node_binary.returncode != 0:
-            self.skipTest('node binary unavailable; skipping hand arrow boundary test')
-
-        with tempfile.NamedTemporaryFile('w', suffix='.js', delete=False) as handle:
-            handle.write(harness)
-            temp_path = handle.name
-        try:
-            completed = subprocess.run(
-                ['node', temp_path],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-        finally:
-            os.unlink(temp_path)
-        if completed.returncode != 0:
-            self.fail(
-                'hand arrow boundary harness failed:\n'
-                f'stdout={completed.stdout}\nstderr={completed.stderr}'
-            )
-        self.assertIn('hand arrow boundary exit ok', completed.stdout)
+        self.assertIn('hand arrow boundary exit ok', _run_node_harness(
+            _embed_board_drag_modules(harness), 'hand arrow boundary rehearsal'))
 
     def test_boundary_controls_arrow_into_hand_focus_without_selecting_via_dom(self):
-        import os
-        import subprocess
-        import tempfile
-
-        static_dir = os.path.join(os.path.dirname(__file__), '..', 'var', 'www', 'static')
-        with open(os.path.join(static_dir, 'cardDragDrop.js')) as js_file:
-            drag_js = js_file.read()
-
         harness = FAKE_ELEMENT_DATASET_CORE + r'''
 const documentListeners = {};
 const body = new FakeElement('body');
@@ -9440,8 +9116,14 @@ global.MutationObserver = function () {
     this.disconnect = () => {};
 };
 
-const dragCode = __DRAG_JS__;
-eval(dragCode);
+const boardModuleSources = [
+    __SHORTCUT_HOLD_JS__,
+    __REGION_NAVIGATOR_JS__,
+    __KEYBOARD_SELECTION_JS__,
+    __HOLOGRAM_ARROWS_JS__,
+    __DRAG_JS__,
+];
+for (const boardModuleSource of boardModuleSources) eval(boardModuleSource);
 
 (documentListeners['DOMContentLoaded'] || []).forEach((entry) => entry());
 const system = global.window.cardDragDrop;
@@ -9516,48 +9198,12 @@ assert('draw ArrowRight stays unrouted',
     !pressKey('ArrowRight') && activeIs(drawButton) && state().selectedCard === null);
 
 console.log('boundary control hand entry ok');
-'''.replace('__DRAG_JS__', repr(drag_js))
+'''
 
-        try:
-            node_binary = subprocess.run(
-                ['node', '--version'],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-        except FileNotFoundError:
-            self.skipTest('node binary unavailable; skipping boundary hand entry test')
-        if node_binary.returncode != 0:
-            self.skipTest('node binary unavailable; skipping boundary hand entry test')
-
-        with tempfile.NamedTemporaryFile('w', suffix='.js', delete=False) as handle:
-            handle.write(harness)
-            temp_path = handle.name
-        try:
-            completed = subprocess.run(
-                ['node', temp_path],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-        finally:
-            os.unlink(temp_path)
-        if completed.returncode != 0:
-            self.fail(
-                'boundary control hand entry harness failed:\n'
-                f'stdout={completed.stdout}\nstderr={completed.stderr}'
-            )
-        self.assertIn('boundary control hand entry ok', completed.stdout)
+        self.assertIn('boundary control hand entry ok', _run_node_harness(
+            _embed_board_drag_modules(harness), 'boundary control hand entry rehearsal'))
 
     def test_field_arrow_left_right_walks_face_down_cards_via_dom(self):
-        import os
-        import subprocess
-        import tempfile
-
-        static_dir = os.path.join(os.path.dirname(__file__), '..', 'var', 'www', 'static')
-        with open(os.path.join(static_dir, 'cardDragDrop.js')) as js_file:
-            drag_js = js_file.read()
-
         harness = FAKE_ELEMENT_NAVIGATION_CORE + r'''
 const documentListeners = {};
 const body = new FakeElement('body');
@@ -9753,8 +9399,14 @@ global.MutationObserver = function () {
     this.disconnect =     this.disconnect = () => {};
 };
 
-const dragCode = __DRAG_JS__;
-eval(dragCode);
+const boardModuleSources = [
+    __SHORTCUT_HOLD_JS__,
+    __REGION_NAVIGATOR_JS__,
+    __KEYBOARD_SELECTION_JS__,
+    __HOLOGRAM_ARROWS_JS__,
+    __DRAG_JS__,
+];
+for (const boardModuleSource of boardModuleSources) eval(boardModuleSource);
 
 (documentListeners['DOMContentLoaded'] || []).forEach((entry) => entry());
 const system = global.window.cardDragDrop;
@@ -9865,48 +9517,12 @@ assert('ArrowUp from the hand still lands on the topmost focusable field card',
     pressKey('ArrowUp') && activeIs(cardH) && state().selectedCard === null);
 
 console.log('field arrow neighbours ok');
-'''.replace('__DRAG_JS__', repr(drag_js))
+'''
 
-        try:
-            node_binary = subprocess.run(
-                ['node', '--version'],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-        except FileNotFoundError:
-            self.skipTest('node binary unavailable; skipping field arrow neighbour test')
-        if node_binary.returncode != 0:
-            self.skipTest('node binary unavailable; skipping field arrow neighbour test')
-
-        with tempfile.NamedTemporaryFile('w', suffix='.js', delete=False) as handle:
-            handle.write(harness)
-            temp_path = handle.name
-        try:
-            completed = subprocess.run(
-                ['node', temp_path],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-        finally:
-            os.unlink(temp_path)
-        if completed.returncode != 0:
-            self.fail(
-                'field arrow neighbour harness failed:\n'
-                f'stdout={completed.stdout}\nstderr={completed.stderr}'
-            )
-        self.assertIn('field arrow neighbours ok', completed.stdout)
+        self.assertIn('field arrow neighbours ok', _run_node_harness(
+            _embed_board_drag_modules(harness), 'field arrow neighbour rehearsal'))
 
     def test_keyboard_selected_property_cleared_on_focus_loss_via_dom(self):
-        import os
-        import subprocess
-        import tempfile
-
-        static_dir = os.path.join(os.path.dirname(__file__), '..', 'var', 'www', 'static')
-        with open(os.path.join(static_dir, 'cardDragDrop.js')) as js_file:
-            drag_js = js_file.read()
-
         harness = FAKE_ELEMENT_DATASET_CORE + r'''
 const documentListeners = {};
 const body = new FakeElement('body');
@@ -10032,8 +9648,14 @@ global.MutationObserver = function (handler) {
     this.disconnect = () => {};
 };
 
-const dragCode = __DRAG_JS__;
-eval(dragCode);
+const boardModuleSources = [
+    __SHORTCUT_HOLD_JS__,
+    __REGION_NAVIGATOR_JS__,
+    __KEYBOARD_SELECTION_JS__,
+    __HOLOGRAM_ARROWS_JS__,
+    __DRAG_JS__,
+];
+for (const boardModuleSource of boardModuleSources) eval(boardModuleSource);
 
 (documentListeners['DOMContentLoaded'] || []).forEach((entry) => entry());
 const system = global.window.cardDragDrop;
@@ -10185,38 +9807,10 @@ system.destroy();
 assert('destroy cleans up', bodyArrowsCount() === 0);
 
 console.log('keyboard-selected property focus lifecycle ok');
-'''.replace('__DRAG_JS__', repr(drag_js))
+'''
 
-        try:
-            node_binary = subprocess.run(
-                ['node', '--version'],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-        except FileNotFoundError:
-            self.skipTest('node binary unavailable; skipping focus-loss property DOM test')
-        if node_binary.returncode != 0:
-            self.skipTest('node binary unavailable; skipping focus-loss property DOM test')
-
-        with tempfile.NamedTemporaryFile('w', suffix='.js', delete=False) as handle:
-            handle.write(harness)
-            temp_path = handle.name
-        try:
-            completed = subprocess.run(
-                ['node', temp_path],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-        finally:
-            os.unlink(temp_path)
-        if completed.returncode != 0:
-            self.fail(
-                'keyboard-selected property focus lifecycle harness failed:\n'
-                f'stdout={completed.stdout}\nstderr={completed.stderr}'
-            )
-        self.assertIn('keyboard-selected property focus lifecycle ok', completed.stdout)
+        self.assertIn('keyboard-selected property focus lifecycle ok', _run_node_harness(
+            _embed_board_drag_modules(harness), 'keyboard-selected focus lifecycle rehearsal'))
 
     def test_focused_hand_card_persists_across_turns_and_round_trips(self):
         confirm_url = reverse("MMM:confirmChallenge", args=[self.game.id, self.human.id])
@@ -10247,14 +9841,6 @@ console.log('keyboard-selected property focus lifecycle ok');
         self.assertEqual(resumed.count('data-focused-hand-card'), 1)
 
     def test_zero_allowances_keep_staged_ghosts_and_facedown_cards_focusable_via_dom(self):
-        import os
-        import subprocess
-        import tempfile
-
-        static_dir = os.path.join(os.path.dirname(__file__), '..', 'var', 'www', 'static')
-        with open(os.path.join(static_dir, 'cardDragDrop.js')) as js_file:
-            drag_js = js_file.read()
-
         harness = FAKE_ELEMENT_DATASET_CORE + r'''
 const documentListeners = {};
 const body = new FakeElement('body');
@@ -10413,8 +9999,14 @@ global.MutationObserver = function () {
     this.disconnect = () => {};
 };
 
-const dragCode = __DRAG_JS__;
-eval(dragCode);
+const boardModuleSources = [
+    __SHORTCUT_HOLD_JS__,
+    __REGION_NAVIGATOR_JS__,
+    __KEYBOARD_SELECTION_JS__,
+    __HOLOGRAM_ARROWS_JS__,
+    __DRAG_JS__,
+];
+for (const boardModuleSource of boardModuleSources) eval(boardModuleSource);
 
 (documentListeners['DOMContentLoaded'] || []).forEach((entry) => entry());
 const system = global.window.cardDragDrop;
@@ -10476,12 +10068,6 @@ assert('Enter stages the play and spends the last play allowance',
 const stagedClone = fakeDocument.querySelectorAll(
     '.hologram.keyboard-staged .cardContainer',
 )[0];
-console.log('DEBUG stagedClone=', stagedClone ? 'yes' : 'no',
-    stagedClone ? [...stagedClone.classes].join('|') : '',
-    stagedClone ? stagedClone.getAttribute('data-staged-for-card-id') : '',
-    stagedClone ? stagedClone.getAttribute('tabindex') : '',
-    stagedClone ? stagedClone.classList.contains('faceDown') : '',
-    stagedClone ? stagedClone.dataset.stagedForCardId : '');
 assert('the staged lane copy links the played hand card id',
     stagedClone && stagedClone.parentNode.getAttribute('data-staged-for-card-id') === '201');
 assert('the staged lane copy is a face-down copy with a tab stop',
@@ -10496,8 +10082,8 @@ assert('plain unplayed hand cards lose the tab stop while plays are blocked',
     handB.getAttribute('tabindex') === null && handB.classList.contains('blocked') &&
     handC.getAttribute('tabindex') === null && handC.classList.contains('blocked'));
 assert('the keyboard order carries only the staged ghost',
-    system.orderableKeyboardCards().length === 1 &&
-    system.orderableKeyboardCards().includes(handA));
+    system.control.orderableKeyboardCards().length === 1 &&
+    system.control.orderableKeyboardCards().includes(handA));
 assert('face-down field cards stay in the focus collection with flips blocked',
     fieldCollection().includes(fieldCard) && fieldCollection().includes(stagedClone));
 const guardCookieWrites = cookieWrites;
@@ -10540,38 +10126,10 @@ assert('field ArrowLeft from the leftmost face-down card is a boundary no-op',
     !pressKey('ArrowLeft') && activeIs(fieldCard) && state().selectedCard === null);
 
 console.log('zero allowance focusability ok');
-'''.replace('__DRAG_JS__', repr(drag_js))
+'''
 
-        try:
-            node_binary = subprocess.run(
-                ['node', '--version'],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-        except FileNotFoundError:
-            self.skipTest('node binary unavailable; skipping zero allowance focusability test')
-        if node_binary.returncode != 0:
-            self.skipTest('node binary unavailable; skipping zero allowance focusability test')
-
-        with tempfile.NamedTemporaryFile('w', suffix='.js', delete=False) as handle:
-            handle.write(harness)
-            temp_path = handle.name
-        try:
-            completed = subprocess.run(
-                ['node', temp_path],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-        finally:
-            os.unlink(temp_path)
-        if completed.returncode != 0:
-            self.fail(
-                'zero allowance focusability harness failed:\n'
-                f'stdout={completed.stdout}\nstderr={completed.stderr}'
-            )
-        self.assertIn('zero allowance focusability ok', completed.stdout)
+        self.assertIn('zero allowance focusability ok', _run_node_harness(
+            _embed_board_drag_modules(harness), 'zero allowance focusability rehearsal'))
 
 
 class ChallengeFormParser(HTMLParser):
@@ -11664,20 +11222,6 @@ class BattlePagePolishBacktickOverlayTests(TestCase):
             deck_id=self.bot_deck.id,
         )
 
-    def _read_card_drag_drop_js(self):
-        import os
-
-        js_path = os.path.join(
-            os.path.dirname(__file__), '..', 'var', 'www', 'static', 'cardDragDrop.js'
-        )
-        with open(js_path) as js_file:
-            return js_file.read()
-
-    def _slice_js_method(self, source, signature, end_marker):
-        start = source.index(signature)
-        end = source.index(end_marker, start)
-        return source[start:end]
-
     def test_backtick_overlay_targets_exist_in_rendered_board(self):
         self.client.post(reverse("MMM:confirmChallenge", args=[self.game.id, self.human.id]))
         response = self.client.get(reverse("MMM:viewBoard", args=[self.game.id, self.human.id]))
@@ -11747,172 +11291,176 @@ class BattlePagePolishBacktickOverlayTests(TestCase):
             )
 
     def test_backtick_dead_key_and_grave_dispatch_toggles_paragraphs_via_dom(self):
-        import os
-        import subprocess
-        import tempfile
+        harness = FAKE_ELEMENT_NAVIGATION_CORE + r"""
+const documentListeners = {};
+const windowListeners = {};
+const holdTimers = [];
+let nextTimerId = 1;
 
-        drag_js = self._read_card_drag_drop_js()
-        text_control_target = self._slice_js_method(
-            drag_js,
-            '    _isTextControlTarget(target) {',
-            '    _keyboardTransitionActive() {',
-        )
-        end_turn_key = self._slice_js_method(
-            drag_js,
-            '    _isEndTurnKey(event) {',
-            '    _isDrawKey(event) {',
-        )
-        draw_key = self._slice_js_method(
-            drag_js,
-            '    _isDrawKey(event) {',
-            '    _findEndTurnControl() {',
-        )
-        keydown_handler = self._slice_js_method(
-            drag_js,
-            '    onKeyboardKeyDown(event) {',
-            '    toggleDebugParagraphOverlay() {',
-        )
-        paragraph_toggle = self._slice_js_method(
-            drag_js,
-            '    toggleDebugParagraphOverlay() {',
-            '    selectOrderedCard(',
-        )
+const body = new FakeElement('body');
+const playerScreen = new FakeElement('div', 'playerScreen');
+body.appendChild(playerScreen);
 
-        harness_parts = [
-            'const expectedSelector =',
-            repr(
-                '.playerScreen .deckHand > p, '
-                '.playerScreen .enemyDeckHand > p, '
-                '.playerScreen .lanes .lane > p'
-            ) + ';',
-            '',
-            'const makeFakeParagraph = (name) => {',
-            '    const paragraph = { name, toggledUp: 0 };',
-            '    paragraph.classList = {',
-            '        toggle(className) {',
-            "            if (className !== 'debug-overlay-visible') {",
-            '                throw new Error("unexpected toggled class " + className);',
-            '            }',
-            '            paragraph.toggledUp += 1;',
-            '        },',
-            '    };',
-            '    return paragraph;',
-            '};',
-            '',
-            'const playerCounter = makeFakeParagraph("player");',
-            'const enemyCounter = makeFakeParagraph("enemy");',
-            'const laneIndicator = makeFakeParagraph("lane");',
-            'const paragraphTargets = [playerCounter, enemyCounter, laneIndicator];',
-            '',
-            'let recordedSelector = null;',
-            'global.document = {',
-            '    activeElement: null,',
-            '    querySelectorAll(selector) {',
-            '        if (!recordedSelector) recordedSelector = selector;',
-            '        return paragraphTargets;',
-            '    },',
-            '};',
-            '',
-            'const system = { keyboardSelection: { selectedCard: null, digitBuffer: "" } };',
-            'system._isTextControlTarget = eval(`(function ${' + repr(text_control_target) + '})`);',
-            'system._isEndTurnKey = eval(`(function ${' + repr(end_turn_key) + '})`);',
-            'system._isDrawKey = eval(`(function ${' + repr(draw_key) + '})`);',
-            'system.onKeyboardKeyDown = eval(`(function ${' + repr(keydown_handler) + '})`);',
-            'system.toggleDebugParagraphOverlay = eval(`(function ${' + repr(paragraph_toggle) + '})`);',
-            '',
-            'const dispatch = (descriptor) => {',
-            '    playerCounter.toggledUp = 0;',
-            '    enemyCounter.toggledUp = 0;',
-            '    laneIndicator.toggledUp = 0;',
-            '    recordedSelector = null;',
-            '    const event = {',
-            '        key: descriptor.key,',
-            '        code: descriptor.code,',
-            '        defaultPrevented: false,',
-            '        repeat: false,',
-            '        target: descriptor.target,',
-            '        preventDefault() { event.prevented = true; },',
-            '    };',
-            '    system.onKeyboardKeyDown(event);',
-            '    return { selector: recordedSelector, prevented: Boolean(event.prevented) };',
-            '};',
-            '',
-            'const expectToggled = (dispatched) => {',
-            '    if (dispatched.selector !== expectedSelector) {',
-            '        throw new Error("querySelectorAll selector mismatch: " + dispatched.selector);',
-            '    }',
-            '    for (const paragraph of paragraphTargets) {',
-            '        if (paragraph.toggledUp !== 1) {',
-            '            throw new Error(paragraph.name + " did not receive the debug class");',
-            '        }',
-            '    }',
-            '};',
-            '',
-            'let dispatchResult = dispatch({ key: "Dead", code: "Backquote" });',
-            'expectToggled(dispatchResult);',
-            'if (!dispatchResult.prevented) throw new Error("Dead backtick was not consumed");',
-            '',
-            'dispatchResult = dispatch({ key: "`", code: "Backquote" });',
-            'expectToggled(dispatchResult);',
-            'if (!dispatchResult.prevented) throw new Error("grave backtick was not consumed");',
-            '',
-            'dispatchResult = dispatch({ key: "Dead", code: "Backquote", target: { closest: () => null } });',
-            'expectToggled(dispatchResult);',
-            '',
-            'const textControlTarget = { closest: (selector) => ({ matches: () => true }) };',
-            'dispatchResult = dispatch({ key: "Dead", code: "Backquote", target: textControlTarget });',
-            'if (playerCounter.toggledUp !== 0 || enemyCounter.toggledUp !== 0 || laneIndicator.toggledUp !== 0) {',
-            '    throw new Error("text-control target must not trigger the debug toggle");',
-            '}',
-            'if (!dispatchResult.prevented) throw new Error("backtick in text control was not consumed");',
-            '',
-            'global.document.activeElement = textControlTarget;',
-            'dispatchResult = dispatch({ key: "`", code: "Backquote" });',
-            'if (playerCounter.toggledUp !== 0) {',
-            '    throw new Error("focused text control must block the debug toggle");',
-            '}',
-            'global.document.activeElement = null;',
-            '',
-            'dispatchResult = dispatch({ key: "~", code: "Backquote" });',
-            'if (playerCounter.toggledUp !== 0 || enemyCounter.toggledUp !== 0 || laneIndicator.toggledUp !== 0) {',
-            '    throw new Error("shifted tilde must not trigger the debug toggle");',
-            '}',
-            'if (dispatchResult.prevented) throw new Error("tilde keydown should reach other handlers");',
-            '',
-            'console.log("backtick debug paragraphs ok");',
-        ]
-        harness = '\n'.join(harness_parts)
+const enemyDeckHand = new FakeElement('div', 'enemyDeckHand');
+playerScreen.appendChild(enemyDeckHand);
+const enemyCounter = new FakeElement('p', 'cardType debug-overlay');
+enemyDeckHand.appendChild(enemyCounter);
 
-        try:
-            node_binary = subprocess.run(
-                ['node', '--version'],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-        except FileNotFoundError:
-            self.skipTest('node binary unavailable; skipping backtick dispatch test')
-        if node_binary.returncode != 0:
-            self.skipTest('node binary unavailable; skipping backtick dispatch test')
+const matTable = new FakeElement('ul', 'basic-mat table');
+playerScreen.appendChild(matTable);
+const playerBoard = new FakeElement('li', 'playerBoard');
+matTable.appendChild(playerBoard);
+const lanesEl = new FakeElement('ul', 'lanes');
+playerBoard.appendChild(lanesEl);
+const laneParagraphs = ['Intelligence', 'Speed', 'Visciousness', 'Resolve'].map((laneName) => {
+    const lane = new FakeElement('li', `lane ${laneName}`);
+    lanesEl.appendChild(lane);
+    const paragraph = new FakeElement('p', 'debug-overlay');
+    lane.appendChild(paragraph);
+    return paragraph;
+});
 
-        with tempfile.NamedTemporaryFile('w', suffix='.js', delete=False) as handle:
-            handle.write(harness)
-            temp_path = handle.name
-        try:
-            completed = subprocess.run(
-                ['node', temp_path],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-        finally:
-            os.unlink(temp_path)
-        if completed.returncode != 0:
-            self.fail(
-                'backtick dispatch harness failed:\n'
-                f'stdout={completed.stdout}\nstderr={completed.stderr}'
-            )
-        self.assertIn('backtick debug paragraphs ok', completed.stdout)
+const deckHand = new FakeElement('div', 'deckHand handContainer');
+matTable.appendChild(deckHand);
+const playerCounter = new FakeElement('p', 'debug-overlay');
+playerCounter.id = 'turnLimits';
+playerCounter.dataset = {
+    drawsLeft: '3', playsLeft: '2', flipsLeft: '1',
+    drawHeadroom: '1', flipHeadroom: '3',
+    drawn: '0', played: '0', flipped: '0',
+    focusedHandCard: '1',
+    drawBlockedTitle: 'draw blocked',
+    playBlockedTitle: 'play blocked',
+    flipBlockedTitle: 'flip blocked',
+};
+deckHand.appendChild(playerCounter);
+const handScroll = new FakeElement('div', 'hand-scroll');
+deckHand.appendChild(handScroll);
+
+const fakeDocument = {
+    documentElement: { contains: () => true },
+    querySelector(selector) { return body.querySelector(selector); },
+    querySelectorAll(selector) { return body.querySelectorAll(selector); },
+    getElementById(id) {
+        for (const el of descendantsInOrder(body)) {
+            if (el.id === id) return el;
+        }
+        return null;
+    },
+    createElement: (tag) => new FakeElement(tag),
+    createElementNS: () => new FakeElement('svg'),
+    addEventListener(event, handler) {
+        (documentListeners[event] ??= []).push(handler);
+    },
+    removeEventListener(event, handler) {
+        documentListeners[event] = (documentListeners[event] ?? []).filter((h) => h !== handler);
+    },
+    hidden: false,
+    visibilityState: 'visible',
+    body,
+    activeElement: null,
+};
+
+global.document = fakeDocument;
+global.window = {
+    addEventListener(event, handler) {
+        (windowListeners[event] ??= []).push(handler);
+    },
+    removeEventListener(event, handler) {
+        windowListeners[event] = (windowListeners[event] ?? []).filter((h) => h !== handler);
+    },
+    cardDragDrop: null,
+    location: { pathname: '/MMM/game/1/board/1/action/' },
+    setTimeout(callback) {
+        const id = nextTimerId++;
+        holdTimers.push({ id, callback });
+        return id;
+    },
+    clearTimeout(id) {
+        const index = holdTimers.findIndex((task) => task.id === id);
+        if (index !== -1) holdTimers.splice(index, 1);
+    },
+};
+global.CSS = { escape: (value) => String(value) };
+global.Element = function Element() {};
+global.MutationObserver = function () {
+    this.observe = () => {};
+    this.disconnect = () => {};
+};
+
+const boardModuleSources = [
+    __SHORTCUT_HOLD_JS__,
+    __REGION_NAVIGATOR_JS__,
+    __KEYBOARD_SELECTION_JS__,
+    __HOLOGRAM_ARROWS_JS__,
+    __DRAG_JS__,
+];
+for (const boardModuleSource of boardModuleSources) eval(boardModuleSource);
+(documentListeners['DOMContentLoaded'] || []).forEach((entry) => entry());
+const system = global.window.cardDragDrop;
+if (!system) throw new Error('cardDragDrop not instantiated');
+
+const overlayParagraphs = [playerCounter, enemyCounter, ...laneParagraphs];
+const allVisible = () => overlayParagraphs.every(
+    (paragraph) => paragraph.classList.contains('debug-overlay-visible'),
+);
+const noneVisible = () => overlayParagraphs.every(
+    (paragraph) => !paragraph.classList.contains('debug-overlay-visible'),
+);
+const dispatch = (descriptor) => {
+    let prevented = false;
+    const event = {
+        key: descriptor.key,
+        code: descriptor.code,
+        defaultPrevented: false,
+        repeat: false,
+        target: descriptor.target ?? null,
+        preventDefault() { prevented = true; },
+    };
+    (documentListeners['keydown'] ?? []).forEach((handler) => handler(event));
+    return prevented;
+};
+
+if (!dispatch({ key: 'Dead', code: 'Backquote' })) {
+    throw new Error('dead backquote was not consumed');
+}
+if (!allVisible()) throw new Error('dead backquote did not reveal every counter paragraph');
+
+if (!dispatch({ key: '`', code: 'Backquote' })) {
+    throw new Error('grave backquote was not consumed');
+}
+if (!noneVisible()) throw new Error('grave backquote did not hide every counter paragraph');
+
+const textControl = new FakeElement('input');
+textControl.setAttribute('type', 'text');
+
+if (!dispatch({ key: 'Dead', code: 'Backquote', target: textControl })) {
+    throw new Error('backquote inside a text control was not consumed');
+}
+if (!noneVisible()) throw new Error('a text-control target must not toggle the overlay');
+
+fakeDocument.activeElement = textControl;
+if (!dispatch({ key: '`', code: 'Backquote' })) {
+    throw new Error('backquote while a text control holds focus was not consumed');
+}
+if (!noneVisible()) throw new Error('a focused text control must block the debug toggle');
+fakeDocument.activeElement = null;
+
+if (dispatch({ key: '~', code: 'Backquote' })) {
+    throw new Error('tilde keydown should stay available to the page');
+}
+if (!noneVisible()) throw new Error('tilde must not toggle the overlay');
+
+if (!dispatch({ key: '`', code: 'Backquote' })) {
+    throw new Error('backquote stopped toggling after the guard cases');
+}
+if (!allVisible()) throw new Error('backquote must keep revealing every counter paragraph');
+
+console.log('backtick debug paragraphs ok');
+"""
+
+        self.assertIn('backtick debug paragraphs ok', _run_node_harness(
+            _embed_board_drag_modules(harness), 'backtick debug paragraph rehearsal'))
 
 
 class PlayerPageToBoardEndToEndTests(TestCase):
@@ -14454,12 +14002,26 @@ def _read_static_asset(file_name):
         return static_file.read()
 
 
+BOARD_DRAG_MODULE_PLACEHOLDERS = {
+    'shortcutHold.js': '__SHORTCUT_HOLD_JS__',
+    'regionNavigator.js': '__REGION_NAVIGATOR_JS__',
+    'keyboardSelection.js': '__KEYBOARD_SELECTION_JS__',
+    'hologramArrows.js': '__HOLOGRAM_ARROWS_JS__',
+    'cardDragDrop.js': '__DRAG_JS__',
+}
+
+
+def _embed_board_drag_modules(harness):
+    """Boot every card-drag module file in browser load order inside a harness."""
+    for file_name, placeholder in BOARD_DRAG_MODULE_PLACEHOLDERS.items():
+        harness = harness.replace(placeholder, repr(_read_static_asset(file_name)))
+    return harness
+
+
 class BoardViewportShortcutUnitTests(TestCase):
     """Zoom/viewport fit and end-turn release-key contracts on the board page."""
 
     def test_end_turn_hold_release_contract(self):
-        drag_js = _read_static_asset('cardDragDrop.js')
-
         harness = FAKE_ELEMENT_DATASET_CORE + r"""
 const documentListeners = {};
 const body = new FakeElement('body');
@@ -14543,7 +14105,14 @@ global.MutationObserver = function () { this.observe = () => {}; this.disconnect
 const endTurnSubmits = { count: 0 };
 endTurnButton.click = () => { endTurnSubmits.count += 1; };
 
-eval(__DRAG_JS__);
+const boardModuleSources = [
+    __SHORTCUT_HOLD_JS__,
+    __REGION_NAVIGATOR_JS__,
+    __KEYBOARD_SELECTION_JS__,
+    __HOLOGRAM_ARROWS_JS__,
+    __DRAG_JS__,
+];
+for (const boardModuleSource of boardModuleSources) eval(boardModuleSource);
 (documentListeners['DOMContentLoaded'] || []).forEach((entry) => entry());
 const system = global.window.cardDragDrop;
 if (!system) throw new Error('cardDragDrop not instantiated');
@@ -14627,10 +14196,10 @@ assert('a plain Space keyup without a held activation stays unhandled (draw clic
 assert('a plain Enter keyup without a held activation stays unhandled', !releaseKey('Enter'));
 
 console.log('end turn release keys ok');
-""".replace('__DRAG_JS__', repr(drag_js))
+"""
 
         self.assertIn('end turn release keys ok', _run_node_harness(
-            harness, 'end-turn release-key hold rehearsal'))
+            _embed_board_drag_modules(harness), 'end-turn release-key hold rehearsal'))
 
     def test_hovered_and_focused_card_always_match_the_zoomed_card(self):
         """The zoom stage shows exactly the card the hover state points at.
@@ -14964,7 +14533,6 @@ console.log('hover and focus zoom stay one card ok');
             harness, 'hover and focus zoom one-card rehearsal'))
 
     def test_loading_phases_suppress_key_release_end_turn_submits(self):
-        drag_js = _read_static_asset('cardDragDrop.js')
         loading_js = _read_static_asset('loadingAnimations.js')
 
         for board_phase in ('playerMoves', 'enemy', 'player'):
@@ -15048,7 +14616,14 @@ global.requestAnimationFrame = (callback) => 1;
 const endTurnSubmits = { count: 0 };
 endTurnButton.click = () => { endTurnSubmits.count += 1; };
 
-eval(__DRAG_JS__);
+const boardModuleSources = [
+    __SHORTCUT_HOLD_JS__,
+    __REGION_NAVIGATOR_JS__,
+    __KEYBOARD_SELECTION_JS__,
+    __HOLOGRAM_ARROWS_JS__,
+    __DRAG_JS__,
+];
+for (const boardModuleSource of boardModuleSources) eval(boardModuleSource);
 eval(__LOADING_JS__);
 (documentListeners['DOMContentLoaded'] || []).forEach((entry) => entry());
 const system = global.window.cardDragDrop;
@@ -15119,11 +14694,10 @@ if (phase === 'playerMoves' || phase === 'enemy') {
 }
 
 console.log('loading end turn guard ok');
-""".replace('__BOARD_PHASE__', board_phase).replace('__DRAG_JS__', repr(drag_js)).replace(
-                '__LOADING_JS__', repr(loading_js))
+""".replace('__BOARD_PHASE__', board_phase).replace('__LOADING_JS__', repr(loading_js))
 
             self.assertIn('loading end turn guard ok', _run_node_harness(
-                harness, f'loading end-turn guard ({board_phase})'))
+                _embed_board_drag_modules(harness), f'loading end-turn guard ({board_phase})'))
 
     def test_trust_card_effect_flies_lane_cards_into_the_trusted_row(self):
         """The trust card-effect animates the transition like the other card
@@ -15749,6 +15323,10 @@ class BoardViewportShortcutEndToEndTests(BattleBoardFixture):
         self.assertEqual(missing, [], f"Board references missing static assets: {missing}")
 
         for asset in (
+            'shortcutHold.js',
+            'regionNavigator.js',
+            'keyboardSelection.js',
+            'hologramArrows.js',
             'cardDragDrop.js',
             'cardDragDrop.css',
             'loadingAnimations.js',

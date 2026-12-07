@@ -379,6 +379,10 @@
 {% if timelineSteps %}
 <script id="timelineSteps" type="application/json">{{ timelineSteps | tojson | safe }}</script>
 {% endif %}
+<script type="module" src="{{ static('shortcutHold.js')}}"></script>
+<script type="module" src="{{ static('regionNavigator.js')}}"></script>
+<script type="module" src="{{ static('keyboardSelection.js')}}"></script>
+<script type="module" src="{{ static('hologramArrows.js')}}"></script>
 <script type="module" src="{{ static('cardDragDrop.js')}}"></script>
 <script type="module" src="{{ static('loadingAnimations.js')}}"></script>
 <script type="module" src="{{ static('laneStacking.js')}}"></script>

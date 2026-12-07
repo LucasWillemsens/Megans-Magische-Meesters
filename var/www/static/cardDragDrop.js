@@ -2,736 +2,19 @@ const DRAW_FOCUS_RETURN_KEY = 'mmmDrawFocusReturn';
 
 const TOUCH_DRAG_SLOP_PX = 8;
 
-const SHORTCUT_HOLD_DEFAULT_MS = 1000;
+const REGION_ARROW_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
+
+const LANE_STEP_BY_KEY = {
+    ArrowLeft: -1,
+    ArrowUp: -1,
+    ArrowRight: 1,
+    ArrowDown: 1,
+};
+
+const DIGIT_KEY_PATTERN = /^[1-9]$/;
 
 const touchWithIdentifier = (touchList, identifier) =>
     Array.from(touchList ?? []).find(touch => touch.identifier === identifier) ?? null;
-
-class ShortcutHoldAction {
-    constructor({duration = SHORTCUT_HOLD_DEFAULT_MS, loadingClass = 'shortcut-hold-loading'} = {}) {
-        this.duration = duration;
-        this.loadingClass = loadingClass;
-        this.timer = null;
-        this.target = null;
-        this.onComplete = null;
-        this.completed = false;
-        this.submitted = false;
-        this.active = false;
-        this.indicatorStates = [];
-    }
-
-    start(target, onComplete) {
-        const targets = Array.isArray(target) ? [target.at(0)] : [target];
-        const validTargets = [...new Set(targets)].filter((element) => {
-            return element && typeof element.classList?.add === 'function';
-        });
-        if (
-            validTargets.length === 0 ||
-            this.active ||
-            this.completed ||
-            this.submitted
-        ) return false;
-
-        this.target = validTargets[0];
-        this.onComplete = onComplete;
-        this.completed = false;
-        this.submitted = false;
-        this.active = true;
-        if (this.duration <= 0) {
-            this._complete();
-            return true;
-        }
-        this.indicatorStates = validTargets.map((element) => ({
-            element,
-            hadLoadingClass: element.classList.contains(this.loadingClass),
-            previousAriaBusy: element.getAttribute('aria-busy'),
-            previousDuration: element.style.getPropertyValue('--shortcut-hold-duration'),
-            previousDurationPriority: element.style.getPropertyPriority('--shortcut-hold-duration'),
-        }));
-        this.indicatorStates.forEach((state) => {
-            state.element.classList.add(this.loadingClass);
-            state.element.setAttribute('aria-busy', 'true');
-            state.element.style.setProperty('--shortcut-hold-duration', `${this.duration}ms`);
-        });
-        this.timer = window.setTimeout(() => this._complete(), this.duration);
-        return true;
-    }
-
-    release() {
-        if (this.active) {
-            this.cancel();
-            return true;
-        }
-        if (this.completed || this.submitted) {
-            this._resetState();
-            return true;
-        }
-        return false;
-    }
-
-    cancel() {
-        if (!this.active && !this.target && this.timer === null) return false;
-        this._clearTimer();
-        this._clearIndicator();
-        this._resetState();
-        return true;
-    }
-
-    isActive() {
-        return this.active;
-    }
-
-    isProtected() {
-        return this.completed || this.submitted;
-    }
-
-    _complete() {
-        if (!this.active || this.completed || this.submitted) return;
-        this.completed = true;
-        this.active = false;
-        this._clearTimer();
-        this._clearIndicator();
-        this.submitted = true;
-        const complete = this.onComplete;
-        this.onComplete = null;
-        if (complete) complete();
-    }
-
-    _clearTimer() {
-        if (this.timer !== null) {
-            window.clearTimeout(this.timer);
-            this.timer = null;
-        }
-    }
-
-    _clearIndicator() {
-        this.indicatorStates.forEach((state) => {
-            if (!state.hadLoadingClass) state.element.classList.remove(this.loadingClass);
-            if (state.previousAriaBusy === null) {
-                state.element.removeAttribute('aria-busy');
-            } else {
-                state.element.setAttribute('aria-busy', state.previousAriaBusy);
-            }
-            if (state.previousDuration === '') {
-                state.element.style.removeProperty('--shortcut-hold-duration');
-            } else {
-                state.element.style.setProperty(
-                    '--shortcut-hold-duration',
-                    state.previousDuration,
-                    state.previousDurationPriority,
-                );
-            }
-        });
-    }
-
-    _resetState() {
-        this.target = null;
-        this.indicatorStates = [];
-        this.onComplete = null;
-        this.completed = false;
-        this.submitted = false;
-        this.active = false;
-    }
-}
-
-class RegionNavigator {
-    static handCardSelector =
-        '.playerScreen .deckHand .hand-scroll ul.hand li.cardContainer, ' +
-        '.playerScreen .deckHand ul.hand li.cardContainer';
-
-    constructor(system) {
-        this.system = system;
-    }
-
-    regionFor(element) {
-        if (!element || typeof element.closest !== 'function') return null;
-        if (element.closest(RegionNavigator.handCardSelector)) return 'hand';
-        if (element.closest('.playerScreen .lanes .cardContainer')) return 'field';
-        if (element.closest('.playerScreen .end-turn')) return 'end-turn';
-        if (element.closest('.playerBoard .deck-stack .active-deck button.draw')) return 'draw';
-        return null;
-    }
-
-    fieldCardForFocus(fromElement) {
-        if (!fromElement || typeof fromElement.closest !== 'function') return null;
-        return fromElement.closest('.playerScreen .lanes .cardContainer');
-    }
-
-    focusableFieldCards() {
-        return Array.from(
-            document.querySelectorAll(
-                '.playerScreen .playerBoard .lanes .cardContainer[tabindex="0"]'
-            )
-        );
-    }
-
-    firstFieldCard() {
-        const cards = this.focusableFieldCards().sort((a, b) => {
-            const ra = a.getBoundingClientRect();
-            const rb = b.getBoundingClientRect();
-            if (ra.top !== rb.top) return ra.top - rb.top;
-            return ra.left - rb.left;
-        });
-        return cards[0] || null;
-    }
-
-    nextFieldCard(fromElement, step) {
-        const cards = this.focusableFieldCards().sort((a, b) => {
-            const ra = a.getBoundingClientRect();
-            const rb = b.getBoundingClientRect();
-            if (ra.left !== rb.left) return ra.left - rb.left;
-            return ra.top - rb.top;
-        });
-        const currentIndex = cards.indexOf(this.fieldCardForFocus(fromElement));
-        if (currentIndex === -1) return null;
-        return cards[currentIndex + step] ?? null;
-    }
-
-    handCardAt(slot) {
-        const cards = this.system.orderableKeyboardCards();
-        if (cards.length === 0) return null;
-        const clamped = Math.max(1, Math.min(slot, cards.length));
-        return cards[clamped - 1] || null;
-    }
-
-    handCardForFocus(fromElement) {
-        if (!fromElement || typeof fromElement.closest !== 'function') return null;
-        return fromElement.closest(RegionNavigator.handCardSelector);
-    }
-
-    nextHandCard(fromElement, step) {
-        const orderableCards = this.system.orderableKeyboardCards();
-        if (orderableCards.length === 0) return null;
-        const currentIndex = orderableCards.indexOf(this.handCardForFocus(fromElement));
-        const fallbackIndex = step > 0 ? 0 : orderableCards.length - 1;
-        const nextIndex = currentIndex === -1 ? fallbackIndex : currentIndex + step;
-        return orderableCards[nextIndex] ?? null;
-    }
-
-    handArrowAtBoundary(fromElement, step) {
-        const orderableCards = this.system.orderableKeyboardCards();
-        const currentIndex = orderableCards.indexOf(this.handCardForFocus(fromElement));
-        if (currentIndex === -1) return false;
-        return step < 0 ? currentIndex === 0 : currentIndex === orderableCards.length - 1;
-    }
-
-    handArrowExitButton(step) {
-        return step < 0 ? this.drawButton() : this.endTurnButton();
-    }
-
-    focusableOrderableHandCards() {
-        return this.system.orderableKeyboardCards().filter(
-            card => card?.getAttribute?.('tabindex') === '0'
-        );
-    }
-
-    firstFocusableOrderableHandCard() {
-        return this.focusableOrderableHandCards()[0] || null;
-    }
-
-    lastFocusableOrderableHandCard() {
-        const focusableCards = this.focusableOrderableHandCards();
-        return focusableCards[focusableCards.length - 1] || null;
-    }
-
-    endTurnButton() {
-        return this.system._findEndTurnControl()?.button || null;
-    }
-
-    drawButton() {
-        return this.system._findDrawControl()?.button || null;
-    }
-}
-
-class KeyboardSelectionControl {
-    constructor({
-        parent,
-        isPlayableKeyboardCard,
-        isStagedGhost,
-        isOrderableKeyboardCard,
-        isGhostFlipCandidate,
-        handCardForId,
-        stagedLaneForGhost,
-        handCards,
-        hasPlayerBoard,
-        remainingAllowances,
-        keyboardTransitionActive,
-        noZeroOrdinal,
-    }) {
-        this.parent = parent;
-        this.system = parent;
-        this.navigator = new RegionNavigator(parent);
-        this._predicates = {
-            isPlayableKeyboardCard,
-            isStagedGhost,
-            isOrderableKeyboardCard,
-            isGhostFlipCandidate,
-            handCardForId,
-            stagedLaneForGhost,
-            handCards,
-            hasPlayerBoard,
-            remainingAllowances,
-            keyboardTransitionActive,
-            noZeroOrdinal,
-        };
-        this.state = this._emptyKeyboardSelection();
-        this._focusArrow = null;
-        const raw = Number.parseInt(
-            document.getElementById('turnLimits')?.dataset.focusedHandCard ?? '',
-            10,
-        );
-        this.persistedHandSlot = Number.isInteger(raw) && raw >= 1 ? raw : 1;
-    }
-
-    _emptyKeyboardSelection() {
-        return {
-            selectedCard: null,
-            cardId: null,
-            sourceLane: null,
-            sourceOrdinal: null,
-            laneValue: null,
-            currentLane: null,
-            hologram: null,
-            rotation: null,
-            digitBuffer: "",
-            ghostFlip: false,
-            lanePreviewActive: false,
-            mouseSelecting: false,
-            hoveredLaneValue: null,
-        };
-    }
-
-    _isPlayableKeyboardCard_Legacy(card) {
-        return this._predicates.isPlayableKeyboardCard(card);
-    }
-
-    _isStagedGhost_Legacy(card) {
-        return this._predicates.isStagedGhost(card);
-    }
-
-    _isOrderableKeyboardCard_Legacy(card) {
-        return this._predicates.isOrderableKeyboardCard(card);
-    }
-
-    _isGhostFlipCandidate_Legacy(card) {
-        return this._predicates.isGhostFlipCandidate(card);
-    }
-
-    _stagedLaneForGhost_Legacy(card) {
-        return this._predicates.stagedLaneForGhost(card);
-    }
-
-    _handCardForId_Legacy(cardId) {
-        return this._predicates.handCardForId(cardId);
-    }
-
-    _noZeroOrdinal(buffer) {
-        return this._predicates.noZeroOrdinal(buffer);
-    }
-
-    playableKeyboardCards() {
-        const { hasPlayerBoard, keyboardTransitionActive, remainingAllowances, handCards } = this._predicates;
-        if (
-            !hasPlayerBoard() ||
-            keyboardTransitionActive() ||
-            remainingAllowances().plays <= 0
-        ) return [];
-        return handCards().filter(card => this._isPlayableKeyboardCard_Legacy(card));
-    }
-
-    orderableKeyboardCards() {
-        const { hasPlayerBoard, keyboardTransitionActive, handCards } = this._predicates;
-        if (!hasPlayerBoard() || keyboardTransitionActive()) return [];
-        return handCards().filter(card => this._isOrderableKeyboardCard_Legacy(card));
-    }
-
-    flipKeyboardFocusedCard(event) {
-        if (this._predicates.keyboardTransitionActive()) return;
-        const card = this._keyboardFlipTarget(event);
-        if (!card || event.repeat) return;
-        const laneValue = this.parent._laneValueForCard(card);
-        if (
-            laneValue == null ||
-            this._predicates.remainingAllowances().flips <= 0 ||
-            card.classList.contains('blocked') ||
-            card.closest('.blocked') ||
-            card.classList.contains('ghost')
-        ) return;
-        event.preventDefault();
-        this.parent.onFaceDownCardClick(event, laneValue);
-    }
-
-    _keyboardFlipTarget(event) {
-        for (const candidate of [event.target, document.activeElement]) {
-            if (!candidate || typeof candidate.closest !== 'function') continue;
-            const card = candidate.closest(
-                '.playerBoard ul.cardRow li.cardContainer.faceDown, ' +
-                '.hologram.keyboard-staged .cardContainer.faceDown'
-            );
-            if (card) return card;
-        }
-        return null;
-    }
-
-    _keyboardHologramRow(laneValue) {
-        const zone = this.parent.dropZones.get(laneValue)?.element;
-        return zone?.closest('li.lane')?.querySelector('.hologramRow') || null;
-    }
-
-    _selectGhostFlipCard(card, digitBuffer) {
-        const laneValue = this._stagedLaneForGhost_Legacy(card);
-        const cardIdInput = this.parent._cardIdInput(card);
-        if (!laneValue || !cardIdInput?.value) return false;
-
-        this.clearKeyboardSelection();
-        this.parent._persistHandSlot(digitBuffer);
-        card.classList.add('keyboard-selected');
-        card.dataset.keyboardSelected = 'true';
-        card.setAttribute('aria-selected', 'true');
-        if (typeof card.focus === 'function') card.focus({ preventScroll: true });
-        this.state = {
-            selectedCard: card,
-            cardId: cardIdInput.value,
-            sourceLane: card.dataset.sourceLane || '0',
-            sourceOrdinal: card.dataset.sourceOrdinal || '0',
-            laneValue,
-            currentLane: laneValue,
-            hologram: null,
-            rotation: null,
-            digitBuffer,
-            ghostFlip: true,
-            lanePreviewActive: false,
-        };
-        return true;
-    }
-
-    _confirmGhostFlipSelection(event = null) {
-        const selection = this.state;
-        const card = selection.selectedCard;
-        if (!selection.ghostFlip || !this._isGhostFlipCandidate_Legacy(card)) {
-            this.clearKeyboardSelection();
-            return false;
-        }
-        if (!this.parent._ghostFlipInteractionAllowed(event)) return false;
-
-        const cardId = selection.cardId;
-        const laneValue = selection.laneValue;
-        this.parent.createupdateCookie(cardId, laneValue, true, selection.sourceLane, selection.sourceOrdinal);
-
-        const stagedCard = document.querySelector(
-            `.hologram[data-staged-for-card-id="${CSS.escape(cardId)}"] .cardContainer`
-        );
-        if (stagedCard) {
-            stagedCard.classList.remove('faceDown');
-            const cardFace = stagedCard.querySelector(':scope > .card');
-            if (cardFace) cardFace.classList.remove('back');
-            stagedCard.removeAttribute('tabindex');
-            stagedCard.dataset.stagedFlipped = 'true';
-        }
-        card.dataset.stagedFlipped = 'true';
-        card.classList.add('ghost-flipped');
-        this.parent._recordStagedTurnAction('flips');
-        this.clearKeyboardSelection();
-        return true;
-    }
-
-    selectKeyboardCard(card, digitBuffer = this.state.digitBuffer) {
-        const { hasPlayerBoard, keyboardTransitionActive, remainingAllowances } = this._predicates;
-        if (!hasPlayerBoard()) return false;
-        if (keyboardTransitionActive()) {
-            this.clearKeyboardSelection();
-            return false;
-        }
-        if (this._isGhostFlipCandidate_Legacy(card)) {
-            return this._selectGhostFlipCard(card, digitBuffer);
-        }
-        if (remainingAllowances().plays <= 0) {
-            this.clearKeyboardSelection();
-            return false;
-        }
-        if (!this._isPlayableKeyboardCard_Legacy(card)) return false;
-        const laneValue = this.parent._cardLaneValue(card);
-        const holoRow = laneValue ? this._keyboardHologramRow(laneValue) : null;
-        if (!laneValue || !holoRow) return false;
-
-        const hologram = this.parent._buildPlayHologram(card, laneValue, true);
-        if (!hologram) return false;
-
-        this.clearKeyboardSelection();
-        this.parent._persistHandSlot(digitBuffer);
-        holoRow.appendChild(hologram);
-        card.classList.add('keyboard-selected');
-        card.dataset.keyboardSelected = 'true';
-        card.setAttribute('aria-selected', 'true');
-        if (typeof card.focus === 'function') card.focus({ preventScroll: true });
-        if (document.activeElement === card) this.onFocusIn(card);
-        const cardIdInput = this.parent._cardIdInput(card);
-        this.state = {
-            selectedCard: card,
-            cardId: cardIdInput.value,
-            sourceLane: card.dataset.sourceLane || '0',
-            sourceOrdinal: card.dataset.sourceOrdinal || '0',
-            laneValue,
-            currentLane: laneValue,
-            hologram,
-            rotation: hologram.style.getPropertyValue('--card-rotation'),
-            digitBuffer,
-            lanePreviewActive: true,
-        };
-        return true;
-    }
-
-    moveKeyboardSelection(laneValue) {
-        const selection = this.state;
-        const parsedLane = Number.parseInt(laneValue, 10);
-        if (
-            !selection.selectedCard ||
-            !Number.isInteger(parsedLane) ||
-            parsedLane < 1 ||
-            parsedLane > 4 ||
-            !this.parent.dropZones.has(parsedLane)
-        ) return false;
-        if (
-            this._predicates.keyboardTransitionActive() ||
-            this._predicates.remainingAllowances().plays <= 0 ||
-            !this._isPlayableKeyboardCard_Legacy(selection.selectedCard)
-        ) {
-            this.clearKeyboardSelection();
-            return false;
-        }
-
-        const holoRow = this._keyboardHologramRow(parsedLane);
-        const hologram = this.parent._buildPlayHologram(
-            selection.selectedCard,
-            parsedLane,
-            true,
-            selection.rotation,
-        );
-        if (!holoRow || !hologram) return false;
-
-        if (selection.hologram?.parentNode) selection.hologram.remove();
-        holoRow.appendChild(hologram);
-        selection.hologram = hologram;
-        selection.laneValue = parsedLane;
-        selection.currentLane = parsedLane;
-        this._refreshFocusArrowAfterLaneMove(selection.selectedCard);
-        return true;
-    }
-
-    _refreshFocusArrowAfterLaneMove(card) {
-        if (!this._focusArrow || this._focusArrow.source !== card) return;
-        this.onFocusOut(card);
-        this.onFocusIn(card);
-    }
-
-    confirmKeyboardSelection(laneValue = null) {
-        if (!this.state.selectedCard) return false;
-        if (
-            this._predicates.keyboardTransitionActive() ||
-            this._predicates.remainingAllowances().plays <= 0 ||
-            !this._isPlayableKeyboardCard_Legacy(this.state.selectedCard)
-        ) {
-            this.clearKeyboardSelection();
-            return false;
-        }
-
-        const requestedLane = laneValue == null
-            ? this.state.currentLane
-            : Number.parseInt(laneValue, 10);
-        if (!Number.isInteger(requestedLane) || requestedLane < 1 || requestedLane > 4) {
-            return false;
-        }
-        if (requestedLane !== this.state.currentLane && !this.moveKeyboardSelection(requestedLane)) {
-            return false;
-        }
-
-        const selection = this.state;
-        const card = selection.selectedCard;
-        if (
-            !card ||
-            !selection.hologram ||
-            !selection.hologram.parentNode ||
-            !this._isPlayableKeyboardCard_Legacy(card) ||
-            this._predicates.keyboardTransitionActive() ||
-            this._predicates.remainingAllowances().plays <= 0
-        ) {
-            this.clearKeyboardSelection();
-            return false;
-        }
-
-        selection.hologram.remove();
-        const hologram = this.parent._buildPlayHologram(card, requestedLane, false, selection.rotation);
-        this._keyboardHologramRow(requestedLane).appendChild(hologram);
-        hologram.classList.add('keyboard-staged');
-        hologram.dataset.keyboardStaged = 'true';
-
-        const staged = this.parent._stagePlay(card, requestedLane, hologram, true, selection);
-        hologram.dataset.stagedForCardId = selection.cardId;
-        if (staged) this._mirrorStagedFocus(card, hologram);
-        return staged;
-    }
-
-    clearKeyboardSelection({removePreview = true} = {}) {
-        const selection = this.state;
-        const card = selection.selectedCard;
-        if (this._focusArrow) {
-            this._focusArrow.arrow.remove();
-            this._focusArrow = null;
-        }
-        this.state = this._emptyKeyboardSelection();
-        if (card) {
-            this._clearSelectionStyling(card);
-            const activeElement = document.activeElement;
-            if (activeElement && (activeElement === card || card.contains(activeElement))) {
-                activeElement.blur();
-            }
-        }
-        if (removePreview && selection.hologram?.parentNode) selection.hologram.remove();
-    }
-
-    _clearSelectionStyling(card) {
-        card.classList.remove('keyboard-selected');
-        delete card.dataset.keyboardSelected;
-        if (card.getAttribute('aria-selected') === 'true') {
-            card.removeAttribute('aria-selected');
-        }
-    }
-
-    navigate(direction, fromElement) {
-        const region = this.navigator.regionFor(fromElement);
-        if (region === null) return false;
-
-        let target = null;
-        let isHandCard = false;
-        if (region === 'hand' && direction === 'ArrowUp') {
-            target = this.navigator.firstFieldCard();
-        } else if (region === 'hand' && direction === 'ArrowDown') {
-            target = this.navigator.endTurnButton();
-        } else if (region === 'hand' && (direction === 'ArrowLeft' || direction === 'ArrowRight')) {
-            const handStep = direction === 'ArrowRight' ? 1 : -1;
-            if (this.navigator.handArrowAtBoundary(fromElement, handStep)) {
-                target = this.navigator.handArrowExitButton(handStep);
-            } else {
-                target = this.navigator.nextHandCard(fromElement, handStep);
-                isHandCard = true;
-            }
-        } else if (region === 'field' && direction === 'ArrowUp') {
-            target = this.navigator.endTurnButton();
-        } else if (region === 'field' && (direction === 'ArrowLeft' || direction === 'ArrowRight')) {
-            target = this.navigator.nextFieldCard(fromElement, direction === 'ArrowRight' ? 1 : -1);
-        } else if (region === 'field' && direction === 'ArrowDown') {
-            target = this.navigator.handCardAt(this.persistedHandSlot);
-            isHandCard = true;
-        } else if (region === 'end-turn' && direction === 'ArrowUp') {
-            target = this.navigator.handCardAt(this.persistedHandSlot);
-            isHandCard = true;
-        } else if (region === 'end-turn' && direction === 'ArrowDown') {
-            target = this.navigator.drawButton();
-        } else if (region === 'end-turn' && direction === 'ArrowRight') {
-            target = this.navigator.lastFocusableOrderableHandCard();
-        } else if (region === 'draw' && direction === 'ArrowUp') {
-            target = this.navigator.endTurnButton();
-        } else if (region === 'draw' && direction === 'ArrowDown') {
-            target = this.navigator.handCardAt(this.persistedHandSlot);
-            isHandCard = true;
-        } else if (region === 'draw' && direction === 'ArrowLeft') {
-            target = this.navigator.firstFocusableOrderableHandCard();
-        }
-        if (!target) return false;
-
-        if (isHandCard) {
-            let ordinal = this.persistedHandSlot;
-            if (region === 'hand' && (direction === 'ArrowLeft' || direction === 'ArrowRight')) {
-                const targetIndex = this.system.playableKeyboardCards().indexOf(target);
-                if (targetIndex >= 0) ordinal = targetIndex + 1;
-            }
-            if (this.system.selectKeyboardCard(target, String(ordinal))) return true;
-            if (typeof target.focus !== 'function') return false;
-            target.focus({ preventScroll: true });
-            return true;
-        }
-        if (typeof target.focus !== 'function') return false;
-        target.focus({ preventScroll: true });
-        return true;
-    }
-
-    _mirrorStagedFocus(card, hologram) {
-        const ghostCard = hologram.querySelector('.cardContainer');
-        if (!ghostCard) return;
-        card.addEventListener('focusin', () => ghostCard.classList.add('keyboard-selected'));
-        card.addEventListener('focusout', () => ghostCard.classList.remove('keyboard-selected'));
-    }
-
-    onFocusIn(card) {
-        if (!card) return;
-        this._restoreSelectionStylingOnFocus(card);
-        const flight = this.parent._focusArrowFlight(card);
-        if (!flight) return;
-        const target = flight.origin === card ? flight.target : flight.origin;
-        if (
-            this._focusArrow &&
-            this._focusArrow.source === card &&
-            this._focusArrow.target === target
-        ) return;
-        if (this._focusArrow) {
-            this._focusArrow.arrow.remove();
-            this._focusArrow = null;
-        }
-        this._focusArrow = {
-            source: card,
-            target,
-            arrow: this.parent._createFocusArrow(flight.origin, flight.target),
-        };
-    }
-
-    onFocusOut(card, relatedTarget) {
-        this._clearFocusArrow(card);
-        if (relatedTarget === undefined) return;
-        this._clearSelectionStylingAfterFocusLoss(card, relatedTarget);
-    }
-
-    _clearFocusArrow(card) {
-        if (!this._focusArrow) return;
-        if (this._focusArrow.source !== card) return;
-        this._focusArrow.arrow.remove();
-        this._focusArrow = null;
-    }
-
-    _restoreSelectionStylingOnFocus(card) {
-        if (this.state.selectedCard !== card || card.classList.contains('keyboard-selected')) return;
-        card.classList.add('keyboard-selected');
-        card.dataset.keyboardSelected = 'true';
-        card.setAttribute('aria-selected', 'true');
-    }
-
-    _clearSelectionStylingAfterFocusLoss(card, relatedTarget) {
-        const selectedCard = this.state.selectedCard;
-        if (!selectedCard) return;
-        if (!this._isWithinSelectionFocusRegion(selectedCard, card)) return;
-        if (this._isWithinSelectionFocusRegion(selectedCard, relatedTarget)) return;
-        if (this._isPlayedToLane(selectedCard)) return;
-        this._clearSelectionStyling(selectedCard);
-    }
-
-    _isWithinSelectionFocusRegion(selectedCard, element) {
-        if (!element) return false;
-        if (element === selectedCard) return true;
-        if (typeof selectedCard.contains === 'function' && selectedCard.contains(element)) return true;
-        const clone = this.parent._focusArrowTarget(selectedCard);
-        if (!clone) return false;
-        return clone === element ||
-            (typeof clone.contains === 'function' && clone.contains(element));
-    }
-
-    _isPlayedToLane(card) {
-        if (this._stagedLaneForGhost_Legacy(card)) return true;
-        const cardId = this.parent._cardIdInput(card)?.value;
-        if (!cardId) return false;
-        return Boolean(document.querySelector(
-            `.hologram[data-staged-for-card-id="${CSS.escape(cardId)}"]`
-        ));
-    }
-}
 
 class CardDragDropSystem {
     constructor() {
@@ -749,8 +32,8 @@ class CardDragDropSystem {
         this.lastDragEndedAt = 0;
         this.touchDrag = null;
         const shortcutHoldMs = this._shortcutHoldDuration();
-        this.endTurnHold = new ShortcutHoldAction({duration: shortcutHoldMs});
-        this.drawHold = new ShortcutHoldAction({duration: shortcutHoldMs});
+        this.endTurnHold = new window.ShortcutHoldAction({duration: shortcutHoldMs});
+        this.drawHold = new window.ShortcutHoldAction({duration: shortcutHoldMs});
         this.init();
     }
 
@@ -789,91 +72,8 @@ class CardDragDropSystem {
         this.setupFaceDownCardClickListeners();
         this.setupKeyboardSelection();
 
-        const handCardForId = (cardId) => this.playerHandCards().find(card => {
-            const input = this._cardIdInput(card);
-            return input && String(input.value) === String(cardId);
-        }) || null;
-
-        const isPlayableKeyboardCard = (card) => {
-            if (!card || !card.matches('li.cardContainer')) return false;
-            if (!this.playerHandCards().includes(card)) return false;
-            if (card.closest('.enemyBoard, .enemyDeckHand, .enemyHand')) return false;
-            if (card.classList.contains('blocked') || card.closest('.blocked')) return false;
-            if (card.classList.contains('ghost') || card.closest('.ghost')) return false;
-            if (card.classList.contains('staged') || card.dataset.staged === 'true') return false;
-            if (card.classList.contains('loading') || card.closest('.loading')) return false;
-            if (card.getAttribute('draggable') !== 'true') return false;
-            if (card.matches('[aria-disabled="true"], :disabled') || card.querySelector(':disabled')) return false;
-            const cardIdInput = this._cardIdInput(card);
-            return Boolean(cardIdInput?.value);
-        };
-
-        const isStagedGhost = (card) => {
-            if (!card || !card.matches('li.cardContainer')) return false;
-            if (!this.playerHandCards().includes(card)) return false;
-            if (card.closest('.enemyBoard, .enemyDeckHand, .enemyHand')) return false;
-            if (card.classList.contains('blocked') || card.closest('.blocked')) return false;
-            if (!card.classList.contains('ghost')) return false;
-            if (card.classList.contains('loading') || card.closest('.loading')) return false;
-            const cardIdInput = this._cardIdInput(card);
-            return Boolean(cardIdInput?.value);
-        };
-
-        const isOrderableKeyboardCard = (card) => {
-            if (!card || !card.matches('li.cardContainer')) return false;
-            if (isPlayableKeyboardCard(card)) return true;
-            return isStagedGhost(card);
-        };
-
-        const stagedLaneForGhost = (card) => {
-            const stored = Number.parseInt(card.dataset.stagedLane, 10);
-            if (stored >= 1 && stored <= 4) return stored;
-            return null;
-        };
-
-        const isGhostFlipCandidate = (card) => {
-            if (!card || !card.matches('li.cardContainer')) return false;
-            if (!this.playerHandCards().includes(card)) return false;
-            if (card.closest('.enemyBoard, .enemyDeckHand, .enemyHand')) return false;
-            if (card.classList.contains('blocked') || card.closest('.blocked')) return false;
-            if (!card.classList.contains('ghost')) return false;
-            if (card.dataset.stagedFlipped === 'true') return false;
-            if (card.classList.contains('loading') || card.closest('.loading')) return false;
-            if (this.remainingAllowances().flips <= 0) return false;
-            if (!stagedLaneForGhost(card)) return false;
-            const cardIdInput = this._cardIdInput(card);
-            return Boolean(cardIdInput?.value);
-        };
-
-        const handCards = () => this.playerHandCards();
-        const hasPlayerBoard = () => this._hasPlayerBoard();
-        const remainingAllowances = () => this.remainingAllowances();
-        const keyboardTransitionActive = () => this._keyboardTransitionActive();
-
-        const noZeroOrdinal = (buffer) => {
-            if (!/^[1-9]+$/.test(buffer)) return null;
-            let ordinal = 0;
-            for (const character of buffer) {
-                ordinal = ordinal * 9 + Number.parseInt(character, 10);
-                if (!Number.isSafeInteger(ordinal)) return Number.POSITIVE_INFINITY;
-            }
-            return ordinal;
-        };
-
-        this._keyboardSelectionControl = new KeyboardSelectionControl({
-            parent: this,
-            isPlayableKeyboardCard,
-            isStagedGhost,
-            isOrderableKeyboardCard,
-            isGhostFlipCandidate,
-            handCardForId,
-            stagedLaneForGhost,
-            handCards,
-            hasPlayerBoard,
-            remainingAllowances,
-            keyboardTransitionActive,
-            noZeroOrdinal,
-        });
+        this._keyboardSelectionControl = new window.KeyboardSelectionControl(this);
+        this.keyRoutes = this._buildKeyRoutes();
         this.applyTurnAffordances();
     }
 
@@ -885,7 +85,9 @@ class CardDragDropSystem {
     _shortcutHoldDuration() {
         const rawMs = document.querySelector('.playerScreen')?.dataset?.shortcutHoldMs;
         const parsedMs = Number.parseInt(rawMs, 10);
-        return Number.isFinite(parsedMs) && parsedMs >= 0 ? parsedMs : SHORTCUT_HOLD_DEFAULT_MS;
+        return Number.isFinite(parsedMs) && parsedMs >= 0
+            ? parsedMs
+            : window.ShortcutHoldAction.DEFAULT_DURATION_MS;
     }
 
     setupEndTurnFocusSubmit() {
@@ -948,10 +150,6 @@ class CardDragDropSystem {
         )).filter(card => card.closest('.enemyBoard, .enemyDeckHand, .enemyHand') == null);
     }
 
-    playableKeyboardCards() {
-        return this._keyboardSelectionControl.playableKeyboardCards();
-    }
-
     applyTurnAffordances() {
         const remaining = this.remainingAllowances();
 
@@ -968,7 +166,7 @@ class CardDragDropSystem {
             });
         } else {
             this.playerHandCards().forEach(card => {
-                if (!card.hasAttribute('tabindex') && this._isOrderableKeyboardCard(card)) {
+                if (!card.hasAttribute('tabindex') && this.control.isOrderableKeyboardCard(card)) {
                     card.setAttribute('tabindex', '0');
                 }
             });
@@ -1066,9 +264,9 @@ class CardDragDropSystem {
     }
 
     onDropZoneMouseEnter(event, laneValue) {
-        const state = this._keyboardSelectionControl?.state;
+        const state = this.control?.state;
         if (!state?.mouseSelecting) return;
-        if (!this._isPlayableKeyboardCard(state.selectedCard)) return;
+        if (!this.control.isPlayableKeyboardCard(state.selectedCard)) return;
         if (this.remainingAllowances().plays <= 0) return;
         state.hoveredLaneValue = laneValue;
         if (state.hologram?.parentNode) state.hologram.remove();
@@ -1086,7 +284,7 @@ class CardDragDropSystem {
     }
 
     onDropZoneMouseLeave(event, laneValue) {
-        const state = this._keyboardSelectionControl?.state;
+        const state = this.control?.state;
         if (!state?.mouseSelecting) return;
         if (state.hoveredLaneValue !== laneValue) return;
         state.hoveredLaneValue = null;
@@ -1138,8 +336,8 @@ class CardDragDropSystem {
                     this._keyboardTransitionActive() ||
                     (
                         selection.selectedCard &&
-                        !this._isPlayableKeyboardCard(selection.selectedCard) &&
-                        !this._isGhostFlipCandidate(selection.selectedCard)
+                        !this.control.isPlayableKeyboardCard(selection.selectedCard) &&
+                        !this.control.isGhostFlipCandidate(selection.selectedCard)
                     )
                 )
             ) {
@@ -1176,9 +374,9 @@ class CardDragDropSystem {
                 if (!card || !playerScreen.contains(card)) return;
                 if (card.closest('.playerScreen ul.cardRow[title="trustedCards"]')) return;
                 if (event.type === 'focusin') {
-                    this._keyboardSelectionControl.onFocusIn(card);
+                    this.control.onFocusIn(card);
                 } else {
-                    this._keyboardSelectionControl.onFocusOut(card, event.relatedTarget);
+                    this.control.onFocusOut(card, event.relatedTarget);
                 }
             };
             playerScreen.addEventListener('focusin', this.focusDelegateHandler, true);
@@ -1284,7 +482,7 @@ class CardDragDropSystem {
     }
 
     _keyboardSelectableHandCard(event) {
-        const orderableCards = this.orderableKeyboardCards();
+        const orderableCards = this.control.orderableKeyboardCards();
         if (orderableCards.length === 0) return null;
         for (const candidate of [event.target, document.activeElement]) {
             if (!candidate || typeof candidate.closest !== 'function') continue;
@@ -1332,26 +530,6 @@ class CardDragDropSystem {
             resolve: 4,
         };
         return laneNames[cardType] || null;
-    }
-
-    _isPlayableKeyboardCard(card) {
-        return this._keyboardSelectionControl._isPlayableKeyboardCard_Legacy(card);
-    }
-
-    orderableKeyboardCards() {
-        return this._keyboardSelectionControl.orderableKeyboardCards();
-    }
-
-    _isOrderableKeyboardCard(card) {
-        return this._keyboardSelectionControl._isOrderableKeyboardCard_Legacy(card);
-    }
-
-    _isGhostFlipCandidate(card) {
-        return this._keyboardSelectionControl._isGhostFlipCandidate_Legacy(card);
-    }
-
-    _handCardForId(cardId) {
-        return this._keyboardSelectionControl._handCardForId_Legacy(cardId);
     }
 
     _isEndTurnKey(event) {
@@ -1552,188 +730,238 @@ class CardDragDropSystem {
         } catch { }
     }
 
+    _laneStepFor(event) {
+        return LANE_STEP_BY_KEY[event.key] ?? 0;
+    }
+
+    _fanStepDirection(event) {
+        if (event.key === '+' || event.key === '=' || event.code === 'NumpadAdd') return 1;
+        if (event.key === '-' || event.key === '_' || event.code === 'NumpadSubtract') return -1;
+        return 0;
+    }
+
     onKeyboardKeyDown(event) {
         if (event.defaultPrevented) return;
-        if (event.key === '`' || (event.code === 'Backquote' && event.key !== '~')) {
-            const target = event.target || document.activeElement;
-            if (this._isTextControlTarget(target) || this._isTextControlTarget(document.activeElement)) {
-                event.preventDefault();
-                return;
-            }
-            event.preventDefault();
-            this.toggleDebugParagraphOverlay();
-            return;
+        for (const route of this.keyRoutes) {
+            if (!route.guard(event)) continue;
+            route.run(event);
+            if (!route.fallThrough) return;
         }
-        if (this._isEndTurnKey(event)) {
-            this.onEndTurnKeyDown(event);
-            return;
-        }
-        if (this._isDrawKey(event)) {
-            this.onDrawKeyDown(event);
-            return;
-        }
-        const key = event.key;
-        if (
-            this.keyboardSelection.selectedCard &&
-            !this._isPlayableKeyboardCard(this.keyboardSelection.selectedCard) &&
-            !this._isGhostFlipCandidate(this.keyboardSelection.selectedCard)
-        ) {
-            this.clearKeyboardSelection();
-        }
-        const activeSelection = this.keyboardSelection.selectedCard || this.keyboardSelection.digitBuffer;
+    }
 
-        if (key === '0' || key === 'Backspace') {
-            if (!activeSelection) return;
-            this._cancelKeyboardSelectionFromEvent(event);
-            return;
-        }
+    _buildKeyRoutes() {
+        return [
+            {
+                name: 'overlay-toggle',
+                guard: (event) =>
+                    event.key === '`' || (event.code === 'Backquote' && event.key !== '~'),
+                run: (event) => {
+                    const target = event.target || document.activeElement;
+                    if (
+                        this._isTextControlTarget(target) ||
+                        this._isTextControlTarget(document.activeElement)
+                    ) {
+                        event.preventDefault();
+                        return;
+                    }
+                    event.preventDefault();
+                    this.toggleDebugParagraphOverlay();
+                },
+            },
+            {
+                name: 'end-turn-letter',
+                guard: (event) => this._isEndTurnKey(event),
+                run: (event) => this.onEndTurnKeyDown(event),
+            },
+            {
+                name: 'draw-letter',
+                guard: (event) => this._isDrawKey(event),
+                run: (event) => this.onDrawKeyDown(event),
+            },
+            {
+                name: 'invalid-selection-cleanup',
+                fallThrough: true,
+                guard: () => {
+                    const selectedCard = this.keyboardSelection.selectedCard;
+                    return Boolean(selectedCard) &&
+                        !this.control.isPlayableKeyboardCard(selectedCard) &&
+                        !this.control.isGhostFlipCandidate(selectedCard);
+                },
+                run: () => this.clearKeyboardSelection(),
+            },
+            {
+                name: 'cancel',
+                guard: (event) =>
+                    event.key === '0' || event.key === 'Backspace' || event.key === 'Escape',
+                run: (event) => {
+                    if (!this.keyboardSelection.selectedCard && !this.keyboardSelection.digitBuffer) {
+                        return;
+                    }
+                    this._cancelKeyboardSelectionFromEvent(event);
+                },
+            },
+            {
+                name: 'confirm-activate',
+                guard: (event) =>
+                    (event.key === 'Enter' || event.key === ' ') &&
+                    !this.keyboardSelection.selectedCard &&
+                    !this.keyboardSelection.digitBuffer,
+                run: (event) => {
+                    if (this._isKeyboardDrawTarget(event)) {
+                        this.rememberDrawFocusReturn(event);
+                        return;
+                    }
+                    if (this._isKeyboardEndTurnTarget(event)) {
+                        this.onEndTurnKeyDown(event);
+                        return;
+                    }
+                    const selectableHandCard = this._keyboardSelectableHandCard(event);
+                    if (!selectableHandCard) {
+                        this.control.flipKeyboardFocusedCard(event);
+                        return;
+                    }
+                    if (event.repeat) return;
+                    event.preventDefault();
+                    const ordinal = String(
+                        this.control.orderableKeyboardCards().indexOf(selectableHandCard) + 1
+                    );
+                    this.selectOrderedCard(selectableHandCard, ordinal, event);
+                },
+            },
+            {
+                name: 'confirm',
+                guard: (event) =>
+                    Boolean(this.keyboardSelection.selectedCard) &&
+                    (event.key === 'Enter' || event.key === ' ' ||
+                        event.key === 'Space' || event.key === 'Spacebar'),
+                run: (event) => {
+                    if (event.repeat) return;
+                    if (this.keyboardSelection.ghostFlip) {
+                        if (this.control.confirmGhostFlipSelection(event)) event.preventDefault();
+                        return;
+                    }
+                    const selectedCard = this.keyboardSelection.selectedCard;
+                    if (selectedCard && selectedCard.dataset.stagedFlipped === 'true') {
+                        this.clearKeyboardSelection();
+                        return;
+                    }
+                    if (!this._keyboardActionAllowed(event)) return;
+                    if (this.control.confirmKeyboardSelection()) event.preventDefault();
+                },
+            },
+            {
+                name: 'region-arrows',
+                guard: (event) =>
+                    REGION_ARROW_KEYS.has(event.key) &&
+                    !this.keyboardSelection.selectedCard &&
+                    !this.keyboardSelection.ghostFlip,
+                run: (event) => {
+                    if (!this._keyboardInteractionAllowed(event)) return;
+                    if (this.control.navigate(event.key, document.activeElement)) {
+                        event.preventDefault();
+                    }
+                },
+            },
+            {
+                name: 'lane-cycle',
+                guard: (event) => {
+                    const selection = this.keyboardSelection;
+                    return Boolean(selection.selectedCard) &&
+                        !selection.ghostFlip &&
+                        selection.lanePreviewActive &&
+                        this._laneStepFor(event) !== 0;
+                },
+                run: (event) => {
+                    if (!this._keyboardActionAllowed(event)) return;
+                    const currentLane = this.keyboardSelection.currentLane;
+                    const nextLane = ((currentLane - 1 + this._laneStepFor(event) + 4) % 4) + 1;
+                    if (this.control.moveKeyboardSelection(nextLane)) event.preventDefault();
+                },
+            },
+            {
+                name: 'hand-cycle',
+                guard: (event) => {
+                    const selection = this.keyboardSelection;
+                    return Boolean(selection.selectedCard) &&
+                        !selection.ghostFlip &&
+                        !selection.lanePreviewActive &&
+                        (event.key === 'ArrowLeft' || event.key === 'ArrowRight');
+                },
+                run: (event) => {
+                    if (!this._keyboardActionAllowed(event)) return;
+                    const eligibleCards = this.control.playableKeyboardCards();
+                    if (eligibleCards.length === 0) return;
+                    const currentIndex = eligibleCards.indexOf(this.keyboardSelection.selectedCard);
+                    const direction = event.key === 'ArrowRight' ? 1 : -1;
+                    const fallbackIndex = direction > 0 ? 0 : eligibleCards.length - 1;
+                    const nextIndex = currentIndex === -1
+                        ? fallbackIndex
+                        : (((currentIndex + direction) % eligibleCards.length) + eligibleCards.length) % eligibleCards.length;
+                    const nextCard = eligibleCards[nextIndex];
+                    this.control.clearKeyboardSelection({ removePreview: false });
+                    this.control.selectKeyboardCard(nextCard, String(nextIndex + 1));
+                    event.preventDefault();
+                },
+            },
+            {
+                name: 'fan-stepping',
+                guard: (event) => this._fanStepDirection(event) !== 0,
+                run: (event) => {
+                    if (this.keyboardSelection.ghostFlip) return;
+                    if (!this._keyboardActionAllowed(event)) return;
+                    const stepDirection = this._fanStepDirection(event);
+                    const eligibleCards = this.control.playableKeyboardCards();
+                    const activeSelection =
+                        this.keyboardSelection.selectedCard || this.keyboardSelection.digitBuffer;
+                    let stepped = false;
+                    if (!activeSelection) {
+                        if (stepDirection > 0 && eligibleCards.length > 0) {
+                            stepped = this.control.selectKeyboardCard(eligibleCards[0], '1');
+                        }
+                    } else if (eligibleCards.length >= 2) {
+                        const currentIndex = eligibleCards.indexOf(this.keyboardSelection.selectedCard);
+                        const nextIndex =
+                            (((currentIndex + stepDirection) % eligibleCards.length) +
+                                eligibleCards.length) % eligibleCards.length;
+                        stepped = this.control.selectKeyboardCard(
+                            eligibleCards[nextIndex],
+                            String(nextIndex + 1),
+                        );
+                    }
+                    if (stepped) event.preventDefault();
+                },
+            },
+            {
+                name: 'digit-selection',
+                guard: (event) => !event.repeat && DIGIT_KEY_PATTERN.test(event.key),
+                run: (event) => {
+                    const orderableCards = this.control.orderableKeyboardCards();
+                    if (orderableCards.length === 0) return;
 
-        if (key === 'Escape') {
-            if (!activeSelection) return;
-            this._cancelKeyboardSelectionFromEvent(event);
-            return;
-        }
-
-        if (!activeSelection && (key === 'Enter' || key === ' ')) {
-            if (this._isKeyboardDrawTarget(event)) {
-                this.rememberDrawFocusReturn(event);
-                return;
-            }
-            if (this._isKeyboardEndTurnTarget(event)) {
-                this.onEndTurnKeyDown(event);
-                return;
-            }
-            const selectableHandCard = this._keyboardSelectableHandCard(event);
-            if (!selectableHandCard) {
-                this.flipKeyboardFocusedCard(event);
-                return;
-            }
-            if (event.repeat) return;
-            event.preventDefault();
-            const ordinal = String(this.orderableKeyboardCards().indexOf(selectableHandCard) + 1);
-            this.selectOrderedCard(selectableHandCard, ordinal, event);
-            return;
-        }
-
-        if (
-            this.keyboardSelection.selectedCard &&
-            (key === 'Enter' || key === ' ' || key === 'Space' || key === 'Spacebar')
-        ) {
-            if (event.repeat) return;
-            if (this.keyboardSelection.ghostFlip) {
-                if (this._keyboardSelectionControl._confirmGhostFlipSelection(event)) event.preventDefault();
-                return;
-            }
-            const selection = this.keyboardSelection;
-            if (
-                selection.selectedCard &&
-                selection.selectedCard.dataset.stagedFlipped === 'true'
-            ) {
-                this.clearKeyboardSelection();
-                return;
-            }
-            if (!this._keyboardActionAllowed(event)) return;
-            if (this.confirmKeyboardSelection()) event.preventDefault();
-            return;
-        }
-
-        if (
-            (key === 'ArrowUp' || key === 'ArrowDown' || key === 'ArrowLeft' || key === 'ArrowRight') &&
-            !this.keyboardSelection.selectedCard &&
-            !this.keyboardSelection.ghostFlip
-        ) {
-            if (!this._keyboardInteractionAllowed(event)) return;
-            if (this.control.navigate(key, document.activeElement)) event.preventDefault();
-            return;
-        }
-
-        const laneStep = {
-            ArrowLeft: -1,
-            ArrowUp: -1,
-            ArrowRight: 1,
-            ArrowDown: 1,
-        }[key];
-        if (
-            this.keyboardSelection.selectedCard &&
-            !this.keyboardSelection.ghostFlip &&
-            this.keyboardSelection.lanePreviewActive &&
-            laneStep
-        ) {
-            if (!this._keyboardActionAllowed(event)) return;
-            const currentLane = this.keyboardSelection.currentLane;
-            const nextLane = ((currentLane - 1 + laneStep + 4) % 4) + 1;
-            if (this.moveKeyboardSelection(nextLane)) event.preventDefault();
-            return;
-        }
-
-        if (
-            this.keyboardSelection.selectedCard &&
-            !this.keyboardSelection.ghostFlip &&
-            !this.keyboardSelection.lanePreviewActive &&
-            (key === 'ArrowLeft' || key === 'ArrowRight')
-        ) {
-            if (!this._keyboardActionAllowed(event)) return;
-            const eligibleCards = this.playableKeyboardCards();
-            if (eligibleCards.length === 0) return;
-            const currentIndex = eligibleCards.indexOf(this.keyboardSelection.selectedCard);
-            const direction = key === 'ArrowRight' ? 1 : -1;
-            const fallbackIndex = direction > 0 ? 0 : eligibleCards.length - 1;
-            const nextIndex = currentIndex === -1
-                ? fallbackIndex
-                : (((currentIndex + direction) % eligibleCards.length) + eligibleCards.length) % eligibleCards.length;
-            const nextCard = eligibleCards[nextIndex];
-            this._keyboardSelectionControl.clearKeyboardSelection({ removePreview: false });
-            this._keyboardSelectionControl.selectKeyboardCard(nextCard, String(nextIndex + 1));
-            event.preventDefault();
-            return;
-        }
-
-        // Held +/- repeats intentionally cycle through the fan, unlike other keys.
-        const stepDirection =
-            (key === '+' || key === '=' || event.code === 'NumpadAdd') ? 1 :
-            ((key === '-' || key === '_' || event.code === 'NumpadSubtract') ? -1 : 0);
-        if (stepDirection !== 0) {
-            if (this.keyboardSelection.ghostFlip) return;
-            if (!this._keyboardActionAllowed(event)) return;
-            const eligibleCards = this.playableKeyboardCards();
-            let stepped = false;
-            if (!activeSelection) {
-                if (stepDirection > 0 && eligibleCards.length > 0) {
-                    stepped = this.selectKeyboardCard(eligibleCards[0], '1');
-                }
-            } else if (eligibleCards.length >= 2) {
-                const currentIndex = eligibleCards.indexOf(this.keyboardSelection.selectedCard);
-                const nextIndex =
-                    (((currentIndex + stepDirection) % eligibleCards.length) +
-                        eligibleCards.length) % eligibleCards.length;
-                stepped = this.selectKeyboardCard(eligibleCards[nextIndex], String(nextIndex + 1));
-            }
-            if (stepped) event.preventDefault();
-            return;
-        }
-
-        if (event.repeat || !/^[1-9]$/.test(key)) return;
-
-        const orderableCards = this.orderableKeyboardCards();
-        if (orderableCards.length === 0) return;
-
-        event.preventDefault();
-        const digitBuffer = `${this.keyboardSelection.digitBuffer}${key}`;
-        this.keyboardSelection.digitBuffer = digitBuffer;
-        const ordinal = this._keyboardSelectionControl._noZeroOrdinal(digitBuffer);
-        if (ordinal) {
-            if (ordinal <= orderableCards.length) {
-                this.selectOrderedCard(orderableCards[ordinal - 1], digitBuffer, event);
-                return;
-            }
-        }
-        const lastDigitBuffer = digitBuffer.slice(-1);
-        const lastDigitOrdinal = this._keyboardSelectionControl._noZeroOrdinal(lastDigitBuffer);
-        if (lastDigitOrdinal && lastDigitOrdinal <= orderableCards.length) {
-            this.selectOrderedCard(orderableCards[lastDigitOrdinal - 1], lastDigitBuffer, event);
-            return;
-        }
-        this.clearKeyboardSelection();
+                    event.preventDefault();
+                    const digitBuffer = `${this.keyboardSelection.digitBuffer}${event.key}`;
+                    this.keyboardSelection.digitBuffer = digitBuffer;
+                    const ordinal = this.control.noZeroOrdinal(digitBuffer);
+                    if (ordinal) {
+                        if (ordinal <= orderableCards.length) {
+                            this.selectOrderedCard(orderableCards[ordinal - 1], digitBuffer, event);
+                            return;
+                        }
+                    }
+                    const lastDigitBuffer = digitBuffer.slice(-1);
+                    const lastDigitOrdinal = this.control.noZeroOrdinal(lastDigitBuffer);
+                    if (lastDigitOrdinal && lastDigitOrdinal <= orderableCards.length) {
+                        this.selectOrderedCard(
+                            orderableCards[lastDigitOrdinal - 1],
+                            lastDigitBuffer,
+                            event,
+                        );
+                        return;
+                    }
+                    this.clearKeyboardSelection();
+                },
+            },
+        ];
     }
 
     toggleDebugParagraphOverlay() {
@@ -1745,36 +973,20 @@ class CardDragDropSystem {
     }
 
     selectOrderedCard(card, digitBuffer, event) {
-        if (this._isPlayableKeyboardCard(card)) {
+        if (this.control.isPlayableKeyboardCard(card)) {
             if (!this._keyboardActionAllowed(event)) return;
-            this.selectKeyboardCard(card, digitBuffer);
+            this.control.selectKeyboardCard(card, digitBuffer);
             return;
         }
-        if (this._isGhostFlipCandidate(card)) {
+        if (this.control.isGhostFlipCandidate(card)) {
             if (!this._ghostFlipInteractionAllowed(event)) return;
-            this.selectKeyboardCard(card, digitBuffer);
+            this.control.selectKeyboardCard(card, digitBuffer);
             return;
         }
         if (card.dataset.stagedFlipped === 'true' && card.classList.contains('ghost')) {
             if (typeof card.focus === 'function') card.focus({ preventScroll: true });
             this.clearKeyboardSelection();
         }
-    }
-
-    flipKeyboardFocusedCard(event) {
-        return this._keyboardSelectionControl.flipKeyboardFocusedCard(event);
-    }
-
-    selectKeyboardCard(card, digitBuffer) {
-        return this._keyboardSelectionControl.selectKeyboardCard(card, digitBuffer);
-    }
-
-    moveKeyboardSelection(laneValue) {
-        return this._keyboardSelectionControl.moveKeyboardSelection(laneValue);
-    }
-
-    confirmKeyboardSelection(laneValue = null) {
-        return this._keyboardSelectionControl.confirmKeyboardSelection(laneValue);
     }
 
     clearKeyboardSelection(opts) {
@@ -1787,7 +999,7 @@ class CardDragDropSystem {
     cancelKeyboardSelection() {
         const card = this.keyboardSelection?.selectedCard ?? null;
         this.clearKeyboardSelection();
-        if (card && this.orderableKeyboardCards().includes(card)) {
+        if (card && this.control.orderableKeyboardCards().includes(card)) {
             card.focus({ preventScroll: true });
         }
     }
@@ -1802,17 +1014,17 @@ class CardDragDropSystem {
             this.cancelKeyboardSelection();
             return;
         }
-        const orderable = this.orderableKeyboardCards();
+        const orderable = this.control.orderableKeyboardCards();
         const index = orderable.indexOf(card);
         if (index === -1) return;
-        if (this.playableKeyboardCards().includes(card)) {
+        if (this.control.playableKeyboardCards().includes(card)) {
             if (!this._keyboardActionAllowed(event)) return;
             this.selectHandCardByMouse(card, String(index + 1), event);
             return;
         }
         if (!card.classList.contains('ghost')) {
             if (!this._ghostFlipInteractionAllowed(event)) return;
-            this.selectKeyboardCard(card, String(index + 1));
+            this.control.selectKeyboardCard(card, String(index + 1));
             return;
         }
         if (card.dataset.stagedFlipped === 'true') {
@@ -1821,7 +1033,7 @@ class CardDragDropSystem {
             return;
         }
         if (!this._ghostFlipInteractionAllowed(event)) return;
-        this.selectKeyboardCard(card, String(index + 1));
+        this.control.selectKeyboardCard(card, String(index + 1));
     }
 
     selectHandCardByMouse(card, digitBuffer = this.keyboardSelection?.digitBuffer ?? '', event = null) {
@@ -1833,19 +1045,19 @@ class CardDragDropSystem {
             this.clearKeyboardSelection();
             return false;
         }
-        if (!this._isPlayableKeyboardCard(card)) return false;
+        if (!this.control.isPlayableKeyboardCard(card)) return false;
         const laneValue = this._cardLaneValue(card);
         if (!laneValue) return false;
         const cardIdInput = this._cardIdInput(card);
         if (!cardIdInput?.value) return false;
 
-        this._keyboardSelectionControl.clearKeyboardSelection();
+        this.control.clearKeyboardSelection();
         this._persistHandSlot(digitBuffer);
         card.classList.add('keyboard-selected');
         card.dataset.keyboardSelected = 'true';
         card.setAttribute('aria-selected', 'true');
         if (typeof card.focus === 'function') card.focus({ preventScroll: true });
-        this._keyboardSelectionControl.state = {
+        this.control.state = {
             selectedCard: card,
             cardId: cardIdInput.value,
             sourceLane: card.dataset.sourceLane || '0',
@@ -1867,7 +1079,7 @@ class CardDragDropSystem {
     }
 
     _updateMousePreviewCursor(event = null) {
-        const state = this._keyboardSelectionControl?.state;
+        const state = this.control?.state;
         if (!state?.mouseSelecting) return;
         let x = state.mouseCursorX;
         let y = state.mouseCursorY;
@@ -1894,22 +1106,22 @@ class CardDragDropSystem {
     }
 
     _refreshFocusArrowFromMouse() {
-        const state = this._keyboardSelectionControl?.state;
+        const state = this.control?.state;
         if (!state?.mouseSelecting || !state.selectedCard) return;
         const card = state.selectedCard;
         const target = this._mouseFocusTarget(card);
-        this._keyboardSelectionControl.onFocusOut(card);
+        this.control.onFocusOut(card);
         if (!target) return;
-        this._keyboardSelectionControl._focusArrow = {
+        this.control._focusArrow = {
             source: card,
             target,
-            arrow: this._createFocusArrow(card, target),
+            arrow: window.HologramArrows.createFocusArrow(card, target),
         };
     }
 
     _mouseFocusTarget(card) {
         if (!card) return null;
-        const state = this._keyboardSelectionControl?.state;
+        const state = this.control?.state;
         if (!state?.mouseSelecting) return null;
         if (state.hoveredLaneValue && state.hologram) {
             return state.hologram.querySelector('.cardContainer') || state.hologram;
@@ -1920,7 +1132,7 @@ class CardDragDropSystem {
     _installMouseSelectionListeners() {
         if (this._mouseSelectionListenersInstalled) return;
         this._mouseMoveHandler = (event) => {
-            const state = this._keyboardSelectionControl?.state;
+            const state = this.control?.state;
             if (!state?.mouseSelecting) return;
             this._updateMousePreviewCursor(event);
             this._refreshFocusArrowFromMouse();
@@ -1980,11 +1192,11 @@ class CardDragDropSystem {
             ([, zoneData]) => zoneData.element === zone
         )?.[0];
         if (!laneValue) return;
-        const state = this._keyboardSelectionControl?.state;
+        const state = this.control?.state;
         if (state?.mouseSelecting && state.laneValue !== laneValue) {
             this.onDropZoneMouseEnter(e, laneValue);
         }
-        if (!this.confirmKeyboardSelection(laneValue)) return;
+        if (!this.control.confirmKeyboardSelection(laneValue)) return;
 
         e.preventDefault();
         e.stopPropagation();
@@ -2030,7 +1242,7 @@ class CardDragDropSystem {
         if (!card || !touch) return;
         if (this.remainingAllowances().plays <= 0) return;
         if (this._keyboardTransitionActive()) return;
-        if (!this._isPlayableKeyboardCard(card)) return;
+        if (!this.control.isPlayableKeyboardCard(card)) return;
 
         this.touchDrag = {
             card,
@@ -2204,7 +1416,7 @@ class CardDragDropSystem {
         card.setAttribute('tabindex', '0');
         card.dataset.stagedLane = String(laneValue);
         hologram.dataset.stagedForCardId = String(cardId);
-        this._addHoverArrow(card, hologram);
+        window.HologramArrows.addHoverArrow(card, hologram);
         this._recordStagedTurnAction('plays');
         return true;
     }
@@ -2275,152 +1487,6 @@ class CardDragDropSystem {
         card.querySelectorAll('input, select, textarea').forEach(control => control.remove());
     }
 
-    _addHoverArrow(sourceEl, targetEl) {
-        let arrow = null;
-        let hideTimeout = null;
-
-        const showArrow = () => {
-            if (hideTimeout) {
-                clearTimeout(hideTimeout);
-                hideTimeout = null;
-            }
-            if (!arrow || !arrow.parentNode) {
-                arrow = this._createCurvedArrow(sourceEl, targetEl);
-                document.body.appendChild(arrow);
-            }
-            sourceEl.classList.add('hover');
-            targetEl.classList.add('hover');
-        };
-
-        const hideArrow = () => {
-            if (hideTimeout) return;
-            hideTimeout = setTimeout(() => {
-                if (arrow && arrow.parentNode) {
-                    arrow.remove();
-                }
-                arrow = null;
-                sourceEl.classList.remove('hover');
-                targetEl.classList.remove('hover');
-                hideTimeout = null;
-            }, 100);
-        };
-
-        sourceEl.addEventListener('mouseenter', showArrow);
-        sourceEl.addEventListener('mouseleave', hideArrow);
-        targetEl.addEventListener('mouseenter', showArrow);
-        targetEl.addEventListener('mouseleave', hideArrow);
-    }
-
-    _createCurvedArrow(sourceEl, targetEl) {
-        const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-        svg.classList.add('hologram-arrow');
-        svg.style.position = 'fixed';
-        svg.style.pointerEvents = 'none';
-        svg.style.zIndex = '1000';
-        svg.style.overflow = 'visible';
-        svg.style.top = '0'; //adjust
-        svg.style.left = '0';//adjust
-        svg.style.width = '100%';
-        svg.style.height = '100%';
-
-        const sourceRect = sourceEl.getBoundingClientRect();
-        const targetRect = targetEl.getBoundingClientRect();
-
-        const x1 = sourceRect.left + sourceRect.width / 2;
-        const y1 = sourceRect.top + sourceRect.height / 2;
-        const x2 = targetRect.left + targetRect.width / 2; // Adjust
-        const y2 = targetRect.top + targetRect.height / 2; // Adjust
-
-        const dx = x2 - x1;
-        const dy = y2 - y1;
-        const cx1 = x1 + dx * 0.25;
-        const cy1 = y1 + dy * 0.1 - Math.abs(dx) * 0.3;
-        const cx2 = x1 + dx * 0.75;
-        const cy2 = y1 + dy * 0.9 - Math.abs(dx) * 0.3;
-
-        const d = `M ${x1} ${y1} C ${cx1} ${cy1}, ${cx2} ${cy2}, ${x2} ${y2}`;
-
-        const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-        path.setAttribute('d', d);
-        path.setAttribute('stroke', '#ffcc00');
-        path.setAttribute('stroke-width', '3');
-        path.setAttribute('fill', 'none');
-        path.setAttribute('stroke-dasharray', '6,4');
-
-        svg.appendChild(path);
-
-        const tangentX = x2 - cx2;
-        const tangentY = y2 - cy2;
-        const angle = Math.atan2(tangentY, tangentX);
-        const arrowSize = 20;
-        const ax = x2;
-        const ay = Math.max(y2 - arrowSize * 0.35 * Math.sin(angle) - 20, y2);
-
-        const marker = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
-        marker.setAttribute('points',
-            `${ax},${ay} ${ax - arrowSize * Math.cos(angle - 0.4)},${ay - arrowSize * Math.sin(angle - 0.4)} ${ax - arrowSize * Math.cos(angle + 0.4)},${ay - arrowSize * Math.sin(angle + 0.4)}`
-        );
-        marker.setAttribute('fill', '#ffcc00');
-        svg.appendChild(marker);
-
-        return svg;
-    }
-
-    _createFocusArrow(sourceEl, targetEl) {
-        const arrow = this._createCurvedArrow(sourceEl, targetEl);
-        document.body.appendChild(arrow);
-        sourceEl.classList.add('hover');
-        targetEl.classList.add('hover');
-        return arrow;
-    }
-
-    _focusArrowTarget(card) {
-        if (!card || typeof card.closest !== 'function') return null;
-        if (card.closest('.playerScreen .deckHand')) {
-            const cardIdInput = this._cardIdInput(card);
-            const cardId = cardIdInput?.value;
-            if (!cardId) return null;
-            if (this.parent && this.state.mouseSelecting) {
-                return this.parent._mouseFocusTarget(card) || document.getElementById('mousePreviewCursor');
-            }
-            const stagedHologram = document.querySelector(
-                `.hologram[data-staged-for-card-id="${CSS.escape(cardId)}"]`
-            );
-            if (stagedHologram) return stagedHologram.querySelector('.cardContainer') || null;
-            const previewHologram = document.querySelector(
-                `.hologram.keyboard-preview[data-keyboard-preview="true"][data-source-card-id="${CSS.escape(cardId)}"]`
-            );
-            return previewHologram?.querySelector('.cardContainer') || null;
-        }
-        if (
-            card.closest('.playerScreen .playerBoard ul.cardRow') &&
-            card.dataset.stagedFlipped === 'true'
-        ) {
-            const lane = card.closest('li.lane');
-            const cardId = this._cardIdInput(card)?.value;
-            if (!cardId) return null;
-            const flipHologram = lane?.querySelector(
-                `:scope > .hologramRow > .hologram[data-flip-for-card-id="${CSS.escape(cardId)}"]`
-            );
-            return flipHologram?.querySelector('.cardContainer') || null;
-        }
-        return null;
-    }
-
-    _focusArrowFlight(card) {
-        if (!card || typeof card.closest !== 'function') return null;
-        const stagedHologram = card.closest('.playerScreen .hologram[data-staged-for-card-id]');
-        if (stagedHologram) {
-            if (!card.classList.contains('faceDown')) return null;
-            const handCard = this._handCardForId(stagedHologram.dataset.stagedForCardId);
-            if (!handCard) return null;
-            return { origin: handCard, target: card };
-        }
-        const target = this._focusArrowTarget(card);
-        if (!target) return null;
-        return { origin: card, target };
-    }
-
     onFaceDownCardClick(e, laneValue) {
         if (this.remainingAllowances().flips <= 0) return;
         const card = (e.currentTarget instanceof Element ? e.currentTarget : null)
@@ -2467,14 +1533,14 @@ class CardDragDropSystem {
                 }, { once: true });
             }
 
-            this._addHoverArrow(card, flipHologram);
+            window.HologramArrows.addHoverArrow(card, flipHologram);
         } else {
             card.classList.remove('faceDown');
             const cardDiv = card.querySelector(':scope > .card');
             if (cardDiv) cardDiv.classList.remove('back');
             card.removeAttribute('tabindex');
             card.dataset.stagedFlipped = 'true';
-            const handGhost = this._handCardForId(cardId);
+            const handGhost = this.control.handCardForId(cardId);
             if (handGhost) handGhost.dataset.stagedFlipped = 'true';
         }
 
