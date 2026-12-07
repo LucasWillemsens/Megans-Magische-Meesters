@@ -795,6 +795,8 @@ class BattleFlowTests(BattleBoardFixture):
         self.assertEqual(allowances["draws_left"], 2)
         self.assertEqual(allowances["flips_left"], 1)
         self.assertEqual(allowances["plays_left"], 3)
+        self.assertEqual(allowances["draw_headroom"], 1)
+        self.assertEqual(allowances["flip_headroom"], 2)
         self.assertEqual(allowances["int_count"], 1)
         self.assertEqual(allowances["spd_count"], 0)
         self.assertEqual(allowances["tactics"], 1)
@@ -891,13 +893,22 @@ class BattleFlowTests(BattleBoardFixture):
         response = self.client.get(board_url)
         content = response.content.decode()
 
-        self.assertIn('id="turnLimits"', content)
-        self.assertIn('data-draws-left="2"', content)
-        self.assertIn('data-plays-left="3"', content)
-        self.assertIn('data-flips-left="1"', content)
-        self.assertIn("0d", content)
-        self.assertIn("0p", content)
-        self.assertIn("0f", content)
+        carrier = re.search(r'<p[^>]*id="turnLimits".*?</p>', content, re.DOTALL)
+        self.assertIsNotNone(carrier, "board is missing its turn-state carrier paragraph")
+        carrier_markup = carrier.group(0)
+        self.assertIn('data-draws-left="2"', carrier_markup)
+        self.assertIn('data-plays-left="3"', carrier_markup)
+        self.assertIn('data-flips-left="1"', carrier_markup)
+        self.assertIn('data-draw-headroom="1"', carrier_markup)
+        self.assertIn('data-flip-headroom="2"', carrier_markup)
+        self.assertIn('data-focused-hand-card="1"', carrier_markup)
+        self.assertIn("0d", carrier_markup)
+        self.assertIn("0p", carrier_markup)
+        self.assertIn("0f", carrier_markup)
+        self.assertIn("Deck: ", carrier_markup)
+        self.assertNotIn('data-int-count', content)
+        self.assertNotIn('data-spd-count', content)
+        self.assertNotIn('data-tactics', content)
 
     def test_hand_fans_preserve_order_and_repeat_every_nine_cards(self):
         self.client.post(reverse("MMM:confirmChallenge", args=[self.game.id, self.human.id]))
@@ -4036,7 +4047,7 @@ console.log('board action sounds ok');
         self.assertIn("faceDown", content)
         self.assertIn("Flip limit reached", content)
 
-    def test_turn_counters_hidden(self):
+    def test_turn_counters_update_on_the_carrier_across_a_draw(self):
         confirm_url = reverse("MMM:confirmChallenge", args=[self.game.id, self.human.id])
         draw_url = reverse("MMM:boardAction", args=[self.game.id, self.human.id])
 
@@ -4044,11 +4055,13 @@ console.log('board action sounds ok');
         response = self.client.post(draw_url, {"action": "draw"})
         content = response.content.decode()
 
-        # id="turnCounters" hidden is in the DOM
-        self.assertContains(response, 'id="turnCounters"')
-        self.assertContains(response, "hidden")
-        # Counter text still rendered inside the hidden span
-        self.assertIn("1d", content)
+        carrier = re.search(r'<p[^>]*id="turnLimits".*?</p>', content, re.DOTALL)
+        self.assertIsNotNone(carrier, "board is missing its turn-state carrier paragraph")
+        carrier_markup = carrier.group(0)
+        self.assertIn('id="turnCounters"', carrier_markup)
+        self.assertIn("1d", carrier_markup)
+        self.assertIn("0p", carrier_markup)
+        self.assertIn("0f", carrier_markup)
 
     # ------------------------------------------------------------------
     # Disabled-button affordance tests
@@ -4466,6 +4479,9 @@ const holoRows = [];
 
 const deckHand = new FakeElement('div', 'deckHand handContainer');
 matTable.appendChild(deckHand);
+const turnCounters = new FakeElement('span');
+turnCounters.id = 'turnCounters';
+deckHand.appendChild(turnCounters);
 const handScroll = new FakeElement('div', 'hand-scroll');
 deckHand.appendChild(handScroll);
 const handList = new FakeElement('ul', 'hand');
@@ -4499,13 +4515,14 @@ endTurnForm.appendChild(endTurnButton);
 const focusedHandCardInput = new FakeElement('input');
 focusedHandCardInput.setAttribute('type', 'hidden');
 focusedHandCardInput.setAttribute('name', 'focused_hand_card');
-focusedHandCardInput.setAttribute('value', '1');
+focusedHandCardInput.setAttribute('value', '');
 endTurnForm.appendChild(focusedHandCardInput);
 
 const turnLimits = new FakeElement('div');
 turnLimits.id = 'turnLimits';
 turnLimits.dataset = {
-    intCount: '2', spdCount: '0', tactics: '0',
+    drawsLeft: '3', playsLeft: '2', flipsLeft: '1',
+    drawHeadroom: '1', flipHeadroom: '3',
     drawn: '0', played: '0', flipped: '0',
     focusedHandCard: '1',
     drawBlockedTitle: 'draw blocked',
@@ -4675,6 +4692,8 @@ assert('a finished drag clears every gesture trace',
     (documentListeners['touchmove'] ?? []).length === 0);
 assert('staging consumed one play allowance',
     system.staged.plays === 1 && system.remainingAllowances().plays === 1);
+assert('staging the play updates the carrier counters in the same step',
+    turnCounters.textContent === '( 0d 1p 0f this turn )');
 assert('dropping the card on a lane plays the card drop sound once',
     soundEvents.length === 1 && soundEvents[0] === 'card-drop');
 
@@ -4695,7 +4714,7 @@ assert('dropping the card back on the hand plays no drop sound',
     soundEvents.length === 1);
 
 nowMs += 1000;
-system.turnAllowances.played = 2;
+system.turnLimits.playsLeft = 0;
 cardTouchStart(handC, { identifier: 9, clientX: 40, clientY: 380 });
 documentTouch('touchmove', { identifier: 9, clientX: 40, clientY: 300 });
 documentTouch('touchend', { identifier: 9, clientX: 40, clientY: 300 });
@@ -4704,7 +4723,7 @@ assert('an exhausted play allowance never starts a touch drag nor stages a play'
     cookieWrites.length === 1 && !handC.classList.contains('ghost'));
 
 nowMs += 1000;
-system.turnAllowances.played = 0;
+system.turnLimits.playsLeft = 2;
 cardTouchStart(handC, { identifier: 10, clientX: 40, clientY: 380 });
 documentTouch('touchmove', { identifier: 10, clientX: 42, clientY: 300 });
 const turnPhaseEl = new FakeElement('div');
@@ -4879,7 +4898,7 @@ endTurnForm.appendChild(endTurnButton);
 const focusedHandCardInput = new FakeElement('input');
 focusedHandCardInput.setAttribute('type', 'hidden');
 focusedHandCardInput.setAttribute('name', 'focused_hand_card');
-focusedHandCardInput.setAttribute('value', '1');
+focusedHandCardInput.setAttribute('value', '');
 endTurnForm.appendChild(focusedHandCardInput);
 
 let endTurnSubmissions = 0;
@@ -4890,7 +4909,8 @@ endTurnButton.click = () => { endTurnClicks += 1; };
 const turnLimits = new FakeElement('div');
 turnLimits.id = 'turnLimits';
 turnLimits.dataset = {
-    intCount: '2', spdCount: '0', tactics: '0',
+    drawsLeft: '3', playsLeft: '2', flipsLeft: '1',
+    drawHeadroom: '1', flipHeadroom: '3',
     drawn: '0', played: '0', flipped: '0',
     focusedHandCard: '1',
     drawBlockedTitle: 'draw blocked',
@@ -5572,7 +5592,7 @@ endTurnForm.appendChild(endTurnButton);
 const focusedHandCardInput = new FakeElement('input');
 focusedHandCardInput.setAttribute('type', 'hidden');
 focusedHandCardInput.setAttribute('name', 'focused_hand_card');
-focusedHandCardInput.setAttribute('value', '1');
+focusedHandCardInput.setAttribute('value', '');
 endTurnForm.appendChild(focusedHandCardInput);
 
 const fakeDocument = {
@@ -5605,7 +5625,8 @@ const fakeDocument = {
 const turnLimits = new FakeElement('div');
 turnLimits.id = 'turnLimits';
 turnLimits.dataset = {
-    intCount: '2', spdCount: '0', tactics: '0',
+    drawsLeft: '3', playsLeft: '2', flipsLeft: '1',
+    drawHeadroom: '1', flipHeadroom: '3',
     drawn: '0', played: '0', flipped: '0',
     focusedHandCard: '1',
     drawBlockedTitle: 'draw blocked',
@@ -5843,7 +5864,8 @@ endTurnButton.focus = () => { fakeDocument.activeElement = endTurnButton; };
 const turnLimits = new FakeElement('div');
 turnLimits.id = 'turnLimits';
 turnLimits.dataset = {
-    intCount: '2', spdCount: '0', tactics: '0',
+    drawsLeft: '3', playsLeft: '2', flipsLeft: '1',
+    drawHeadroom: '1', flipHeadroom: '3',
     drawn: '0', played: '0', flipped: '0',
     focusedHandCard: '1',
     drawBlockedTitle: 'draw blocked',
@@ -6495,7 +6517,8 @@ const makeStagedPlayGhost = (stagedCardId) => {
 const turnLimits = new FakeElement('div');
 turnLimits.id = 'turnLimits';
 turnLimits.dataset = {
-    intCount: '2', spdCount: '1', tactics: '0',
+    drawsLeft: '3', playsLeft: '2', flipsLeft: '2',
+    drawHeadroom: '2', flipHeadroom: '3',
     drawn: '0', played: '0', flipped: '0',
     focusedHandCard: '1',
     drawBlockedTitle: 'draw blocked',
@@ -6727,7 +6750,8 @@ handList.appendChild(handCard);
 const turnLimits = new FakeElement('div');
 turnLimits.id = 'turnLimits';
 turnLimits.dataset = {
-    intCount: '2', spdCount: '1', tactics: '0',
+    drawsLeft: '3', playsLeft: '2', flipsLeft: '2',
+    drawHeadroom: '2', flipHeadroom: '3',
     drawn: '0', played: '0', flipped: '0',
     focusedHandCard: '1',
     drawBlockedTitle: 'draw blocked',
@@ -7165,7 +7189,7 @@ endTurnForm.appendChild(endTurnButton);
 const focusedHandCardInput = new FakeElement('input');
 focusedHandCardInput.setAttribute('type', 'hidden');
 focusedHandCardInput.setAttribute('name', 'focused_hand_card');
-focusedHandCardInput.setAttribute('value', '1');
+focusedHandCardInput.setAttribute('value', '');
 endTurnForm.appendChild(focusedHandCardInput);
 
 const fakeDocument = {
@@ -7198,7 +7222,8 @@ const fakeDocument = {
 const turnLimits = new FakeElement('div');
 turnLimits.id = 'turnLimits';
 turnLimits.dataset = {
-    intCount: '2', spdCount: '0', tactics: '0',
+    drawsLeft: '3', playsLeft: '2', flipsLeft: '1',
+    drawHeadroom: '1', flipHeadroom: '3',
     drawn: '0', played: '0', flipped: '0',
     focusedHandCard: '1',
     drawBlockedTitle: 'draw blocked',
@@ -7303,14 +7328,15 @@ assert('typed play keeps the 1-based dataset hand ordinal in the cookie',
     typedPayload.flipFaceUp === false);
 assert('the staged play cookie is scoped to the prefixed board path',
     cookieWrites[0].includes(';path=/MMM/game/1/board/1/'));
-assert('typed staging kept the 1-based focused input', focusedHandCardInput.value === '1');
+assert('typed staging kept the 1-based focused slot on the carrier',
+    turnLimits.dataset.focusedHandCard === '1');
 
 fakeDocument.activeElement = body;
 clickCard(handC);
 assert('mouse click selects the third hand card',
     state().selectedCard === handC && state().mouseSelecting === true && activeIs(handC));
-assert('mouse selection hands the focused input the 1-based clicked ordinal',
-    focusedHandCardInput.value === '3' && state().digitBuffer === '3');
+assert('mouse selection stores the clicked ordinal on the carrier',
+    turnLimits.dataset.focusedHandCard === '3' && state().digitBuffer === '3');
 assert('mouse selection stores the zero-based hand ordinal',
     state().sourceOrdinal === '2' && state().sourceLane === '0');
 assert('the hand click alone stages nothing', cookieWrites.length === 1 && handC.classList.contains('ghost') === false);
@@ -7325,6 +7351,10 @@ assert('lane click after a hand click writes the zero-based hand ordinal',
     mousePayload.sourceLane === '0' && mousePayload.sourceOrdinal === '2' &&
     mousePayload.flipFaceUp === false);
 assert('staged mouse play clears the selection', state().selectedCard === null);
+assert('the end turn form ships its focus input value-less', focusedHandCardInput.value === '');
+(endTurnForm.eventHandlers['submit'] ?? []).forEach((entry) => entry());
+assert('the end turn submit fills the focus input from the carrier',
+    focusedHandCardInput.value === '3' && turnLimits.dataset.focusedHandCard === '3');
 
 console.log('hand click then lane click ordinal flow ok');
 '''.replace('__DRAG_JS__', repr(drag_js))
@@ -8120,7 +8150,7 @@ endTurnForm.appendChild(endTurnButton);
 const focusedHandCardInput = new FakeElement('input');
 focusedHandCardInput.setAttribute('type', 'hidden');
 focusedHandCardInput.setAttribute('name', 'focused_hand_card');
-focusedHandCardInput.setAttribute('value', '1');
+focusedHandCardInput.setAttribute('value', '');
 endTurnForm.appendChild(focusedHandCardInput);
 
 const fakeDocument = {
@@ -8153,7 +8183,8 @@ const fakeDocument = {
 const turnLimits = new FakeElement('div');
 turnLimits.id = 'turnLimits';
 turnLimits.dataset = {
-    intCount: '2', spdCount: '0', tactics: '0',
+    drawsLeft: '3', playsLeft: '2', flipsLeft: '1',
+    drawHeadroom: '1', flipHeadroom: '3',
     drawn: '0', played: '0', flipped: '0',
     focusedHandCard: '1',
 };
@@ -8228,7 +8259,7 @@ fakeDocument.activeElement = body;
 
 assert('typing digit 1 selects card A', pressKey('1') && state().selectedCard === handA && activeIs(handA));
 assert('hand selection writes clone into lane 2 row', stagedClones().length === 1 && stagedClones()[0].parentNode === holoRows[1]);
-assert('selection ordinal lands in hidden input', focusedHandCardInput.value === '1');
+assert('selection ordinal lands on the carrier', turnLimits.dataset.focusedHandCard === '1');
 pressKey('0');
 assert('cancel keeps focus but clears selection', state().selectedCard === null && activeIs(handA));
 assert('ArrowUp focuses first field card', pressKey('ArrowUp') && activeIs(fieldCards[0]) && state().selectedCard === null);
@@ -8241,7 +8272,7 @@ assert('Escape again keeps focus', pressKey('Escape') && activeIs(handA));
 assert('Space re-selects the focused hand card', pressKey(' ') && state().selectedCard === handA);
 pressKey('Escape');
 assert('ArrowRight cycles to the next hand card', pressKey('ArrowRight') && state().selectedCard === handB && activeIs(handB));
-assert('cycling writes the playable ordinal to the hidden input', focusedHandCardInput.value === '2');
+assert('cycling writes the playable ordinal to the carrier', turnLimits.dataset.focusedHandCard === '2');
 pressKey('Escape');
 assert('ArrowLeft cycles back to the previous hand card', pressKey('ArrowLeft') && state().selectedCard === handA && activeIs(handA));
 pressKey('Escape');
@@ -8597,7 +8628,7 @@ playerScreen.appendChild(endTurnForm);
 const focusedHandCardInput = new FakeElement('input');
 focusedHandCardInput.setAttribute('type', 'hidden');
 focusedHandCardInput.setAttribute('name', 'focused_hand_card');
-focusedHandCardInput.setAttribute('value', '1');
+focusedHandCardInput.setAttribute('value', '');
 endTurnForm.appendChild(focusedHandCardInput);
 
 const fakeDocument = {
@@ -8624,7 +8655,8 @@ const fakeDocument = {
 const turnLimits = new FakeElement('div');
 turnLimits.id = 'turnLimits';
 turnLimits.dataset = {
-    intCount: '2', spdCount: '0', tactics: '0',
+    drawsLeft: '3', playsLeft: '2', flipsLeft: '1',
+    drawHeadroom: '1', flipHeadroom: '3',
     drawn: '0', played: '0', flipped: '0',
     focusedHandCard: '1',
 };
@@ -9093,7 +9125,7 @@ endTurnForm.appendChild(endTurnButton);
 const focusedHandCardInput = new FakeElement('input');
 focusedHandCardInput.setAttribute('type', 'hidden');
 focusedHandCardInput.setAttribute('name', 'focused_hand_card');
-focusedHandCardInput.setAttribute('value', '1');
+focusedHandCardInput.setAttribute('value', '');
 endTurnForm.appendChild(focusedHandCardInput);
 
 const fakeDocument = {
@@ -9126,7 +9158,8 @@ const fakeDocument = {
 const turnLimits = new FakeElement('div');
 turnLimits.id = 'turnLimits';
 turnLimits.dataset = {
-    intCount: '2', spdCount: '0', tactics: '0',
+    drawsLeft: '3', playsLeft: '2', flipsLeft: '1',
+    drawHeadroom: '1', flipHeadroom: '3',
     drawn: '0', played: '0', flipped: '0',
     focusedHandCard: '1',
 };
@@ -9199,12 +9232,12 @@ fakeDocument.activeElement = handA;
 assert('ArrowLeft from the first hand card focuses the draw button',
     pressKey('ArrowLeft') && activeIs(drawButton) && state().selectedCard === null);
 assert('boundary exit to the draw button writes no ordinal or preview',
-    focusedHandCardInput.value === '1' && stagedClones().length === 0);
+    turnLimits.dataset.focusedHandCard === '1' && stagedClones().length === 0);
 
 fakeDocument.activeElement = handA;
 assert('ArrowRight from the first hand card still selects the next card',
     pressKey('ArrowRight') && state().selectedCard === handB && activeIs(handB));
-assert('cycling still writes the playable ordinal', focusedHandCardInput.value === '2');
+assert('cycling still writes the playable ordinal', turnLimits.dataset.focusedHandCard === '2');
 pressKey('Escape');
 pressKey('Escape');
 assert('ArrowLeft from the middle card selects the first hand card',
@@ -9214,11 +9247,11 @@ assert('the first hand card exits left back to the draw button',
     pressKey('ArrowLeft') && activeIs(drawButton) && state().selectedCard === null && stagedClones().length === 0);
 
 fakeDocument.activeElement = handC;
-const ordinalBeforeLastExit = focusedHandCardInput.value;
+const ordinalBeforeLastExit = turnLimits.dataset.focusedHandCard;
 assert('ArrowRight from the last hand card focuses the end turn button',
     pressKey('ArrowRight') && activeIs(endTurnButton) && state().selectedCard === null);
 assert('boundary exit to the end turn button keeps no selection',
-    focusedHandCardInput.value === ordinalBeforeLastExit && stagedClones().length === 0);
+    turnLimits.dataset.focusedHandCard === ordinalBeforeLastExit && stagedClones().length === 0);
 
 fakeDocument.activeElement = handC;
 assert('ArrowLeft from the last hand card selects the middle card without wraparound',
@@ -9370,7 +9403,8 @@ const fakeDocument = {
 const turnLimits = new FakeElement('div');
 turnLimits.id = 'turnLimits';
 turnLimits.dataset = {
-    intCount: '2', spdCount: '0', tactics: '0',
+    drawsLeft: '3', playsLeft: '2', flipsLeft: '1',
+    drawHeadroom: '1', flipHeadroom: '3',
     drawn: '0', played: '0', flipped: '0',
     focusedHandCard: '1',
     drawBlockedTitle: 'draw blocked',
@@ -9442,7 +9476,7 @@ assert('draw ArrowLeft focuses the first hand card without selecting it',
     pressKey('ArrowLeft') && activeIs(handA) && state().selectedCard === null &&
     state().digitBuffer === '' && state().ghostFlip === false);
 assert('draw ArrowLeft leaves the persisted slot and lane rows untouched',
-    focusedHandCardInput.value === '1' && system.control.persistedHandSlot === 1 &&
+    turnLimits.dataset.focusedHandCard === '1' && system.control.persistedHandSlot === 1 &&
     stagedClones().length === 0);
 const guardCookieWrites = cookieWrites;
 
@@ -9451,7 +9485,7 @@ assert('end turn ArrowRight focuses the last hand card without selecting it',
     pressKey('ArrowRight') && activeIs(handC) && state().selectedCard === null &&
     state().digitBuffer === '' && state().ghostFlip === false);
 assert('end turn ArrowRight leaves the persisted slot and lane rows untouched',
-    focusedHandCardInput.value === '1' && system.control.persistedHandSlot === 1 &&
+    turnLimits.dataset.focusedHandCard === '1' && system.control.persistedHandSlot === 1 &&
     stagedClones().length === 0 && cookieWrites === guardCookieWrites);
 
 fakeDocument.activeElement = handA;
@@ -9650,7 +9684,7 @@ endTurnForm.appendChild(endTurnButton);
 const focusedHandCardInput = new FakeElement('input');
 focusedHandCardInput.setAttribute('type', 'hidden');
 focusedHandCardInput.setAttribute('name', 'focused_hand_card');
-focusedHandCardInput.setAttribute('value', '1');
+focusedHandCardInput.setAttribute('value', '');
 endTurnForm.appendChild(focusedHandCardInput);
 
 const fakeDocument = {
@@ -9683,7 +9717,8 @@ const fakeDocument = {
 const turnLimits = new FakeElement('div');
 turnLimits.id = 'turnLimits';
 turnLimits.dataset = {
-    intCount: '2', spdCount: '0', tactics: '0',
+    drawsLeft: '3', playsLeft: '2', flipsLeft: '1',
+    drawHeadroom: '1', flipHeadroom: '3',
     drawn: '0', played: '0', flipped: '0',
     focusedHandCard: '1',
 };
@@ -9757,12 +9792,12 @@ fakeDocument.activeElement = cardA;
 assert('ArrowLeft from the leftmost face-down field card is a boundary no-op',
     !pressKey('ArrowLeft') && activeIs(cardA) && state().selectedCard === null && state().digitBuffer === '');
 assert('boundary ArrowLeft writes no ordinal and stages no clones',
-    focusedHandCardInput.value === '1' && stagedCloneCount() === 2);
+    turnLimits.dataset.focusedHandCard === '1' && stagedCloneCount() === 2);
 
 assert('ArrowRight from the leftmost face-down field card reaches the rendered-right neighbour',
     pressKey('ArrowRight') && activeIs(blockedFieldCard) && state().selectedCard === null);
 assert('field navigation writes no ordinals and stages no clones',
-    focusedHandCardInput.value === '1' && stagedCloneCount() === 2);
+    turnLimits.dataset.focusedHandCard === '1' && stagedCloneCount() === 2);
 assert('field navigation leaves no keyboard-selected marks',
     fieldCards.every((card) => !card.classList.contains('keyboard-selected')));
 
@@ -9807,7 +9842,8 @@ assert('ArrowDown from the field still selects the persisted hand slot',
     pressKey('ArrowDown') && state().selectedCard === handA && activeIs(handA));
 pressKey('Escape');
 assert('cancelling the hand selection restores the untouched field clones',
-    state().selectedCard === null && stagedCloneCount() === 2 && focusedHandCardInput.value === '1');
+    state().selectedCard === null && stagedCloneCount() === 2 &&
+    turnLimits.dataset.focusedHandCard === '1');
 
 fakeDocument.activeElement = handA;
 assert('typing digit 1 selects the hand card for the cycle check',
@@ -9939,7 +9975,7 @@ endTurnForm.appendChild(endTurnButton);
 const focusedHandCardInput = new FakeElement('input');
 focusedHandCardInput.setAttribute('type', 'hidden');
 focusedHandCardInput.setAttribute('name', 'focused_hand_card');
-focusedHandCardInput.setAttribute('value', '1');
+focusedHandCardInput.setAttribute('value', '');
 endTurnForm.appendChild(focusedHandCardInput);
 for (const el of [handA, handB, cardButton, endTurnButton]) {
     el.focus = () => { fakeDocument.activeElement = el; };
@@ -9977,7 +10013,8 @@ const fakeDocument = {
 const turnLimits = new FakeElement('div');
 turnLimits.id = 'turnLimits';
 turnLimits.dataset = {
-    intCount: '2', spdCount: '1', tactics: '2',
+    drawsLeft: '3', playsLeft: '4', flipsLeft: '2',
+    drawHeadroom: '2', flipHeadroom: '3',
     drawn: '0', played: '0', flipped: '0',
     focusedHandCard: '1',
 };
@@ -10190,8 +10227,11 @@ console.log('keyboard-selected property focus lifecycle ok');
 
         response = self.client.get(board_url)
         content = response.content.decode()
-        self.assertIn('data-focused-hand-card="1"', content)
-        self.assertIn('name="focused_hand_card" value="1"', content)
+        self.assertEqual(
+            content.count('data-focused-hand-card="1"'), 1,
+            "the persisted focus slot must live in exactly one DOM location",
+        )
+        self.assertIn('name="focused_hand_card" value=""', content)
 
         self.client.post(action_url, {"action": "draw", "focused_hand_card": "4"})
         self.human_participant.refresh_from_db()
@@ -10202,7 +10242,9 @@ console.log('keyboard-selected property focus lifecycle ok');
         self.assertEqual(self.human_participant.focusedHandCard, 4)
 
         response = self.client.get(board_url)
-        self.assertIn('data-focused-hand-card="4"', response.content.decode())
+        resumed = response.content.decode()
+        self.assertIn('data-focused-hand-card="4"', resumed)
+        self.assertEqual(resumed.count('data-focused-hand-card'), 1)
 
     def test_zero_allowances_keep_staged_ghosts_and_facedown_cards_focusable_via_dom(self):
         import os
@@ -10337,7 +10379,8 @@ const fakeDocument = {
 const turnLimits = new FakeElement('div');
 turnLimits.id = 'turnLimits';
 turnLimits.dataset = {
-    intCount: '2', spdCount: '0', tactics: '0',
+    drawsLeft: '3', playsLeft: '2', flipsLeft: '1',
+    drawHeadroom: '1', flipHeadroom: '3',
     drawn: '0', played: '0', flipped: '0',
     focusedHandCard: '1',
     drawBlockedTitle: 'draw blocked',
@@ -11688,7 +11731,7 @@ class BattlePagePolishBacktickOverlayTests(TestCase):
 
         self.assertRegex(
             scrubbed,
-            r'<p class="debug-overlay">\s*Deck: \d+ \| Hand: \d+',
+            r'<p class="debug-overlay"[^>]*>\s*Deck: \d+ \| Hand: \d+',
             "Player counter <p> must not be inside <script>, <template>, or hidden <div>",
         )
         self.assertRegex(
@@ -14459,7 +14502,8 @@ const fakeDocument = {
 const turnLimits = new FakeElement('div');
 turnLimits.id = 'turnLimits';
 turnLimits.dataset = {
-    intCount: '2', spdCount: '0', tactics: '1',
+    drawsLeft: '3', playsLeft: '3', flipsLeft: '1',
+    drawHeadroom: '1', flipHeadroom: '3',
     drawn: '0', played: '0', flipped: '0',
     focusedHandCard: '1',
     drawBlockedTitle: 'draw blocked',

@@ -291,10 +291,19 @@
             </ul>
         </li>
         <div class="deckHand handContainer">
-            <p class="debug-overlay">
+            <p class="debug-overlay" id="turnLimits" data-draws-left="{{ turnAllowances.draws_left }}"
+                data-plays-left="{{ turnAllowances.plays_left }}" data-flips-left="{{ turnAllowances.flips_left }}"
+                data-draw-headroom="{{ turnAllowances.draw_headroom }}"
+                data-flip-headroom="{{ turnAllowances.flip_headroom }}"
+                data-drawn="{{ turnAllowances.drawn }}" data-played="{{ turnAllowances.played }}"
+                data-flipped="{{ turnAllowances.flipped }}"
+                data-focused-hand-card="{{ turnAllowances.focused_hand_card }}"
+                data-draw-blocked-title="{{ turnAllowances.blocked_titles.draw }}"
+                data-play-blocked-title="{{ turnAllowances.blocked_titles.play }}"
+                data-flip-blocked-title="{{ turnAllowances.blocked_titles.flip }}">
                 Deck: {{ ownDeckCount }} | Hand: {{ handCards|length }}
-                <span id="turnCounters">( {{drawnCardsAmount}}d {{playedCardsAmount}}p {{flippedCardsAmount}}f this turn
-                    )</span>
+                <span id="turnCounters">( {{ turnAllowances.drawn }}d {{ turnAllowances.played }}p
+                    {{ turnAllowances.flipped }}f this turn )</span>
             </p>
             <div class="hand-scroll">
                 {% for handFan in handFans %}
@@ -345,7 +354,7 @@
                 <form method="post" action="{{ actionUrl }}" class="cardActionForm">
                     {{ csrf_input }}
                     <input type="hidden" name="action" value="end_turn">
-                    <input type="hidden" name="focused_hand_card" value="{{ turnAllowances.focused_hand_card }}">
+                    <input type="hidden" name="focused_hand_card" value="">
                     {% set end_turn_control_label = "Skip" if turnPhase == "enemy" else "End turn" %}
                     <button type="submit" class="end-turn" title="{{ end_turn_blocked_reason if
                         end_turn_blocked_reason else end_turn_control_label }}" {% if end_turn_blocked_reason
@@ -370,16 +379,6 @@
 {% if timelineSteps %}
 <script id="timelineSteps" type="application/json">{{ timelineSteps | tojson | safe }}</script>
 {% endif %}
-<div id="turnLimits" hidden data-draws-left="{{ turnAllowances.draws_left }}"
-    data-plays-left="{{ turnAllowances.plays_left }}" data-flips-left="{{ turnAllowances.flips_left }}"
-    data-int-count="{{ turnAllowances.int_count }}" data-spd-count="{{ turnAllowances.spd_count }}"
-    data-tactics="{{ turnAllowances.tactics }}" data-drawn="{{ turnAllowances.drawn }}"
-    data-played="{{ turnAllowances.played }}" data-flipped="{{ turnAllowances.flipped }}"
-    data-focused-hand-card="{{ turnAllowances.focused_hand_card }}"
-    data-draw-blocked-title="{{ turnAllowances.blocked_titles.draw }}"
-    data-play-blocked-title="{{ turnAllowances.blocked_titles.play }}"
-    data-flip-blocked-title="{{ turnAllowances.blocked_titles.flip }}">
-</div>
 <script type="module" src="{{ static('cardDragDrop.js')}}"></script>
 <script type="module" src="{{ static('loadingAnimations.js')}}"></script>
 <script type="module" src="{{ static('laneStacking.js')}}"></script>

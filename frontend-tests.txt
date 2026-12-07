@@ -1,8 +1,8 @@
 frontend-tests.txt — working notes on frontend (board HTML/JS/CSS) testing in this repo
-Last updated: 2026-11-25 (layer-C source-text contract removal, including the
-backtick-overlay cluster). Update this file when you add or change a frontend
-testing method; it exists so the next agent iterates on working patterns
-instead of rediscovering them.
+Last updated: 2026-12-07 (turn-state carrier: #turnLimits moved onto the .deckHand
+counter paragraph; the hidden duplicate block is deleted). Update this file when you
+add or change a frontend testing method; it exists so the next agent iterates on
+working patterns instead of rediscovering them.
 
 There is NO real browser in this repo. "Frontend tests" are two layers, all in
 MMM/tests.py (no separate frontend runner, per AGENTS.md):
@@ -150,8 +150,11 @@ Board hooks reference (stable ids/classes/data attributes to drive or assert)
                     (drives the Animate() branches in loadingAnimations.js)
   #boardNext        data-next-url — reload target after animations finish
   #timelineSteps    <script type="application/json"> special timeline steps
-  #turnLimits       data-draws-left / -plays-left / -flips-left / blocked titles
-                    (feeds cardDragDrop's staged-action guards)
+  #turnLimits       the .deckHand counter paragraph (the backtick overlay) is the
+                    turn-state carrier: data-draws-left/-plays-left/-flips-left,
+                    -draw-headroom/-flip-headroom, -drawn/-played/-flipped,
+                    -focused-hand-card and the blocked titles (feeds
+                    cardDragDrop's clamped-delta budget guards)
   li.cardContainer.loading — a card that must fly this render;
                     data-source-lane (-N deck, 0 hand, 1-4 lane),
                     data-source-ordinal, data-card-id

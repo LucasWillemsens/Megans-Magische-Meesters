@@ -359,6 +359,8 @@ class BattleParticipant(models.Model): #1-to-1 with player, battlehistory and ca
             "draws_left": draws_left,
             "flips_left": flips_left,
             "plays_left": plays_left,
+            "draw_headroom": max(0, spdCount + 1 - self.flippedCardsAmount - self.playedCardsAmount),
+            "flip_headroom": max(0, intCount + 1 - self.drawnCardsAmount - self.playedCardsAmount),
             "int_count": intCount,
             "spd_count": spdCount,
             "tactics": tactics,

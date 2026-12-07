@@ -384,9 +384,7 @@ class KeyboardSelectionControl {
         if (!laneValue || !cardIdInput?.value) return false;
 
         this.clearKeyboardSelection();
-        const input = this.parent.playerBoard?.closest('.playerScreen')
-            ?.querySelector('form.cardActionForm input[name="focused_hand_card"]');
-        if (input) input.value = digitBuffer;
+        this.parent._persistHandSlot(digitBuffer);
         card.classList.add('keyboard-selected');
         card.dataset.keyboardSelected = 'true';
         card.setAttribute('aria-selected', 'true');
@@ -404,8 +402,6 @@ class KeyboardSelectionControl {
             ghostFlip: true,
             lanePreviewActive: false,
         };
-        const parsed = Number.parseInt(digitBuffer, 10);
-        this.persistedHandSlot = Number.isInteger(parsed) && parsed >= 1 ? parsed : this.persistedHandSlot;
         return true;
     }
 
@@ -434,8 +430,7 @@ class KeyboardSelectionControl {
         }
         card.dataset.stagedFlipped = 'true';
         card.classList.add('ghost-flipped');
-        this.parent.staged.flips++;
-        this.parent.applyTurnAffordances();
+        this.parent._recordStagedTurnAction('flips');
         this.clearKeyboardSelection();
         return true;
     }
@@ -463,9 +458,7 @@ class KeyboardSelectionControl {
         if (!hologram) return false;
 
         this.clearKeyboardSelection();
-        const input = this.parent.playerBoard?.closest('.playerScreen')
-            ?.querySelector('form.cardActionForm input[name="focused_hand_card"]');
-        if (input) input.value = digitBuffer;
+        this.parent._persistHandSlot(digitBuffer);
         holoRow.appendChild(hologram);
         card.classList.add('keyboard-selected');
         card.dataset.keyboardSelected = 'true';
@@ -485,8 +478,6 @@ class KeyboardSelectionControl {
             digitBuffer,
             lanePreviewActive: true,
         };
-        const parsed = Number.parseInt(digitBuffer, 10);
-        this.persistedHandSlot = Number.isInteger(parsed) && parsed >= 1 ? parsed : this.persistedHandSlot;
         return true;
     }
 
@@ -654,11 +645,7 @@ class KeyboardSelectionControl {
                 const targetIndex = this.system.playableKeyboardCards().indexOf(target);
                 if (targetIndex >= 0) ordinal = targetIndex + 1;
             }
-            if (this.system.selectKeyboardCard(target, String(ordinal))) {
-                const parsed = Number.parseInt(this.state.digitBuffer, 10);
-                this.persistedHandSlot = Number.isInteger(parsed) && parsed >= 1 ? parsed : this.persistedHandSlot;
-                return true;
-            }
+            if (this.system.selectKeyboardCard(target, String(ordinal))) return true;
             if (typeof target.focus !== 'function') return false;
             target.focus({ preventScroll: true });
             return true;
@@ -753,7 +740,8 @@ class CardDragDropSystem {
         this.handZone = null;
         this.playerBoard = null;
         this.createdDropZones = [];
-        this.turnAllowances = { int: 0, spd: 0, tactics: 0, drawn: 0, played: 0, flipped: 0 };
+        this.turnCarrier = null;
+        this.turnLimits = { drawsLeft: 1, playsLeft: 2, flipsLeft: 1, drawHeadroom: 1, flipHeadroom: 1, drawn: 0, played: 0, flipped: 0 };
         this.staged = { plays: 0, flips: 0 };
         this.tooltips = { draw: "", play: "", flip: "" };
         this.keyboardListenersBound = false;
@@ -774,13 +762,16 @@ class CardDragDropSystem {
         }
         this.playerBoard = playerBoard;
 
-        const limitsEl = document.getElementById('turnLimits');
-        if (limitsEl) {
-            const d = limitsEl.dataset;
-            this.turnAllowances = {
-                int: this._parseAllowance(d.intCount),
-                spd: this._parseAllowance(d.spdCount),
-                tactics: this._parseAllowance(d.tactics),
+        const carrierEl = document.getElementById('turnLimits');
+        if (carrierEl) {
+            const d = carrierEl.dataset;
+            this.turnCarrier = carrierEl;
+            this.turnLimits = {
+                drawsLeft: this._parseAllowance(d.drawsLeft),
+                playsLeft: this._parseAllowance(d.playsLeft),
+                flipsLeft: this._parseAllowance(d.flipsLeft),
+                drawHeadroom: this._parseAllowance(d.drawHeadroom),
+                flipHeadroom: this._parseAllowance(d.flipHeadroom),
                 drawn: this._parseAllowance(d.drawn),
                 played: this._parseAllowance(d.played),
                 flipped: this._parseAllowance(d.flipped),
@@ -791,6 +782,7 @@ class CardDragDropSystem {
                 flip: d.flipBlockedTitle,
             };
         }
+        this.setupEndTurnFocusSubmit();
         this.createDropZones();
         this.setupCardDragListeners();
         this.setupDropZoneListeners();
@@ -896,15 +888,44 @@ class CardDragDropSystem {
         return Number.isFinite(parsedMs) && parsedMs >= 0 ? parsedMs : SHORTCUT_HOLD_DEFAULT_MS;
     }
 
-    remainingAllowances() {
-        const { int, spd, tactics, drawn, played, flipped } = this.turnAllowances;
+    setupEndTurnFocusSubmit() {
+        const input = this.playerBoard?.closest?.('.playerScreen')
+            ?.querySelector('form.cardActionForm input[name="focused_hand_card"]');
+        const form = input?.closest?.('form');
+        if (!input || !form || typeof form.addEventListener !== 'function') return;
+        form.addEventListener('submit', () => {
+            input.value = this.turnCarrier?.dataset?.focusedHandCard ?? '';
+        });
+    }
+
+    _persistHandSlot(digitBuffer) {
+        const parsed = Number.parseInt(digitBuffer, 10);
+        if (!Number.isInteger(parsed) || parsed < 1) return;
+        this._keyboardSelectionControl.persistedHandSlot = parsed;
+        if (this.turnCarrier) this.turnCarrier.dataset.focusedHandCard = digitBuffer;
+    }
+
+    _recordStagedTurnAction(counter) {
+        this.staged[counter]++;
+        this.updateTurnCounters();
+        this.applyTurnAffordances();
+    }
+
+    updateTurnCounters() {
+        const counterSpan = document.getElementById('turnCounters');
+        if (!counterSpan) return;
+        const { drawn, played, flipped } = this.turnLimits;
         const { plays: stagedPlays, flips: stagedFlips } = this.staged;
-        const effectivePlayed = played + stagedPlays;
-        const effectiveFlipped = flipped + stagedFlips;
+        counterSpan.textContent = `( ${drawn}d ${played + stagedPlays}p ${flipped + stagedFlips}f this turn )`;
+    }
+
+    remainingAllowances() {
+        const { drawsLeft, playsLeft, flipsLeft, drawHeadroom, flipHeadroom } = this.turnLimits;
+        const { plays: stagedPlays, flips: stagedFlips } = this.staged;
         return {
-            draws: Math.max(0, int + 1 + Math.min(0, spd + 1 - effectiveFlipped - effectivePlayed) - drawn),
-            flips: Math.max(0, spd + 1 + Math.min(0, int + 1 - drawn - effectivePlayed) - effectiveFlipped),
-            plays: Math.max(0, 2 + tactics - drawn - effectiveFlipped - effectivePlayed),
+            draws: Math.max(0, drawsLeft - Math.max(0, stagedPlays + stagedFlips - drawHeadroom)),
+            flips: Math.max(0, flipsLeft - stagedFlips - Math.max(0, stagedPlays - flipHeadroom)),
+            plays: Math.max(0, playsLeft - stagedPlays - stagedFlips),
         };
     }
 
@@ -1143,15 +1164,6 @@ class CardDragDropSystem {
                     'data-timeline-active',
                     'disabled',
                     'aria-disabled',
-                    'data-drawn',
-                    'data-int-count',
-                    'data-spd-count',
-                    'data-tactics',
-                    'data-played',
-                    'data-flipped',
-                    'data-draws-left',
-                    'data-plays-left',
-                    'data-flips-left',
                 ],
                 childList: true,
                 subtree: true,
@@ -1828,9 +1840,7 @@ class CardDragDropSystem {
         if (!cardIdInput?.value) return false;
 
         this._keyboardSelectionControl.clearKeyboardSelection();
-        const input = this.playerBoard?.closest('.playerScreen')
-            ?.querySelector('form.cardActionForm input[name="focused_hand_card"]');
-        if (input) input.value = digitBuffer;
+        this._persistHandSlot(digitBuffer);
         card.classList.add('keyboard-selected');
         card.dataset.keyboardSelected = 'true';
         card.setAttribute('aria-selected', 'true');
@@ -1850,10 +1860,6 @@ class CardDragDropSystem {
             mouseSelecting: true,
             hoveredLaneValue: null,
         };
-        const parsed = Number.parseInt(digitBuffer, 10);
-        this._keyboardSelectionControl.persistedHandSlot = Number.isInteger(parsed) && parsed >= 1
-            ? parsed
-            : this._keyboardSelectionControl.persistedHandSlot;
         this._updateMousePreviewCursor(event);
         this._refreshFocusArrowFromMouse();
         this._installMouseSelectionListeners();
@@ -2199,8 +2205,7 @@ class CardDragDropSystem {
         card.dataset.stagedLane = String(laneValue);
         hologram.dataset.stagedForCardId = String(cardId);
         this._addHoverArrow(card, hologram);
-        this.staged.plays++;
-        this.applyTurnAffordances();
+        this._recordStagedTurnAction('plays');
         return true;
     }
 
@@ -2473,8 +2478,7 @@ class CardDragDropSystem {
             if (handGhost) handGhost.dataset.stagedFlipped = 'true';
         }
 
-        this.staged.flips++;
-        this.applyTurnAffordances();
+        this._recordStagedTurnAction('flips');
     }
 
     createupdateCookie(cardId, laneValue, flipFaceUp=false, sourceLane=null, sourceOrdinal=null) {
