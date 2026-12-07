@@ -1,5 +1,7 @@
 Player lanes cannot overflow into the enemy board: overflow cards are clipped because `.playerScreen` and `ul.lanes` are hard-capped at fixed heights and the player board can never grow vertically. (Verified implemented: all four height caps are gone from `cards.css` - `.playerScreen > ul`, `.playerScreen .playerBoard`, `li.playerBoard > ul.basic-mat` (now a flex column), and `ul.lanes` - pinned by `test_lane_heights_stretch_equal_across_board` and `test_player_board_grows_with_lanes_deckhand_pinned` in `MMM/tests.py`; the line-pinned inventory below predates the current stylesheet.)
 
+Superseded: this description's lane-row height criteria contradict sibling `horizontal-lane-spread-20261012` (whose replacement rule keeps a height declaration). The one lane-row contract, recorded in `board-state-single-source-20261109`, supersedes both: `ul.lanes` has no fixed height cap, the four lanes equalize height via stretch, the player board grows downward, and the deck/hand row stays pinned at the bottom (matching HEAD). Do not re-add a height cap to satisfy this description's text.
+
 ## Behavior
 
 - The player board grows when its lanes grow, pushing the enemy boards up (the enemy board may scroll off-screen on long games).

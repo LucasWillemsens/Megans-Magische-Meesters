@@ -1,5 +1,7 @@
 The four player lanes are too narrow: at 56% field width with 14% horizontal padding on each side, only ~5 cards fit per row before the lane-stacking JS adds an overflow row. The field should be wider so each lane fits ~9 cards per row on a 1920px monitor. (Verified implemented: `ul.lanes` now spans 82vw with `flex: 1` lanes, `MAX_CARDS_PER_ROW = 25`, cardContainer `nth-child` offsets through 25 and hologram `nth-child` through 25 - the pinned 56%-width starting state no longer exists, and the line-pinned inventory below predates the landing.)
 
+Superseded: this description's replacement `ul.lanes` rule below retains `height: 85%`, contradicting sibling `board-overflow-into-enemy-20261012` (which drops the cap). The one lane-row contract, recorded in `board-state-single-source-20261109`, supersedes both: `ul.lanes` has no fixed height cap, the four lanes equalize height via stretch, the player board grows downward, and the deck/hand row stays pinned at the bottom (matching HEAD). Do not re-add a height cap to satisfy this description's text.
+
 ## Behavior
 
 - On a 1920×1080 monitor the four lanes span ~90% of the viewport width.
