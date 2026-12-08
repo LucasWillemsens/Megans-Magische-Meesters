@@ -27,9 +27,11 @@ for that outcome; `status` runs when the user asks for the current deployment
 state or while handling their deployment request. Never run a manager on your
 own initiative. The one standing exception is the fixed finishing step of
 implementation work: after implementing and verifying a change, the coder and
-build agents push its branch and run `scripts/pr_environments.py sync` so the
-PR test environment serves the new head; production (`scripts/production.py`)
-is never part of that step.
+build agents push its branch and, when it already has an open PR, run
+`scripts/pr_environments.py sync` so the PR test environment serves the new
+head; for a new branch, the devops orchestrator delegates that sync to the
+deployment agent right after `gh pr create`. Production
+(`scripts/production.py`) is never part of that step.
 
 `deploy` skips the rebuild when `main`'s head is already deployed and
 serving; `--force` re-runs the gates and swaps the server anyway. Pass

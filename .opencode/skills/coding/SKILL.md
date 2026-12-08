@@ -58,5 +58,6 @@ How code is written in this repo. These standards apply to every change; followi
 
 ## Verification
 
+- Find repo files with `git ls-files` or glob, never `find /`.
 - Before reporting any change, verify it: if it touches templates/JS/CSS, sanity-check that every file, class, and id you reference actually exists; then run `python3 manage.py check` followed by `python3 manage.py test` — all tests must pass.
 - When the task is to fix a failure that exists before your change, diagnose its authorship first: `git log --format='%h %an %s' -- <the failing paths>`. Recent commits by an author other than your configured identity (`git config user.name`) are the user's deliberate work outside agent sessions — a failure they plausibly caused makes the test the likely faulty one: fix it yourself by updating the test to match the user's change, reading the commit's diff for what the test should now assert, never by reverting or restoring the user's work, and ask for the user's comment before updating the test only when you are 100% certain it is more important than the intention.
