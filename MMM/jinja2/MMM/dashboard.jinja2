@@ -56,6 +56,35 @@
     {% endfor %}
 {% endmacro %}
 
+{% macro usage_table(periods, provider='') %}
+<div class="dashboardTableWrap">
+    <table class="dashboardUsage"{% if provider %} data-provider="{{ provider }}"{% endif %}>
+        <thead>
+            <tr>
+                <th>Period</th>
+                <th>Input</th>
+                <th>Output</th>
+                <th>Reasoning</th>
+                <th>Cache read</th>
+                <th>Cost</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for period in periods %}
+            <tr>
+                <td>{{ period.label }}</td>
+                <td>{{ period.input }}</td>
+                <td>{{ period.output }}</td>
+                <td>{{ period.reasoning }}</td>
+                <td>{{ period.cacheRead }}</td>
+                <td>{{ period.cost }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endmacro %}
+
 {% macro mindmap_node(node, root_class='') %}
 <div class="dashboardMindmapNode{% if root_class %} {{ root_class }}{% endif %}" data-path="{{ node.path }}" data-state="{{ node.state }}"{% if node.orderable %} draggable="true" data-order-path="{{ node.orderPath }}"{% endif %}{% if node.scale %} data-size="{{ node.size }}" data-descendants="{{ node.descendantCount }}" style="--node-scale: {{ node.scale }};{% if node.color %} --node-color: {{ node.color }};{% endif %}"{% endif %}>
     {% if node.deletable %}<input type="checkbox" class="dashboardMindmapSelect" data-path="{{ node.path }}" title="Select {{ node.name }} for deletion">{% endif %}
@@ -406,32 +435,7 @@
         {% if tokenUsage is none %}
         <p class="dashboardEmpty">The OpenCode server is unreachable — it cannot report token usage.</p>
         {% else %}
-        <div class="dashboardTableWrap">
-            <table class="dashboardUsage">
-                <thead>
-                    <tr>
-                        <th>Period</th>
-                        <th>Input</th>
-                        <th>Output</th>
-                        <th>Reasoning</th>
-                        <th>Cache read</th>
-                        <th>Cost</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {% for period in tokenUsage.periods %}
-                    <tr>
-                        <td>{{ period.label }}</td>
-                        <td>{{ period.input }}</td>
-                        <td>{{ period.output }}</td>
-                        <td>{{ period.reasoning }}</td>
-                        <td>{{ period.cacheRead }}</td>
-                        <td>{{ period.cost }}</td>
-                    </tr>
-                    {% endfor %}
-                </tbody>
-            </table>
-        </div>
+        {{ usage_table(tokenUsage.periods) }}
         {% if usageLimits is none %}
         <p class="dashboardEmpty">Usage limits are unavailable right now.</p>
         {% else %}
@@ -451,6 +455,12 @@
             <p class="dashboardUsageBudget">{{ budget.spent }} of {{ budget.limit }} spent · resets {{ budget.resets }}</p>
             {% endfor %}
         </div>
+        {% endif %}
+        <h4 class="dashboardUsageProvider">Anthropic</h4>
+        {% if tokenUsage.anthropicPeriods %}
+        {{ usage_table(tokenUsage.anthropicPeriods, 'anthropic') }}
+        {% else %}
+        <p class="dashboardEmpty">No Anthropic usage this week or month.</p>
         {% endif %}
         {% endif %}
         <h3>Pull requests</h3>
