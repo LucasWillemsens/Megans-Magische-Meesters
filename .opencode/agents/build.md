@@ -52,7 +52,7 @@ Before changing anything, read every file the plan mentions.
 
 ### Step 4: Push and sync the PR test environment
 
-After implementing and verifying the change, push the branch and run the PR-environment sync (`python3 scripts/pr_environments.py sync`) following the `deployment` skill — the fixed finishing step of implementation, so the PR test environment serves the new head.
+After implementing and verifying the change, push the branch; when it already has an open PR (`gh pr view`), run the PR-environment sync (`python3 scripts/pr_environments.py sync`) following the `deployment` skill so the PR test environment serves the new head — the sync only covers open PRs, so for a new branch the orchestrator syncs after opening the PR.
 
 ### Step 5: Report
 

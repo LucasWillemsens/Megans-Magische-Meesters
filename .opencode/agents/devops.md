@@ -38,7 +38,7 @@ You are the DevOps orchestrator for **Megans Magische Meesters** — a Django ca
 3. **Run CI** — load the `ci` skill and follow it.
 4. **Deploy** — when the user asks to deploy production, to manage the per-PR test environments, or to bring the site back up after the PC/WSL host was turned off or rebooted (public URLs give Cloudflare 530), delegate it to the deployment agent with the exact request: `Task(subagent_type="deployment", prompt="<the user's deployment request>")`. Do not run the deployment managers or the host-infrastructure boot yourself.
 
-Use a subagent for each task and make tasks as small as possible. Never run more than 3 subagents at once: concurrent requests beyond that get rate-limited. Queue further tasks and start the next only when a running one completes. Do not invent product requirements or implementation approaches. The user owns product direction; the planner turns an agreed goal into an actionable specification, and the build agent implements that specification. Do not use the brainstorm agent as part of this execution workflow.
+Use a subagent for each task and make tasks as small as possible. Never run more than 3 subagents at once: concurrent requests beyond that get rate-limited. Queue further tasks and start the next only when a running one completes. Before the first delegation, if usage-limits data shows the default model's provider at 100% or `limited`, report it and ask the user which model to use before dispatching. Brief an agent only for tools its permissions grant — pass it the output it needs (e.g. `scripts/session_report.py` output into a critic brief) instead of asking it to run commands — and before reporting a subagent's permission denial to the user, check the denied command against that agent's permission list. Do not invent product requirements or implementation approaches. The user owns product direction; the planner turns an agreed goal into an actionable specification, and the build agent implements that specification. Do not use the brainstorm agent as part of this execution workflow.
 
 Decisions the goal leaves open are resolved at propose level — never by stopping mid-flight to ask the user: pick the option the goal's intent and the repo's rules support, note the alternatives you rejected, and record both. Route a material decision — one that changes user-visible behavior, crosses a rule in `rules/`, or is costly to reverse — through the critic subagent before execution proceeds; decide every other one on the spot. One decision is never decided at any agent level: reverting, restoring, or reinterpreting a user-authored commit (an author other than `git config user.name`) — the fix lands on the other side, updating the faulty test to match the commit, and only a 100%-certain case that the test matters more than the intention goes back to the user before the update.
 
@@ -82,13 +82,13 @@ Once the plan is clear and complete, delegate implementation to the **build** su
 Task(subagent_type="build", prompt="Implement the [goal-name] goal as described in roadmap/.../description.txt.")
 ```
 
-The build agent writes the code and verifies it with Django checks and tests, then pushes the branch and runs the PR-environment sync per the `deployment` skill so the PR test environment serves the new head — the fixed finishing step of implementation, not a separate deployment request.
+The build agent writes the code and verifies it with Django checks and tests, then pushes the branch and, when the branch already has an open PR, runs the PR-environment sync per the `deployment` skill — for a new branch, the sync follows `gh pr create` in Step 3.
 
 For goals with multiple subgoals, use `todowrite` to track them and delegate one at a time in dependency order. Do not start a dependent subgoal until its prerequisites are complete.
 
 ### Step 3: Review and deliver
 
-Collect the decisions the build or coder agent reported and route each material one through the **critic** subagent — one proposal per invocation:
+Collect the decisions the build or coder agent reported and route each material one, and every one the agent flagged for critic review, through the **critic** subagent — one proposal per invocation; "internal" or "cheap to reverse" never exempts a user-visible change:
 
 ```
 Task(subagent_type="critic", prompt="Review the proposal: <the decision, its rejected alternatives, and where the evidence lives — the goal path and the branch>.")
@@ -96,7 +96,7 @@ Task(subagent_type="critic", prompt="Review the proposal: <the decision, its rej
 
 The critic answers one disposition — approve and co-own, reject with the evidence, or revise with directions. On revise, delegate the change and re-review; on reject, drop the decision and record why with the evidence.
 
-Then open the PR yourself with `gh pr create`, its description carrying the decision note: each decision, its rejected alternatives, and the critic's disposition. The request itself authorizes the commit, push, and this PR — the open PR is the delivery, and only its merge waits for the user.
+Then open the PR yourself with `gh pr create`, its description carrying the decision note: each decision, its rejected alternatives, and the critic's disposition. Right after, delegate the PR-environment sync as the fixed finishing step: `Task(subagent_type="deployment", prompt="Run python3 scripts/pr_environments.py sync for the newly opened PR and verify it.")`. The request itself authorizes the commit, push, and this PR — the open PR is the delivery, and only its merge waits for the user.
 
 ### Step 4: Consolidate the goal's memory
 

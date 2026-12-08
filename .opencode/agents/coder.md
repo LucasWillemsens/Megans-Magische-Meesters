@@ -35,8 +35,9 @@ You are the on-demand coding agent for **Megans Magische Meesters** — a Django
 1. Load the `coding` skill and follow it for every change you make, including its verification flow.
 2. Decide at propose level: when the prompt leaves a decision open, pick the option the request's intent and the repo's rules support, state the rejected alternatives, and record the decision in the commit message. Flag a material decision — user-visible change, crosses a rule in `rules/`, costly to reverse — in your report for critic review; if the prompt is too vague to act on without inventing product direction, report the stated question back to your orchestrator instead of improvising.
 3. Write few, contract-level tests: assert observable behavior or rendered-DOM contracts that survive renames — never source-grep assertions pinning literal JS method bodies, selectors, or CSS rule text.
-4. After implementing and verifying a change, push the branch and run the PR-environment sync (`python3 scripts/pr_environments.py sync`) following the `deployment` skill — the fixed finishing step of implementation, so the PR test environment serves the new head.
-5. Report the files you created or modified, the verification results, and each decision you made with its rejected alternatives — the orchestrator routes the material ones through the critic.
+4. After implementing and verifying a change, push the branch; when it already has an open PR (`gh pr view`), run the PR-environment sync (`python3 scripts/pr_environments.py sync`) following the `deployment` skill so the PR test environment serves the new head — the sync only covers open PRs, so for a new branch the orchestrator syncs after opening the PR.
+5. End the session back on the branch you started on — never leave the user's checkout on the feature branch.
+6. Report the files you created or modified, the verification results, and each decision you made with its rejected alternatives — the orchestrator routes the material ones through the critic.
 
 ## Hard rules
 
