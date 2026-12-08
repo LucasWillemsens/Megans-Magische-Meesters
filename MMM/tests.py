@@ -16410,7 +16410,8 @@ class _DashboardUsage(HTMLParser):
     """Walks the rendered dashboard's sessions section and records the
     token-usage block: the usage table's column labels with one row per
     period — its label with the token figures and cost the server's
-    statistics reported for that range — the workspace the usage limits
+    statistics reported for that range — the Anthropic table's rows of
+    the same periods, the workspace the usage limits
     belong to with the activity page they open, every Go meter with how
     full it is, whether it has limited the account, and when it resets,
     the budgets with their spent figures, and the block's quiet note
@@ -16423,6 +16424,7 @@ class _DashboardUsage(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.headers = []
         self.rows = []
+        self.anthropicRows = []
         self.workspace = None
         self.meters = []
         self.budgets = []
@@ -16432,6 +16434,7 @@ class _DashboardUsage(HTMLParser):
         self._heading_chars = None
         self._in_thead = False
         self._header_chars = None
+        self._table_rows = None
         self._row = None
         self._cell_chars = None
         self._meter = None
@@ -16452,9 +16455,15 @@ class _DashboardUsage(HTMLParser):
             self._heading_chars = []
         elif self._heading_chars is not None or not self._in_block:
             return
+        elif tag == 'table':
+            self._table_rows = (
+                self.anthropicRows
+                if attributes.get('data-provider') == 'anthropic'
+                else self.rows
+            )
         elif tag == 'thead':
             self._in_thead = True
-        elif tag == 'th':
+        elif tag == 'th' and self._table_rows is self.rows:
             self._header_chars = []
         elif tag == 'tr' and not self._in_thead:
             self._row = {'cells': []}
@@ -16512,7 +16521,7 @@ class _DashboardUsage(HTMLParser):
             self._cell_chars = None
         elif tag == 'tr' and self._row is not None:
             cells = self._row.pop('cells')
-            self.rows.append(dict(zip(self.ROW_FIELDS, cells)))
+            self._table_rows.append(dict(zip(self.ROW_FIELDS, cells)))
             self._row = None
         elif tag == 'thead':
             self._in_thead = False
@@ -18346,7 +18355,33 @@ class OrchestrationDashboardEndToEndTests(TestCase):
             "activeDays": 1,
             "streak": 1,
             "activity": [],
-            "models": [],
+            "models": [
+                {
+                    "model": {"id": "glm-probe", "providerID": "opencode-go"},
+                    "steps": 9,
+                    "tokens": {
+                        "input": 1000000,
+                        "output": 200000,
+                        "reasoning": 30000,
+                        "cache": {"read": 40000000, "write": 0},
+                    },
+                    "cost": 0,
+                },
+                *[
+                    {
+                        "model": {"id": model_id, "providerID": "anthropic"},
+                        "steps": 1,
+                        "tokens": {
+                            "input": 117283,
+                            "output": 17283,
+                            "reasoning": 2283,
+                            "cache": {"read": 2839450, "write": 60},
+                        },
+                        "cost": 0.625,
+                    }
+                    for model_id in ("claude-probe-opus", "claude-probe-sonnet")
+                ],
+            ],
         }
         limits_payload = {
             "location": {"directory": "/home/lucas"},
@@ -19084,6 +19119,22 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             "The token usage table carries the day's, the calendar week's, and"
                             " the calendar month's token figures and cost, each the statistics"
                             " the server reported for that range.",
+                        )
+                        self.assertEqual(
+                            usage_view.anthropicRows,
+                            [
+                                {
+                                    "label": label,
+                                    "input": "234.6k",
+                                    "output": "34.6k",
+                                    "reasoning": "4.6k",
+                                    "cacheRead": "5.7M",
+                                    "cost": "$1.25",
+                                }
+                                for label in ("Today", "This week", "This month")
+                            ],
+                            "The Anthropic table sums only the Anthropic models' token figures"
+                            " and cost for each period, leaving the Go model out.",
                         )
                         self.assertEqual(
                             usage_view.workspace,

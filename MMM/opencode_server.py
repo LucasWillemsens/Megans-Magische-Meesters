@@ -93,23 +93,41 @@ def _running_sessions():
 
 def _token_usage():
     periods = []
+    anthropic_periods = []
+    anthropic_used = False
     for label, range_from, range_to in _usage_ranges():
         stats = _request_json(
             "/api/experimental/session/stats",
             query={"from": _epoch_ms(range_from), "to": _epoch_ms(range_to), "tools": "none"},
         )["data"]
-        tokens = stats["tokens"]
-        periods.append(
-            {
-                "label": label,
-                "input": _token_count_text(tokens["input"]),
-                "output": _token_count_text(tokens["output"]),
-                "reasoning": _token_count_text(tokens["reasoning"]),
-                "cacheRead": _token_count_text(tokens["cache"]["read"]),
-                "cost": _cost_text(stats["cost"]),
-            }
-        )
-    return {"periods": periods}
+        periods.append(_usage_row(label, stats["tokens"], stats["cost"]))
+        anthropic_models = [
+            model for model in stats["models"] if model["model"]["providerID"] == "anthropic"
+        ]
+        anthropic_tokens = {
+            "input": sum(model["tokens"]["input"] for model in anthropic_models),
+            "output": sum(model["tokens"]["output"] for model in anthropic_models),
+            "reasoning": sum(model["tokens"]["reasoning"] for model in anthropic_models),
+            "cache": {"read": sum(model["tokens"]["cache"]["read"] for model in anthropic_models)},
+        }
+        anthropic_cost = sum(model["cost"] for model in anthropic_models)
+        anthropic_used = anthropic_used or any(model["steps"] for model in anthropic_models)
+        anthropic_periods.append(_usage_row(label, anthropic_tokens, anthropic_cost))
+    return {
+        "periods": periods,
+        "anthropicPeriods": anthropic_periods if anthropic_used else [],
+    }
+
+
+def _usage_row(label, tokens, cost):
+    return {
+        "label": label,
+        "input": _token_count_text(tokens["input"]),
+        "output": _token_count_text(tokens["output"]),
+        "reasoning": _token_count_text(tokens["reasoning"]),
+        "cacheRead": _token_count_text(tokens["cache"]["read"]),
+        "cost": _cost_text(cost),
+    }
 
 
 def _usage_limits():

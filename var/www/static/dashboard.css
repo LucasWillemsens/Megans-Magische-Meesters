@@ -882,6 +882,12 @@ button.dashboardBreadcrumbBlocked {
     font-size: 0.85rem;
 }
 
+.dashboardUsageProvider {
+    margin: 0.9rem 0 0.4rem 0;
+    color: var(--dashboard-accent);
+    font-size: 0.85rem;
+}
+
 .dashboardSummary {
     white-space: pre-line;
     max-width: 24rem;
