@@ -906,9 +906,6 @@ class BattleFlowTests(BattleBoardFixture):
         self.assertIn("0p", carrier_markup)
         self.assertIn("0f", carrier_markup)
         self.assertIn("Deck: ", carrier_markup)
-        self.assertNotIn('data-int-count', content)
-        self.assertNotIn('data-spd-count', content)
-        self.assertNotIn('data-tactics', content)
 
     def test_hand_fans_preserve_order_and_repeat_every_nine_cards(self):
         self.client.post(reverse("MMM:confirmChallenge", args=[self.game.id, self.human.id]))

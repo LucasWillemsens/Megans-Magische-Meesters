@@ -277,6 +277,14 @@ def openapi_schema():
                         "draws_left": {"type": "integer"},
                         "flips_left": {"type": "integer"},
                         "plays_left": {"type": "integer"},
+                        "draw_headroom": {
+                            "type": "integer",
+                            "description": "Staged plays plus flips below this count leave draws_left untouched; each one past it spends a draw. Lets the board client apply staged deltas to draws_left without re-deriving the server's allowance formula.",
+                        },
+                        "flip_headroom": {
+                            "type": "integer",
+                            "description": "Staged plays below this count leave flips_left untouched beyond the one flip itself; each one past it spends a flip.",
+                        },
                         "int_count": {"type": "integer"},
                         "spd_count": {"type": "integer"},
                         "tactics": {"type": "integer"},
