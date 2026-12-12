@@ -14,12 +14,19 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
+MANAGER_PATH = Path(__file__).resolve()
+REPO_ROOT = MANAGER_PATH.parent.parent
+SCAFFOLDING_REPO = REPO_ROOT.parent / "authentic-software-engineering-platform"
 DEPLOYMENTS_DIR = Path(os.environ.get("MMM_PRODUCTION_DEPLOYMENTS_DIR", REPO_ROOT / "var" / "deployments"))
 PRODUCTION_HOSTNAME = os.environ.get("MMM_PRODUCTION_HOSTNAME", "www.paintedpillars.com")
 PRODUCTION_PORT = int(os.environ.get("MMM_PRODUCTION_PORT", "8000"))
 PRODUCTION_BRANCH = os.environ.get("MMM_PRODUCTION_BRANCH", "main")
 EXTRA_STATIC_DIR = Path(os.environ.get("MMM_PRODUCTION_EXTRA_STATIC", REPO_ROOT / "assets" / "downloaded"))
+SOURCE_REPOSITORIES = {
+    "megans": "Megans-Magische-Meesters",
+    "magical-masters": "magical-masters",
+}
+DEFAULT_SOURCE = "megans"
 
 GATES = (
     ("manage.py", "migrate"),
@@ -117,18 +124,32 @@ def run_command(command, cwd, env=None):
     return result.returncode, (result.stdout or "") + (result.stderr or "")
 
 
-def origin_url():
+def origin_url(source):
     configured = os.environ.get("MMM_PRODUCTION_ORIGIN_URL")
     if configured:
         return configured
     exit_status, output = run_command(("git", "remote", "get-url", "origin"), cwd=REPO_ROOT)
     if exit_status:
-        raise RuntimeError("could not read the origin remote URL of the working repository")
-    return output.strip()
+        raise RuntimeError("could not read the origin remote URL of the manager's repository")
+    owner_url = output.strip().rsplit("/", 1)[0]
+    return f"{owner_url}/{SOURCE_REPOSITORIES[source]}.git"
 
 
-def main_head_sha():
-    url = origin_url()
+def working_repository():
+    configured = os.environ.get("MMM_WORKING_REPO")
+    if configured:
+        return Path(configured)
+    if (REPO_ROOT / "roadmap").is_dir():
+        return REPO_ROOT
+    return SCAFFOLDING_REPO
+
+
+def checked_out_branch(repository):
+    exit_status, output = run_command(("git", "symbolic-ref", "--short", "HEAD"), cwd=repository)
+    return None if exit_status else output.strip()
+
+
+def main_head_sha(url):
     exit_status, output = run_command(
         ("git", "ls-remote", url, f"refs/heads/{PRODUCTION_BRANCH}"), cwd=REPO_ROOT
     )
@@ -146,11 +167,12 @@ def git_in_checkout(command, checkout):
         raise BuildFailure(f"git {' '.join(command)} failed with exit status {exit_status}\n{output_tail(output)}")
 
 
-def update_checkout(checkout):
+def update_checkout(checkout, url):
     if not (checkout / ".git").exists():
-        exit_status, output = run_command(("git", "clone", origin_url(), str(checkout)), cwd=DEPLOYMENTS_DIR)
+        exit_status, output = run_command(("git", "clone", url, str(checkout)), cwd=DEPLOYMENTS_DIR)
         if exit_status:
             raise BuildFailure(f"git clone failed with exit status {exit_status}\n{output_tail(output)}")
+    git_in_checkout(("remote", "set-url", "origin", url), checkout)
     git_in_checkout(("fetch", "origin", PRODUCTION_BRANCH), checkout)
     git_in_checkout(("reset", "--hard", "FETCH_HEAD"), checkout)
     git_in_checkout(("clean", "-fdx"), checkout)
@@ -170,9 +192,10 @@ def load_or_create_env_config():
     return config
 
 
-GOOGLE_CREDENTIAL_ENV_NAMES = {
+STORED_SETTING_ENV_NAMES = {
     "google_client_id": "MMM_GOOGLE_CLIENT_ID",
     "google_client_secret": "MMM_GOOGLE_CLIENT_SECRET",
+    "dashboard_git_author": "MMM_DASHBOARD_GIT_AUTHOR",
 }
 
 
@@ -187,9 +210,11 @@ def deployment_environment(env_config):
         "MMM_SECURE_COOKIES": "true",
         "MMM_DB_PATH": str(production_database()),
         "MMM_STATIC_ROOT": str(production_static_root()),
-        "MMM_WORKING_REPO": str(REPO_ROOT),
+        "MMM_WORKING_REPO": str(working_repository()),
+        "MMM_PRODUCTION_MANAGER": str(MANAGER_PATH),
+        "MMM_PRODUCTION_DEPLOYMENTS_DIR": str(DEPLOYMENTS_DIR),
     }
-    for config_name, env_name in GOOGLE_CREDENTIAL_ENV_NAMES.items():
+    for config_name, env_name in STORED_SETTING_ENV_NAMES.items():
         value = env_config.get(config_name)
         if value:
             environment[env_name] = value
@@ -280,16 +305,16 @@ def stop_server(entry):
     entry["pid"] = None
 
 
-def deploy_production(state, head_sha):
+def deploy_production(state, source, url, head_sha):
     entry = state.setdefault("deployment", new_deployment_entry())
-    entry.update(status="building", head_sha=head_sha, failure=None)
+    entry.update(status="building", source=source, head_sha=head_sha, failure=None)
     entry.pop("static_failure", None)
     if not entry.get("port"):
         entry["port"] = PRODUCTION_PORT
     save_state(state)
     checkout = production_checkout()
     try:
-        update_checkout(checkout)
+        update_checkout(checkout, url)
         env_config = load_or_create_env_config()
         if not env_config.get("google_client_id"):
             print(
@@ -316,7 +341,7 @@ def deploy_production(state, head_sha):
         if not production_server_running(entry):
             entry["pid"] = None
             raise BuildFailure(f"gunicorn on port {entry['port']} exited during startup")
-        print(f"production: ready from {short_sha(head_sha)} on port {entry['port']}")
+        print(f"production: ready from {source} {short_sha(head_sha)} on port {entry['port']}")
     except BuildFailure as failure:
         entry.update(status="failed", failure=str(failure))
         print(f"production: deploy failed; {str(failure).splitlines()[0]}")
@@ -324,30 +349,41 @@ def deploy_production(state, head_sha):
     return entry
 
 
-def deploy_command(force):
+def deploy_command(force, source):
+    working_repo = working_repository()
+    if working_repo.is_dir() and checked_out_branch(working_repo) != "main":
+        raise RuntimeError(
+            f"the working repository {working_repo} is not checked out on main; "
+            "the served dashboard would push to that branch"
+        )
     with deploy_lock():
         state = load_state()
-        entry = state.get("deployment")
-        head_sha = main_head_sha()
+        entry = state.get("deployment") or new_deployment_entry()
+        selected_source = source or entry.get("source") or DEFAULT_SOURCE
+        url = origin_url(selected_source)
+        head_sha = main_head_sha(url)
         if (
             not force
-            and entry is not None
             and entry.get("status") == "ready"
+            and (entry.get("source") or DEFAULT_SOURCE) == selected_source
             and entry.get("head_sha") == head_sha
             and production_server_running(entry)
         ):
             print(
-                f"production: already serving {short_sha(head_sha)} on port {entry.get('port')}; "
+                f"production: already serving {selected_source} {short_sha(head_sha)} on port {entry.get('port')}; "
                 "deploy again with --force to rebuild"
             )
             return 0
-        entry = deploy_production(state, head_sha)
+        entry = deploy_production(state, selected_source, url, head_sha)
     return 0 if entry.get("status") == "ready" else 1
 
 
 def status_lines(state):
     entry = state.get("deployment") or new_deployment_entry()
-    parts = [f"production: {entry.get('status') or 'undeployed'}"]
+    parts = [
+        f"production: {entry.get('status') or 'undeployed'}",
+        f"source {entry.get('source') or DEFAULT_SOURCE}",
+    ]
     if entry.get("port"):
         parts.append(f"port {entry['port']}")
     if entry.get("head_sha"):
@@ -379,7 +415,7 @@ def stop_command():
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        description="Manage the production deployment of Megans Magische Meesters"
+        description="Manage the paintedpillars.com production deployment"
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
     deploy_parser = subparsers.add_parser(
@@ -388,12 +424,17 @@ def main(argv=None):
     deploy_parser.add_argument(
         "--force", action="store_true", help="rebuild even when main's head is already deployed and serving"
     )
+    deploy_parser.add_argument(
+        "--source",
+        choices=SOURCE_REPOSITORIES,
+        help="the repository whose main production serves; kept for later deploys (default: the recorded source, else megans)",
+    )
     subparsers.add_parser("status", help="show the production deployment state")
     subparsers.add_parser("stop", help="stop the production gunicorn process")
     args = parser.parse_args(argv)
     DEPLOYMENTS_DIR.mkdir(parents=True, exist_ok=True)
     command_functions = {
-        "deploy": lambda: deploy_command(force=args.force),
+        "deploy": lambda: deploy_command(force=args.force, source=args.source),
         "status": status_command,
         "stop": stop_command,
     }

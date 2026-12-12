@@ -2,7 +2,8 @@
 
 `scripts/production.py` is the on-demand production deployment manager for
 https://www.paintedpillars.com/. It builds `var/deployments/production/`
-from the canonical repository's `main` branch and serves it on port 8000
+from the selected source repository's `main` branch (see Source
+selection) and serves it on port 8000
 through gunicorn, with the same gate philosophy as the per-PR environments:
 `manage.py migrate`, `add_deck_cards`, `manage.py check`, `manage.py test`,
 and `manage.py collectstatic --noinput` must all pass before the server
@@ -16,12 +17,15 @@ development and the PR environments — so production serves the title page at
 routes (Google sign-in, sign out) are served below `/accounts/`.
 
 Everything under `var/deployments/` is gitignored runtime state and must
-never be committed. The manager never writes the working repository and
-never touches its `db.sqlite3`: every gate and the server itself run from
+never be committed. The manager's checkout is the repository checkout
+the manager runs from (`scripts/production.py`'s own repository); its
+`var/deployments/` holds the production state, whichever source is served.
+The manager never writes its own checkout or the working repository and
+never touches their `db.sqlite3`: every gate and the server itself run from
 the isolated checkout under `production/repo/` against
-`production/db.sqlite3`. Beyond resolving its `origin` remote, the only
-thing the manager reads from the working repository is the downloaded-art
-directory it copies into the static tree. The served orchestration
+`production/db.sqlite3`. Beyond resolving its `origin` remote and checking
+the working repository's branch, the only thing the manager reads from its
+checkout is the downloaded-art directory it copies into the static tree. The served orchestration
 dashboard reaches further, by design: the deployment environment carries
 the working repository's path (`MMM_WORKING_REPO`), so the dashboard reads
 that repository's live planning artefacts — uncommitted work included —
@@ -32,7 +36,8 @@ read-only toward the working repository.
 ## Commands
 
 ```
-python3 scripts/production.py deploy [--force]   # fetch main, run gates, swap the server
+python3 scripts/production.py deploy [--force] [--source megans|magical-masters]
+                                                 # fetch main, run gates, swap the server
 python3 scripts/production.py status             # head commit, deploy time, pid/port, failures
 python3 scripts/production.py stop               # stop the gunicorn process
 ```
@@ -46,10 +51,49 @@ remote and skips the rebuild when that head is already deployed and
 serving, unless `--force` is passed. A recorded-but-dead server with an
 unchanged head is rebuilt rather than skipped.
 
+`deploy` refuses to start — nothing built, state untouched — when the
+working repository (`MMM_WORKING_REPO`, below) exists but is not checked
+out on `main`: the served dashboard commits and pushes there, and those
+pushes must never land on an unmerged PR branch.
+
+## Source selection
+
+`--source` selects which repository's `main` production serves:
+
+| Source | Repository |
+| --- | --- |
+| `megans` (default) | `LucasWillemsens/Megans-Magische-Meesters` |
+| `magical-masters` | `LucasWillemsens/magical-masters` |
+
+The clone URL is the manager checkout's own `origin` with the repository
+name swapped, so ssh or https follows the host's setup. Both repositories
+carry the whole Django project (game, band site, dashboard) with identical
+migrations, so either serves the same `production/db.sqlite3`.
+
+The selection is recorded as `source` in `state.json` when the deploy
+starts: `status` shows it, and a later bare `deploy` — including the
+dashboard's redeploy button — keeps it. A deploy without `--source` and
+without a recorded source serves `megans`. Selecting a source other than
+the one serving always rebuilds, even for an unchanged head. The switch
+rebuilds `production/repo/` in place: `git remote set-url origin`, fetch,
+`reset --hard`, and `clean -fdx` leave exactly the new source's tree, while
+`db.sqlite3`, `env.json`, the static tree, and the extra-static injection
+stay as they are. A failing gate during a switch leaves the old server
+serving, the selection recorded, and the checkout at the failed head.
+
+**Rollback** to the existing game. Before switching, back up the
+database from the manager's checkout:
+`sqlite3 var/deployments/production/db.sqlite3 ".backup var/deployments/production/db.before-switch.sqlite3"`.
+To roll back: `python3 scripts/production.py stop`, then
+`sqlite3 var/deployments/production/db.sqlite3 ".restore var/deployments/production/db.before-switch.sqlite3"`
+(this discards game state written while `magical-masters` served — skip
+the restore to keep it; the schemas are identical), then
+`python3 scripts/production.py deploy --source megans --force`.
+
 ## One deploy, in order
 
-1. Clone `origin` into `production/repo/` when missing; otherwise
-   `git fetch origin main`, `git reset --hard FETCH_HEAD`, and
+1. Clone the selected source into `production/repo/` when missing; then
+   point `origin` at it, `git fetch origin main`, `git reset --hard FETCH_HEAD`, and
    `git clean -fdx`. Only the checkout is reset; the database, secret key,
    and state live beside it, never inside it.
 2. Load the deployment configuration from `production/env.json`: the Django
@@ -97,18 +141,44 @@ server process run with:
 | `MMM_SECURE_COOKIES` | `true` |
 | `MMM_DB_PATH` | `production/db.sqlite3` |
 | `MMM_STATIC_ROOT` | `production/staticfiles` |
-| `MMM_WORKING_REPO` | the canonical working repository's path |
+| `MMM_WORKING_REPO` | inherited when set; else the manager's checkout when it holds `roadmap/`; else the scaffolding checkout beside it (`../authentic-software-engineering-platform`) |
+| `MMM_PRODUCTION_MANAGER` | this manager's `scripts/production.py` path |
+| `MMM_PRODUCTION_DEPLOYMENTS_DIR` | the manager's deployments directory |
 | `MMM_GOOGLE_CLIENT_ID` | from `production/env.json`, only when stored |
 | `MMM_GOOGLE_CLIENT_SECRET` | from `production/env.json`, only when stored |
+| `MMM_DASHBOARD_GIT_AUTHOR` | `dashboard_git_author` from `production/env.json`, only when stored |
 
-`MMM_WORKING_REPO` points the orchestration dashboard at the canonical
-working repository instead of the isolated checkout: every dashboard read
+`MMM_WORKING_REPO` points the orchestration dashboard at the working
+repository — the checkout the agents work in — instead of the isolated
+checkout: every dashboard read
 follows it — the roadmap and done descriptions, the rules, the context
 files, the agent definitions, the root `STEERING.md`, and the OpenCode
 sessions recorded for that directory — so uncommitted work shows up the
 moment it exists, and the steering tab's save edits that repository's
 `STEERING.md`. Local and PR deployments leave the variable unset, so their
-dashboards keep reading their own checkout.
+dashboards fall back to their own default (`mysite/settings.py`).
+
+The commit-on-save behavior below belongs to the magical-masters dashboard:
+it only applies while production serves `--source magical-masters`. This
+repository's own dashboard does not commit, so `dashboard_git_author` has
+no effect while production serves `--source megans`.
+
+Because the manager sets `MMM_WORKING_REPO`, every production dashboard
+save that changes a file git does not ignore in the working repository
+becomes one commit naming the edit, then `git pull --rebase` and `git push`
+of its branch. The commit's author is `dashboard_git_author` from
+`production/env.json` (`"Name <email>"`, passed as
+`MMM_DASHBOARD_GIT_AUTHOR`); the committer is the host's git identity, so
+a commit authored by the user and committed by the host identity is the
+user's own dashboard edit. A failed pull or push keeps the commit local,
+the dashboard shows the failure, and the next save retries. Without
+`dashboard_git_author` the saves are written but not committed, and the
+dashboard says the commit author is not configured. `STEERING.md` saves
+never commit. Local and PR deployments, which leave `MMM_WORKING_REPO`
+unset, only save.
+`MMM_PRODUCTION_MANAGER` and `MMM_PRODUCTION_DEPLOYMENTS_DIR` let the
+dashboard's redeploy button run this same manager against the same state,
+logging to `production/deploy.log`, whichever source is served.
 
 Without stored Google credentials a deploy still completes — it prints a
 warning and serves the site with Google sign-in unconfigured (the login
@@ -240,17 +310,18 @@ manager). Until that root is repointed, pages deploy and render but
 
 | Variable | Default |
 | --- | --- |
-| `MMM_PRODUCTION_ORIGIN_URL` | the working repository's `origin` remote (`git@github.com:LucasWillemsens/Megans-Magische-Meesters.git`) |
+| `MMM_PRODUCTION_ORIGIN_URL` | derived per source from the manager checkout's `origin` remote (see Source selection) |
 | `MMM_PRODUCTION_HOSTNAME` | `www.paintedpillars.com` |
 | `MMM_PRODUCTION_PORT` | `8000` |
 | `MMM_PRODUCTION_BRANCH` | `main` |
 | `MMM_PRODUCTION_DEPLOYMENTS_DIR` | `<repo>/var/deployments` |
 | `MMM_PRODUCTION_EXTRA_STATIC` | `<repo>/assets/downloaded` |
 
-`MMM_PRODUCTION_ORIGIN_URL` exists for smoke tests against a local mirror.
+`MMM_PRODUCTION_ORIGIN_URL` exists for smoke tests against a local mirror;
+it overrides the URL of whichever source is selected.
 `MMM_PRODUCTION_EXTRA_STATIC` names the directory whose contents are
 copied into `production/staticfiles/` after the collectstatic gate; the
-default is the working repository's gitignored downloaded art.
+default is the manager checkout's gitignored downloaded art.
 
 ## Runtime layout
 
@@ -260,7 +331,7 @@ var/deployments/production/
   db.sqlite3       # production database; survives rebuilds
   staticfiles/     # the collected static tree, regenerated on every deploy
   env.json         # the Django secret key and the optional Google OAuth credentials
-  state.json       # status, head sha, pid, port, gate failures, built_at
+  state.json       # status, source, head sha, pid, port, gate failures, built_at
   server.log       # gunicorn output, appended across restarts
   deploy.lock      # serializes deploys
 ```
@@ -318,7 +389,16 @@ has Django installed, and pip can install gunicorn (and installs
    deploy: `status` becomes `failed` with the failing gate message, the
    previously recorded pid keeps serving 200s untouched, and no swap
    happened. Fix the mirror's `main` and deploy again: `ready` returns.
-7. **Stop.** `python3 scripts/production.py stop` with the same env vars:
+7. **Source switch.** `git clone --bare` the other repository to a second
+   mirror and deploy with `--source magical-masters` and
+   `MMM_PRODUCTION_ORIGIN_URL` pointing at it: `status` shows
+   `source magical-masters` and the new sha, `production/repo/`'s `origin`
+   is the second mirror with no files of the first source left, and
+   `db.sqlite3`, `env.json`'s secret key, and the injected art are kept. A
+   bare `deploy` with the same env vars reports `already serving
+   magical-masters`. `deploy --source megans` against the first mirror
+   switches back.
+8. **Stop.** `python3 scripts/production.py stop` with the same env vars:
    the curl now fails to connect, `status` shows `stopped`, and the
    database, secret key, and checkout remain for the next deploy.
 

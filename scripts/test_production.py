@@ -221,8 +221,11 @@ class ManagerHarness(TemporaryDeploymentDirectory):
         self.exit_statuses = {}
         self.started = []
         self.stopped = []
-        self.manager.origin_url = lambda: "git@github.com:LucasWillemsens/Megans-Magische-Meesters.git"
-        self.manager.main_head_sha = lambda: self.head_sha
+        self.manager.origin_url = lambda source: f"git@github.com:LucasWillemsens/{source}.git"
+        self.manager.main_head_sha = lambda url: self.head_sha
+        self.working_repository_branch = "main"
+        self.manager.working_repository = lambda: self.deployment_root
+        self.manager.checked_out_branch = lambda repository: self.working_repository_branch
         self.manager.run_command = self.run_command
         self.manager.start_server = self.record_start
         self.manager.stop_server = self.record_stop
@@ -282,8 +285,13 @@ class DeployFlowTests(ManagerHarness):
         self.assertTrue(self.started[0])
         self.assertTrue(self.command_names()[0].startswith("clone "))
         self.assertEqual(
-            self.command_names()[1:4],
-            ["fetch origin main", "reset --hard FETCH_HEAD", "clean -fdx"],
+            self.command_names()[1:5],
+            [
+                "remote set-url origin git@github.com:LucasWillemsens/megans.git",
+                "fetch origin main",
+                "reset --hard FETCH_HEAD",
+                "clean -fdx",
+            ],
         )
         self.assertEqual(
             [" ".join(command[1:]) for command, _, _ in self.gate_calls()],
@@ -400,6 +408,51 @@ class DeployFlowTests(ManagerHarness):
         self.assertEqual(len(self.started), 2)
         self.assertEqual(self.manager.load_state()["deployment"]["status"], "ready")
 
+    def test_a_selected_source_rebuilds_in_place_keeps_production_data_and_persists(self):
+        database = self.manager.production_database()
+        database.parent.mkdir(parents=True)
+        database.write_text("production game data")
+        self.manager.main(["deploy"])
+        (self.manager.production_checkout() / ".git").mkdir(parents=True)
+        secret_key = json.loads(self.manager.production_env_path().read_text())["secret_key"]
+        (self.manager.EXTRA_STATIC_DIR / "art").mkdir(parents=True)
+        (self.manager.EXTRA_STATIC_DIR / "art" / "card.png").write_text("art")
+
+        self.assertEqual(self.manager.main(["deploy", "--source", "magical-masters"]), 0)
+        status_output = io.StringIO()
+        with contextlib.redirect_stdout(status_output):
+            self.assertEqual(self.manager.main(["deploy"]), 0)
+            self.manager.main(["status"])
+
+        self.assertIn("already serving magical-masters", status_output.getvalue())
+        self.assertIn("production: ready | source magical-masters", status_output.getvalue())
+        self.assertEqual(len(self.started), 2)
+        self.assertEqual(
+            [name for name in self.command_names() if name.startswith("remote set-url")],
+            [
+                "remote set-url origin git@github.com:LucasWillemsens/megans.git",
+                "remote set-url origin git@github.com:LucasWillemsens/magical-masters.git",
+            ],
+        )
+        self.assertEqual(len([name for name in self.command_names() if name.startswith("clone ")]), 1)
+        self.assertEqual(database.read_text(), "production game data")
+        self.assertEqual(json.loads(self.manager.production_env_path().read_text())["secret_key"], secret_key)
+        self.assertTrue((self.manager.production_static_root() / "art" / "card.png").exists())
+
+        self.assertEqual(self.manager.main(["deploy", "--source", "megans"]), 0)
+        self.assertEqual(self.manager.load_state()["deployment"]["source"], "megans")
+        self.assertEqual(len(self.started), 3)
+
+    def test_a_working_repository_off_main_refuses_the_deploy(self):
+        self.working_repository_branch = "some-pr-branch"
+        error_output = io.StringIO()
+        with contextlib.redirect_stderr(error_output):
+            exit_status = self.manager.main(["deploy"])
+        self.assertEqual(exit_status, 1)
+        self.assertIn("is not checked out on main", error_output.getvalue())
+        self.assertEqual(self.started, [])
+        self.assertFalse(self.manager.production_state_path().exists())
+
     def test_a_failing_gate_aborts_and_leaves_the_running_server_untouched(self):
         self.manager.save_state({"deployment": self.ready_entry(sha="0000000000000000")})
         self.exit_statuses["manage.py test"] = 1
@@ -489,7 +542,7 @@ class DeployFlowTests(ManagerHarness):
     def test_an_unresolvable_main_head_fails_the_command_without_touching_state(self):
         self.manager.main_head_sha = self.real_main_head_sha
         self.exit_statuses[
-            "ls-remote git@github.com:LucasWillemsens/Megans-Magische-Meesters.git refs/heads/main"
+            "ls-remote git@github.com:LucasWillemsens/megans.git refs/heads/main"
         ] = 1
         exit_status = self.manager.main(["deploy"])
         self.assertEqual(exit_status, 1)
