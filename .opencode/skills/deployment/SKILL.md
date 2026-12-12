@@ -6,7 +6,8 @@ description: Operate the paintedpillars.com deployment managers for Megans Magis
 # Deployment
 
 `scripts/production.py` serves production at https://www.paintedpillars.com/
-from the canonical `main` branch; `scripts/pr_environments.py` builds and
+from the `main` branch of the selected source repository — `megans`
+(Megans-Magische-Meesters, the default) or `magical-masters`; `scripts/pr_environments.py` builds and
 serves one environment per eligible PR at
 `https://pr-<number>.paintedpillars.com/`. Both work inside gitignored
 `var/deployments/` runtime state, which must never be committed. Their docs
@@ -37,11 +38,23 @@ deployment agent right after `gh pr create`. Production
 serving; `--force` re-runs the gates and swaps the server anyway. Pass
 `--force` only when the user explicitly asks for a forced redeploy.
 
+`--source megans|magical-masters` switches which repository production
+serves; pass it only when the user explicitly asks to switch. The selection
+persists in production state — `status` shows it and a bare `deploy` keeps
+it. Before a switch, back up `production/db.sqlite3` as the Source selection
+section of `scripts/production.md` describes. Rollback, on the user's
+request: `stop`, restore that database backup (only when the user wants the
+state written meanwhile discarded), then
+`python3 scripts/production.py deploy --source megans --force`. `deploy`
+refuses when the working repository is not on `main` — report it; never
+switch that checkout's branch yourself.
+
 ## Commands
 
 ```
-python3 scripts/production.py deploy [--force]   # fetch main, run gates, swap the server
-python3 scripts/production.py status            # head commit, deploy time, pid/port, failures
+python3 scripts/production.py deploy [--force]   # fetch the selected source's main, run gates, swap the server
+python3 scripts/production.py deploy --source <megans|magical-masters> [--force]   # switch the served source
+python3 scripts/production.py status            # source, head commit, deploy time, pid/port, failures
 python3 scripts/production.py stop              # stop the gunicorn process
 ```
 
@@ -56,8 +69,8 @@ python3 scripts/pr_environments.py stop <pr>     # stop one environment, retaine
 
 Verify before reporting success — a command's clean exit is not proof:
 
-- **After `deploy`:** `status` shows `ready` with the expected head sha and a
-  running pid; the title page returns 200 (curl the production port with the
+- **After `deploy`:** `status` shows `ready` with the expected source and
+  head sha and a running pid; the title page returns 200 (curl the production port with the
   `Host: www.paintedpillars.com` header, or the public URL). Static checks
   through Cloudflare need a cache-busting query string and a read of
   `cf-cache-status` — cached 200s and 404s can mask the real origin state
