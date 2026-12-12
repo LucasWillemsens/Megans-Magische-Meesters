@@ -146,6 +146,7 @@ server process run with:
 | `MMM_PRODUCTION_DEPLOYMENTS_DIR` | the manager's deployments directory |
 | `MMM_GOOGLE_CLIENT_ID` | from `production/env.json`, only when stored |
 | `MMM_GOOGLE_CLIENT_SECRET` | from `production/env.json`, only when stored |
+| `MMM_DASHBOARD_GIT_AUTHOR` | `dashboard_git_author` from `production/env.json`, only when stored |
 
 `MMM_WORKING_REPO` points the orchestration dashboard at the working
 repository — the checkout the agents work in — instead of the isolated
@@ -156,6 +157,25 @@ sessions recorded for that directory — so uncommitted work shows up the
 moment it exists, and the steering tab's save edits that repository's
 `STEERING.md`. Local and PR deployments leave the variable unset, so their
 dashboards fall back to their own default (`mysite/settings.py`).
+
+The commit-on-save behavior below belongs to the magical-masters dashboard:
+it only applies while production serves `--source magical-masters`. This
+repository's own dashboard does not commit, so `dashboard_git_author` has
+no effect while production serves `--source megans`.
+
+Because the manager sets `MMM_WORKING_REPO`, every production dashboard
+save that changes a file git does not ignore in the working repository
+becomes one commit naming the edit, then `git pull --rebase` and `git push`
+of its branch. The commit's author is `dashboard_git_author` from
+`production/env.json` (`"Name <email>"`, passed as
+`MMM_DASHBOARD_GIT_AUTHOR`); the committer is the host's git identity, so
+a commit authored by the user and committed by the host identity is the
+user's own dashboard edit. A failed pull or push keeps the commit local,
+the dashboard shows the failure, and the next save retries. Without
+`dashboard_git_author` the saves are written but not committed, and the
+dashboard says the commit author is not configured. `STEERING.md` saves
+never commit. Local and PR deployments, which leave `MMM_WORKING_REPO`
+unset, only save.
 `MMM_PRODUCTION_MANAGER` and `MMM_PRODUCTION_DEPLOYMENTS_DIR` let the
 dashboard's redeploy button run this same manager against the same state,
 logging to `production/deploy.log`, whichever source is served.

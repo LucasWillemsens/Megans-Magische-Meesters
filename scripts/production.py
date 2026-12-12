@@ -192,9 +192,10 @@ def load_or_create_env_config():
     return config
 
 
-GOOGLE_CREDENTIAL_ENV_NAMES = {
+STORED_SETTING_ENV_NAMES = {
     "google_client_id": "MMM_GOOGLE_CLIENT_ID",
     "google_client_secret": "MMM_GOOGLE_CLIENT_SECRET",
+    "dashboard_git_author": "MMM_DASHBOARD_GIT_AUTHOR",
 }
 
 
@@ -213,7 +214,7 @@ def deployment_environment(env_config):
         "MMM_PRODUCTION_MANAGER": str(MANAGER_PATH),
         "MMM_PRODUCTION_DEPLOYMENTS_DIR": str(DEPLOYMENTS_DIR),
     }
-    for config_name, env_name in GOOGLE_CREDENTIAL_ENV_NAMES.items():
+    for config_name, env_name in STORED_SETTING_ENV_NAMES.items():
         value = env_config.get(config_name)
         if value:
             environment[env_name] = value
