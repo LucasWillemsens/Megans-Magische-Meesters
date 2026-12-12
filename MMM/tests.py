@@ -18,7 +18,7 @@ from types import SimpleNamespace
 from datetime import datetime, timedelta, timezone as clock_timezone
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
-from unittest import mock
+from unittest import mock, skipUnless
 
 import mysite.settings
 
@@ -17952,8 +17952,19 @@ console.log(JSON.stringify({
 """
 
 
+SCAFFOLDING_TOOLS = (dashboard_data.RULES_FORMAT_SCRIPT, dashboard_data.SESSION_REPORT_SCRIPT)
+
+
+@skipUnless(
+    all((Path(settings.WORKING_REPO) / tool).is_file() for tool in SCAFFOLDING_TOOLS),
+    "the dashboard drives tooling from the scaffolding checkout, absent beside this game repository",
+)
 class OrchestrationDashboardEndToEndTests(TestCase):
     def _scratch_working_repo(self, repo_root):
+        for tool in SCAFFOLDING_TOOLS:
+            (repo_root / tool).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(Path(settings.WORKING_REPO) / tool, repo_root / tool)
+        (repo_root / ".gitignore").write_text("__pycache__/\n")
         (repo_root / "roadmap" / "dashboard-usability").mkdir(parents=True)
         (repo_root / "roadmap" / "description.txt").write_text(
             "Probe: the roadmap's own area listing, drag-ordered from the top level.\n\n"

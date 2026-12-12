@@ -129,32 +129,38 @@ var/deployments/
 
 ## Host setup (VPS)
 
-PR environments run on the paintedpillars.com VPS. The SSH aliases
-(`mmm-vps` logs in as `lucas`, `mmm-vps-root` as root) and the checkout
-layout are described in `scripts/production.md` (Host). Production stays at
+PR environments run on the paintedpillars.com VPS, as its unprivileged
+serving user, locally beside OpenCode. The MMM root and checkout layout
+are described in `scripts/production.md` (Host). Production stays at
 `https://www.paintedpillars.com/`, and PR environments sit one level below
 it. Public TLS ends at Cloudflare; the proxy and Django see plain HTTP, so no
 per-PR certificate exists.
 
+The wrappers, Caddyfile, cloudflared config, and `mmm-*` `systemd --user`
+units below are templates in magical-masters' `deploy/vps/`, rendered with the resolved MMM
+root and `$HOME` by its `install.sh` (install steps in its README).
+
 Each game repository has its own manager on the VPS, with its own state,
 ports, and routes file:
 
-| Repository | Manager checkout | PR hostname | Ports | Run as `lucas` |
+| Repository | Manager checkout | PR hostname | Ports | Run command (from the MMM root) |
 | --- | --- | --- | --- | --- |
-| megans-magische-meesters | `/home/lucas/MMM/repo` | `pr-<n>.paintedpillars.com` | 8100+ | `cd ~/MMM/repo && python3 scripts/pr_environments.py <command>` |
-| magical-masters | `/home/lucas/MMM/magical-masters` | `mm-pr-<n>.paintedpillars.com` | 8500+ | `~/MMM/bin/pr-environments-mm <command>` |
+| megans-magische-meesters | `repo/` | `pr-<n>.paintedpillars.com` | 8100+ | `magical-masters/deploy/vps/bin/pr-environments <command>` |
+| magical-masters | `magical-masters/` | `mm-pr-<n>.paintedpillars.com` | 8500+ | `magical-masters/deploy/vps/bin/pr-environments-mm <command>` |
 
-`bin/pr-environments-mm` loads `/home/lucas/MMM/pr-environments-mm.env`
-(`MMM_PR_HOST_PREFIX=mm-pr`, `MMM_PR_PORT_START=8500`,
-`MMM_PR_DEPLOYMENTS_DIR=/home/lucas/MMM/magical-masters/var/deployments`,
-`MMM_PR_EXTRA_STATIC=/home/lucas/MMM/repo/assets/downloaded`) and runs the
-magical-masters manager with the venv Python. The two repositories number
+`bin/pr-environments` runs the megans manager from `repo/` with its
+defaults. `bin/pr-environments-mm` sets `MMM_PR_HOST_PREFIX=mm-pr`,
+`MMM_PR_PORT_START=8500`,
+`MMM_PR_DEPLOYMENTS_DIR=<root>/magical-masters/var/deployments`, and
+`MMM_PR_EXTRA_STATIC=<root>/repo/assets/downloaded` (an optional
+`<root>/pr-environments-mm.env` overrides them) and runs the
+magical-masters manager. Both put the venv Python first on `PATH`. The two repositories number
 their PRs independently, so the `mm-pr` prefix keeps hostnames apart. Once
 megans-magische-meesters retires, magical-masters can return to the
 default `pr` prefix.
 
-1. **Caddy** runs as the `mmm-caddy.service` systemd unit (as `lucas`):
-   `caddy run --config /home/lucas/.config/caddy/Caddyfile --watch`, so
+1. **Caddy** runs as the `mmm-caddy` user unit:
+   `caddy run --config ~/.config/caddy/Caddyfile --watch`, so
    route rewrites take effect within seconds. Install Caddy from the official
    Caddy apt repository, because Ubuntu's 2.6 package rejects an empty
    imported routes file. With a newer Caddy, an empty routes file only logs
@@ -167,12 +173,12 @@ default `pr` prefix.
        http_port 8080
    }
 
-   import /home/lucas/MMM/repo/var/deployments/routes.caddy
-   import /home/lucas/MMM/magical-masters/var/deployments/routes.caddy
+   import <root>/repo/var/deployments/routes.caddy
+   import <root>/magical-masters/var/deployments/routes.caddy
 
    http://www.paintedpillars.com {
        handle_path /static/* {
-           root * /home/lucas/MMM/repo/var/deployments/production/staticfiles
+           root * <root>/repo/var/deployments/production/staticfiles
            file_server
        }
        reverse_proxy 127.0.0.1:8000
@@ -184,23 +190,23 @@ default `pr` prefix.
    sync.
 
 2. **Cloudflare Tunnel** `mmm-vps`, ID `4813d047-1a26-4b07-a6e1-a5ba11b719f0`,
-   runs as the `mmm-tunnel.service` unit
-   (`cloudflared --no-autoupdate --config /home/lucas/.cloudflared/config.yml tunnel run`;
-   its log is `journalctl -u mmm-tunnel`). It is outbound only, with one
+   runs as the `mmm-tunnel` user unit
+   (`cloudflared --no-autoupdate --config ~/.cloudflared/config.yml tunnel run`;
+   its log is `journalctl --user -u mmm-tunnel`). It is outbound only, with one
    wildcard ingress and no per-PR changes ever:
 
    ```yaml
    tunnel: 4813d047-1a26-4b07-a6e1-a5ba11b719f0
-   credentials-file: /home/lucas/.cloudflared/4813d047-1a26-4b07-a6e1-a5ba11b719f0.json
+   credentials-file: <home>/.cloudflared/4813d047-1a26-4b07-a6e1-a5ba11b719f0.json
    ingress:
      - hostname: "*.paintedpillars.com"
        service: http://localhost:8080
      - service: http_status:404
    ```
 
-   Only the credentials JSON lives on the VPS. The account certificate
-   (`cert.pem`) stays on the user's machine, where `cloudflared tunnel
-   create` and `route dns` run. A tunnel ID never runs on two hosts at once:
+   The credentials JSON and the account certificate (`cert.pem`, mode
+   600) both live in the serving user's `~/.cloudflared` on the VPS, where
+   `cloudflared tunnel create` and `route dns` run. A tunnel ID never runs on two hosts at once:
    Cloudflare would split live traffic between them. The ingress matches
    only the wildcard, so the bare `paintedpillars.com` gets the 404 rule.
 
@@ -216,38 +222,39 @@ default `pr` prefix.
    names the target tunnel, and the tunnel ID:
 
    ```
-   printf 'tunnel: <id>\ncredentials-file: /home/lucas/.cloudflared/<id>.json\n' > /tmp/route.yml
+   printf 'tunnel: <id>\ncredentials-file: %s/.cloudflared/<id>.json\n' "$HOME" > /tmp/route.yml
    cloudflared --config /tmp/route.yml tunnel route dns --overwrite-dns <id> <host>
    ```
 
-3. **Periodic sync.** `mmm-pr-sync.timer` triggers `mmm-pr-sync.service`
-   (megans) and `mmm-pr-sync-mm.timer` triggers `mmm-pr-sync-mm.service`
-   (magical-masters), every 5 minutes, as `lucas`. Both oneshot services
-   need `KillMode=process`: with systemd's default, the runserver processes
-   a sync starts are killed when the oneshot ends, so the environment stays
-   recorded `ready` but answers 502. megans has it in the drop-in
-   `/etc/systemd/system/mmm-pr-sync.service.d/keep-servers.conf`;
-   magical-masters has it in the unit itself. To trigger a sync by hand,
-   run the `Run as lucas` command with `sync`, or
-   `ssh mmm-vps-root 'systemctl start mmm-pr-sync-mm.service'`.
+3. **Periodic sync.** The user units `mmm-pr-sync.timer` →
+   `mmm-pr-sync.service` (megans) and `mmm-pr-sync-mm.timer` →
+   `mmm-pr-sync-mm.service` (magical-masters) run every 5 minutes. Both
+   oneshot services carry `KillMode=process`: with systemd's default, the
+   runserver processes a sync starts are killed when the oneshot ends, so
+   the environment stays recorded `ready` but answers 502. To trigger a
+   sync by hand, run the repository's command above with `sync`, or
+   `systemctl --user start mmm-pr-sync.service` / `mmm-pr-sync-mm.service`.
 
-4. **Reboot.** Caddy, the tunnel, both timers, and `mmm-production.service`
-   start on boot. PR environments lost their processes, and the next timer
-   run rebuilds each open PR's dead server.
+4. **Reboot.** With linger on, the user manager starts at boot, and Caddy,
+   the tunnel, OpenCode, both timers, and `mmm-production` come up without a
+   login. PR environments lost their processes, and the next timer run
+   rebuilds each open PR's dead server.
 
 5. **Firewall.** ufw allows only SSH. Ports 8000, 8080, 81xx, and 85xx bind
    on all interfaces and must stay unreachable from outside.
 
-6. **Secrets** live outside the repositories: the gh token in `lucas`'s
-   `~/.config/gh/hosts.yml`, the tunnel credentials under `~/.cloudflared`,
+6. **Secrets** live outside the repositories: the gh token in the serving
+   user's `~/.config/gh/hosts.yml`, the tunnel credentials and `cert.pem`
+   under `~/.cloudflared`, the OpenCode provider credentials in its local
+   store (`opencode auth import`),
    and the per-PR Django secret keys in each manager's gitignored
    `var/deployments/state.json`. The managers never print secret values,
    and PR comments contain only the failure message line.
 
 ## Smoke test: VPS proxy and tunnel
 
-Run this on the VPS as `lucas` (`ssh mmm-vps`), with this repository's
-`Run as lucas` command from Host setup in place of
+Run this on the VPS as the serving user, with this repository's run
+command from Host setup in place of
 `python3 scripts/pr_environments.py`. Every step lists
 what must be observed before moving on. Prerequisites: `gh auth status` is
 authenticated, pushes to the canonical repo work, the host Python has

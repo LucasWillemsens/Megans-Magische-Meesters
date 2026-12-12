@@ -1,6 +1,7 @@
 import hashlib
 import importlib.util
 import json
+import os
 import re
 import shutil
 import sqlite3
@@ -59,14 +60,7 @@ PRIORITY_FIRST_HUE = 12
 
 PRIORITY_LAST_HUE = 235
 
-RULES_FORMAT_SCRIPT = (
-    Path(__file__).resolve().parent.parent
-    / ".opencode"
-    / "skills"
-    / "rules-management"
-    / "scripts"
-    / "rules_format.py"
-)
+RULES_FORMAT_SCRIPT = Path(".opencode/skills/rules-management/scripts/rules_format.py")
 
 ACCEPTED_RULE_STRICTNESS = "1"
 
@@ -92,23 +86,22 @@ IDEA_CONTEXT_LINES_IN_CAPTURE_ORDER = (
 )
 
 
-SESSION_REPORT_SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "session_report.py"
-
-
-def _script_module(module_name, script_path):
-    spec = importlib.util.spec_from_file_location(module_name, script_path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-rules_format = _script_module("mmm_rules_format", RULES_FORMAT_SCRIPT)
-
-session_report = _script_module("mmm_session_report", SESSION_REPORT_SCRIPT)
+SESSION_REPORT_SCRIPT = Path("scripts/session_report.py")
 
 
 def working_repo():
     return Path(settings.WORKING_REPO)
+
+
+def scaffolding_tool(module_name, relative_script):
+    """Loads a tooling script from the working repository; None when that checkout lacks it."""
+    script_path = working_repo() / relative_script
+    if not script_path.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location(module_name, script_path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def steering_path():
@@ -279,6 +272,9 @@ def accept_candidate(relative_path, title):
     if not manifest_path.exists():
         raise ValueError("rules.md is missing")
     manifest_text = manifest_path.read_text()
+    rules_format = scaffolding_tool("mmm_rules_format", RULES_FORMAT_SCRIPT)
+    if rules_format is None:
+        raise ValueError(f"{RULES_FORMAT_SCRIPT} is missing from the working repository")
     rules_format.read_version_log(manifest_text)
     rule_path.write_text(
         rules_format.render_rule_file(
@@ -885,26 +881,39 @@ def gh_executable():
 def failure_signals(max_age_hours=SESSION_LISTING_HOURS):
     end_ms = int(now().timestamp() * 1000)
     start_ms = end_ms - max_age_hours * 3600 * 1000
+    session_report = scaffolding_tool("mmm_session_report", SESSION_REPORT_SCRIPT)
+    if session_report is None:
+        return []
     return session_report.failure_signals(
         start_ms, end_ms, repo=working_repo(), gh_command=gh_executable()
     )
 
 
+def production_manager():
+    return Path(
+        os.environ.get("MMM_PRODUCTION_MANAGER")
+        or Path(settings.BASE_DIR) / "scripts" / "production.py"
+    )
+
+
 def production_deploy_command():
-    return [sys.executable, "scripts/production.py", "deploy"]
+    return [sys.executable, str(production_manager()), "deploy"]
 
 
 def deploy_production():
-    repo = working_repo()
-    if not repo.is_dir():
-        raise ValueError("The working repository does not exist; the deploy manager cannot run from it.")
-    deploy_directory = repo / "var" / "deployments" / "production"
+    manager = production_manager()
+    if not manager.is_file():
+        raise ValueError(f"The production deploy manager {manager} does not exist.")
+    deployments_directory = os.environ.get("MMM_PRODUCTION_DEPLOYMENTS_DIR")
+    deploy_directory = (
+        Path(deployments_directory) if deployments_directory else working_repo() / "var" / "deployments"
+    ) / "production"
     deploy_directory.mkdir(parents=True, exist_ok=True)
     log_handle = open(deploy_directory / "deploy.log", "a")
     try:
         subprocess.Popen(
             production_deploy_command(),
-            cwd=repo,
+            cwd=manager.parent.parent,
             stdout=log_handle,
             stderr=subprocess.STDOUT,
             start_new_session=True,

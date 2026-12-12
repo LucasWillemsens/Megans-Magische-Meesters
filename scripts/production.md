@@ -58,54 +58,53 @@ pushes must never land on an unmerged PR branch.
 
 ## Host: the paintedpillars.com VPS
 
-Production runs on a Hostinger VPS (Ubuntu, `179.67.206.13`). Every
-command runs over SSH from the user's machine:
-
-| SSH alias | Login | Used for |
-| --- | --- | --- |
-| `mmm-vps` | `lucas` | the managers, checkouts, logs |
-| `mmm-vps-root` | `root` | systemd units, packages, firewall |
-
-Both aliases are key-based and defined in the local `~/.ssh/config`. The
+Production runs on a Hostinger VPS (Ubuntu, `179.67.206.13`), together
+with OpenCode and its agents, so every command runs locally on the VPS as
+its unprivileged serving user — no SSH hop, no root. Root is needed once
+per host, for packages and linger (see magical-masters' `deploy/vps/README.md`). From
+another machine the VPS is reachable as the key-based SSH aliases `mmm-vps`
+(serving user) and `mmm-vps-root` in that machine's `~/.ssh/config`; the
 root password never appears in a command, script, or log.
 
-Layout under `/home/lucas/MMM/`:
+The host setup — wrappers, `systemd --user` unit templates, Caddyfile,
+cloudflared config, `install.sh`, and the one-time root step — lives in
+magical-masters' `deploy/vps/`, with its README. Nothing names a user or a fixed path: the
+MMM root is the parent folder of the checkouts.
+
+Layout under the MMM root:
 
 - `magical-masters/` — the magical-masters checkout whose copy of this
-  manager (`scripts/production.py`, identical) manages production.
+  manager (`scripts/production.py`, identical) manages production and
+  whose `deploy/vps/` is the host setup.
 - `repo/` — the megans-magische-meesters checkout, kept on `main`. Its
   `var/deployments/production/` holds the production slot whichever
   source is served (database, `env.json`, static tree, state, logs), and its
   `assets/downloaded/` holds the extra static art.
 - `authentic-software-engineering-platform/` — the scaffolding checkout,
   on `main`: the dashboard's working repository (`MMM_WORKING_REPO`), which
-  its saves commit to and push from.
-- `venv/` — the Python environment (Django, django-allauth, gunicorn,
-  Jinja2) that runs both managers; it comes first on `lucas`'s `PATH`.
-- `production.env` — the three settings every production command needs:
-  `MMM_PRODUCTION_DEPLOYMENTS_DIR=/home/lucas/MMM/repo/var/deployments`,
-  `MMM_PRODUCTION_EXTRA_STATIC=/home/lucas/MMM/repo/assets/downloaded`,
-  `MMM_WORKING_REPO=/home/lucas/MMM/authentic-software-engineering-platform`.
-- `bin/production` — a wrapper that loads `production.env` and runs this
-  manager from `magical-masters/` with the venv Python; arguments pass
-  through.
+  its saves commit to and push from, and the OpenCode server's working
+  directory.
+- `venv/` — the Python environment (`requirements.txt`, Playwright
+  included; Chromium cached under `~/.cache/ms-playwright`) that runs both
+  managers; the wrappers put it first on `PATH`.
 
-On the VPS, run the manager through the wrapper, never as a bare
-`python3 scripts/production.py`:
+Run the manager through the wrapper, never as a bare
+`python3 scripts/production.py` (paths relative to the MMM root):
 
 ```
-ssh mmm-vps '~/MMM/bin/production deploy [--force] [--source megans|magical-masters]'
-ssh mmm-vps '~/MMM/bin/production status'
-ssh mmm-vps '~/MMM/bin/production stop'
+magical-masters/deploy/vps/bin/production deploy [--force] [--source megans|magical-masters]
+magical-masters/deploy/vps/bin/production status
+magical-masters/deploy/vps/bin/production stop
 ```
 
-The wrapper runs exactly this command line:
+The wrapper runs exactly this command line, with `<root>` the resolved MMM
+root; an optional `<root>/production.env` overrides any of the settings:
 
 ```
-cd /home/lucas/MMM/magical-masters && \
-MMM_PRODUCTION_DEPLOYMENTS_DIR=/home/lucas/MMM/repo/var/deployments \
-MMM_PRODUCTION_EXTRA_STATIC=/home/lucas/MMM/repo/assets/downloaded \
-MMM_WORKING_REPO=/home/lucas/MMM/authentic-software-engineering-platform \
+cd <root>/magical-masters && \
+MMM_PRODUCTION_DEPLOYMENTS_DIR=<root>/repo/var/deployments \
+MMM_PRODUCTION_EXTRA_STATIC=<root>/repo/assets/downloaded \
+MMM_WORKING_REPO=<root>/authentic-software-engineering-platform \
 python3 scripts/production.py deploy
 ```
 
@@ -115,20 +114,24 @@ dashboard's redeploy button repeats the same deploy. A bare
 `repo/` stays on `main`, whose manager has no source selector until this
 selector merges, so it must not be used for production.
 
-After a reboot, the `mmm-production.service` unit runs
+After a reboot, the `mmm-production` user unit runs
 `bin/production deploy` (oneshot, `KillMode=process`, so the gunicorn it
 starts survives the unit). It rebuilds the recorded source, because the
-recorded server is dead. Its output is in `journalctl -u mmm-production`.
-Caddy, the tunnel, and the PR-sync timers are described in
-`scripts/pr_environments.md` (Host setup).
+recorded server is dead. Its output is in
+`journalctl --user -u mmm-production`. Caddy, the tunnel, and the PR-sync
+timers are described in `scripts/pr_environments.md` (Host setup); the
+`mmm-opencode` unit serves OpenCode from the scaffolding checkout, so the
+hosted dashboard's session panels and prompt actions reach it on the same
+host.
 
-**Rollback to WSL** (the previous host). The WSL checkout, its database,
-and its tunnel credentials (`22f2fa20-d8ee-4b09-952f-10b422e5491b`) are
-kept. In order:
+**Rollback to WSL** (the previous host; needs the user's PC). The WSL
+checkout, its database, and its tunnel credentials
+(`22f2fa20-d8ee-4b09-952f-10b422e5491b`) are kept on the PC. In order:
 
 1. Point DNS back at the WSL tunnel. See the DNS route gotcha in
    `scripts/pr_environments.md` and use the WSL tunnel's ID.
-2. Disable the VPS timers and stop VPS production.
+2. On the VPS, stop the timers (`systemctl --user disable --now
+   mmm-pr-sync.timer mmm-pr-sync-mm.timer`) and production (`bin/production stop`).
 3. Copy the VPS `production/db.sqlite3` to WSL with SQLite's backup API,
    not a raw copy of the live file.
 4. On WSL, boot Caddy and cloudflared and run that checkout's manager
@@ -161,14 +164,14 @@ serving, the selection recorded, and the checkout at the failed head.
 
 **Rollback** to the existing game. Before switching, back up the
 database in the production slot. On the VPS that is
-`/home/lucas/MMM/repo/var/deployments/production/`, written `<slot>` here:
+`<root>/repo/var/deployments/production/`, written `<slot>` here:
 `sqlite3 <slot>/db.sqlite3 ".backup <slot>/db.before-switch.sqlite3"`.
 The 2026-12-12 switch made that backup. To roll back:
-`ssh mmm-vps '~/MMM/bin/production stop'`, then
+`magical-masters/deploy/vps/bin/production stop`, then
 `sqlite3 <slot>/db.sqlite3 ".restore <slot>/db.before-switch.sqlite3"`
 (this discards game state written while `magical-masters` served — skip
 the restore to keep it; the schemas are identical), then
-`ssh mmm-vps '~/MMM/bin/production deploy --source megans --force'`.
+`magical-masters/deploy/vps/bin/production deploy --source megans --force`.
 
 ## One deploy, in order
 
