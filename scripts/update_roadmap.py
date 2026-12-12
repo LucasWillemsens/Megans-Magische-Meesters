@@ -7,7 +7,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 SCAFFOLDING_REPO = Path(os.environ.get("MMM_SCAFFOLDING_REPO") or REPO_ROOT).expanduser()
 ROADMAP_DIR = SCAFFOLDING_REPO / "roadmap"
 DONE_DIR = SCAFFOLDING_REPO / "done"
-README_PATH = REPO_ROOT / "README.md"
+GAME_REPO = Path(os.environ.get("MMM_GAME_REPO") or REPO_ROOT).expanduser()
+README_PATH = GAME_REPO / "README.md"
 
 ##REMOVE:
 SECTION_ORDER = [

@@ -30,6 +30,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 # holds them when they live elsewhere. The README the pipeline refreshes
 # stays a game-repo artefact.
 SCAFFOLDING_REPO = Path(os.environ.get("MMM_SCAFFOLDING_REPO") or REPO_ROOT).expanduser()
+GAME_REPO = Path(os.environ.get("MMM_GAME_REPO") or REPO_ROOT).expanduser()
+SCAFFOLDING_PATHS = ("roadmap", "done", "ci_fixes")
 ROADMAP_DIR = SCAFFOLDING_REPO / "roadmap"
 DONE_DIR = SCAFFOLDING_REPO / "done"
 UPDATE_SCRIPT = REPO_ROOT / "scripts" / "update_roadmap.py"
@@ -55,7 +57,7 @@ MAX_THRESHOLD_PENALTY = 0.10
 def run(cmd, check=True, cwd=None):
     """Run a shell command and return (returncode, stdout, stderr)."""
     result = subprocess.run(
-        cmd, shell=True, capture_output=True, text=True, cwd=cwd or REPO_ROOT
+        cmd, shell=True, capture_output=True, text=True, cwd=cwd or GAME_REPO
     )
     if check and result.returncode != 0:
         print(f"  Command failed: {cmd}")
@@ -670,7 +672,11 @@ def run_update_readme():
     print("STEP 6: Updating README Roadmap")
     print("=" * 60)
 
-    rc, out, err = run(f'"{sys.executable}" {UPDATE_SCRIPT}', check=False)
+    env = {**os.environ, "MMM_GAME_REPO": str(GAME_REPO), "MMM_SCAFFOLDING_REPO": str(SCAFFOLDING_REPO)}
+    result = subprocess.run(
+        [sys.executable, str(UPDATE_SCRIPT)], capture_output=True, text=True, cwd=GAME_REPO, env=env
+    )
+    rc, out, err = result.returncode, result.stdout.strip(), result.stderr.strip()
     if out:
         print(f"  {out}")
     if err:
@@ -714,11 +720,40 @@ def ensure_unique_branch(branch):
         n += 1
 
 
+def commit_scaffolding_to_main(commit_msg, dry_run=False):
+    """Commit and push roadmap/done/ci_fixes changes straight to main in a separate scaffolding checkout."""
+    scaffolding_paths = " ".join(SCAFFOLDING_PATHS)
+    rc, status_out, _ = run(f"git status --short -- {scaffolding_paths}", cwd=SCAFFOLDING_REPO)
+    if not status_out:
+        print(f"  Scaffolding ({SCAFFOLDING_REPO}): nothing to commit.")
+        return
+    print(f"  Scaffolding changes to commit in {SCAFFOLDING_REPO} (direct to main):\n{status_out}")
+    rc, scaffolding_branch, _ = run("git branch --show-current", cwd=SCAFFOLDING_REPO)
+    if scaffolding_branch != "main":
+        print(f"  WARN: scaffolding checkout is on '{scaffolding_branch}', not main; commit it manually.")
+        return
+    if dry_run:
+        print("  (dry-run: skipping scaffolding git operations)")
+        return
+    run(f"git add -A -- {scaffolding_paths}", check=True, cwd=SCAFFOLDING_REPO)
+    run(f'git commit -m "{commit_msg}"', check=True, cwd=SCAFFOLDING_REPO)
+    rc, _, err = run("git push origin main", check=False, cwd=SCAFFOLDING_REPO)
+    if rc != 0:
+        print(f"  Scaffolding push failed: {err}")
+        print("  Try pushing manually.")
+        return
+    print("  Scaffolding committed and pushed to main.")
+
+
 def commit_and_push(branch, goal, dry_run=False):
     """Commit all changes, push to feature branch, and open a PR."""
     print("\n" + "=" * 60)
     print("STEP 7: Commit, Push, and Open PR")
     print("=" * 60)
+
+    commit_msg = f"{branch} + auto ci changes"
+    if SCAFFOLDING_REPO.resolve() != GAME_REPO.resolve():
+        commit_scaffolding_to_main(commit_msg, dry_run)
 
     rc, status_out, _ = run("git status --short")
     if not status_out:
@@ -744,7 +779,6 @@ def commit_and_push(branch, goal, dry_run=False):
     if not dry_run:
         run("git add -A", check=True)
 
-    commit_msg = f"{branch} + auto ci changes"
     print(f"  Commit: {commit_msg}")
 
     if not dry_run:
@@ -831,7 +865,7 @@ def main():
     )
     args = parser.parse_args()
 
-    os.chdir(REPO_ROOT)
+    os.chdir(GAME_REPO)
 
     # -----------------------------------------------------------------------
     # Self-improvement commands (record/list/reset corrections; no pipeline)
