@@ -25,7 +25,7 @@ production; the bare host root redirects there until the band site exists.
   against the canonical remote and checked out via
   `git fetch origin pull/<n>/head` in the isolated per-PR checkout.
 - The manager only works inside its own deployments directory. It never reads
-  or writes the Windows-hosted production checkout or the production SQLite
+  or writes the production slot or the production SQLite
   database, and it never touches this repository's own `db.sqlite3`.
 
 ## Commands
@@ -37,8 +37,7 @@ python3 scripts/pr_environments.py rebuild <pr>     # force one PR's environment
 python3 scripts/pr_environments.py stop <pr>        # stop one environment, retained for rebuild
 ```
 
-The loop calls `sync` periodically (for example from a 5-minute timer inside
-the continuous loop). Builds are serialized by a file lock, so concurrent
+On the VPS, a 5-minute systemd timer calls `sync` (see Host setup). Builds are serialized by a file lock, so concurrent
 syncs wait for each other.
 
 One sync does, in order:
@@ -128,13 +127,38 @@ var/deployments/
     server.log         # runserver output; its mtime is the last-activity signal
 ```
 
-## One-time routing setup
+## Host setup (VPS)
 
-Production stays at `https://www.paintedpillars.com/` and PR environments sit
-one level below at `pr-<n>.paintedpillars.com`. Public TLS ends at Cloudflare;
-the proxy and Django see plain HTTP, so no per-PR certificate exists.
+PR environments run on the paintedpillars.com VPS. The SSH aliases
+(`mmm-vps` logs in as `lucas`, `mmm-vps-root` as root) and the checkout
+layout are described in `scripts/production.md` (Host). Production stays at
+`https://www.paintedpillars.com/`, and PR environments sit one level below
+it. Public TLS ends at Cloudflare; the proxy and Django see plain HTTP, so no
+per-PR certificate exists.
 
-1. Caddy in WSL, listening on localhost:8080, with a main Caddyfile like:
+Each game repository has its own manager on the VPS, with its own state,
+ports, and routes file:
+
+| Repository | Manager checkout | PR hostname | Ports | Run as `lucas` |
+| --- | --- | --- | --- | --- |
+| megans-magische-meesters | `/home/lucas/MMM/repo` | `pr-<n>.paintedpillars.com` | 8100+ | `cd ~/MMM/repo && python3 scripts/pr_environments.py <command>` |
+| magical-masters | `/home/lucas/MMM/magical-masters` | `mm-pr-<n>.paintedpillars.com` | 8500+ | `~/MMM/bin/pr-environments-mm <command>` |
+
+`bin/pr-environments-mm` loads `/home/lucas/MMM/pr-environments-mm.env`
+(`MMM_PR_HOST_PREFIX=mm-pr`, `MMM_PR_PORT_START=8500`,
+`MMM_PR_DEPLOYMENTS_DIR=/home/lucas/MMM/magical-masters/var/deployments`,
+`MMM_PR_EXTRA_STATIC=/home/lucas/MMM/repo/assets/downloaded`) and runs the
+magical-masters manager with the venv Python. The two repositories number
+their PRs independently, so the `mm-pr` prefix keeps hostnames apart. Once
+megans-magische-meesters retires, magical-masters can return to the
+default `pr` prefix.
+
+1. **Caddy** runs as the `mmm-caddy.service` systemd unit (as `lucas`):
+   `caddy run --config /home/lucas/.config/caddy/Caddyfile --watch`, so
+   route rewrites take effect within seconds. Install Caddy from the official
+   Caddy apt repository, because Ubuntu's 2.6 package rejects an empty
+   imported routes file. With a newer Caddy, an empty routes file only logs
+   an `Import file is empty` warning, which is harmless. The main Caddyfile:
 
    ```
    {
@@ -143,55 +167,93 @@ the proxy and Django see plain HTTP, so no per-PR certificate exists.
        http_port 8080
    }
 
-   import /home/<user>/MMM/repo/var/deployments/routes.caddy
+   import /home/lucas/MMM/repo/var/deployments/routes.caddy
+   import /home/lucas/MMM/magical-masters/var/deployments/routes.caddy
 
    http://www.paintedpillars.com {
        handle_path /static/* {
-           root * /home/<user>/MMM/repo/var/deployments/production/staticfiles
+           root * /home/lucas/MMM/repo/var/deployments/production/staticfiles
            file_server
        }
        reverse_proxy 127.0.0.1:8000
    }
    ```
 
-   The `www` block is production's — the deployment managed by
-   `scripts/production.py` (see `scripts/production.md`); PR routes never
-   touch it. The manager rewrites `routes.caddy` on every sync, so Caddy
-   needs a reload only when routes change (`caddy reload --config <main
-   Caddyfile>`, or run Caddy with `--watch`).
+   The `www` block is production's (see `scripts/production.md`); PR routes
+   never touch it. Each manager rewrites its own `routes.caddy` on every
+   sync.
 
-2. Cloudflare Tunnel (outbound, no port forwarding), one wildcard ingress, no
-   per-PR changes ever:
+2. **Cloudflare Tunnel** `mmm-vps`, ID `4813d047-1a26-4b07-a6e1-a5ba11b719f0`,
+   runs as the `mmm-tunnel.service` unit
+   (`cloudflared --no-autoupdate --config /home/lucas/.cloudflared/config.yml tunnel run`;
+   its log is `journalctl -u mmm-tunnel`). It is outbound only, with one
+   wildcard ingress and no per-PR changes ever:
 
    ```yaml
-   tunnel: <tunnel-id>
-   credentials-file: /home/<user>/.cloudflared/<tunnel-id>.json
+   tunnel: 4813d047-1a26-4b07-a6e1-a5ba11b719f0
+   credentials-file: /home/lucas/.cloudflared/4813d047-1a26-4b07-a6e1-a5ba11b719f0.json
    ingress:
      - hostname: "*.paintedpillars.com"
        service: http://localhost:8080
      - service: http_status:404
    ```
 
-   Route the DNS once: an `A`/`CNAME` for `paintedpillars.com` and a proxied
-   `*.paintedpillars.com` CNAME to `<tunnel-id>.cfargotunnel.com`
-   (`cloudflared tunnel route dns <tunnel-id> paintedpillars.com` and the
-   wildcard record in the Cloudflare dashboard). Cloudflare's Universal SSL
-   certificate covers the apex and one-level subdomains, which is exactly the
-   `pr-<n>` shape.
+   Only the credentials JSON lives on the VPS. The account certificate
+   (`cert.pem`) stays on the user's machine, where `cloudflared tunnel
+   create` and `route dns` run. A tunnel ID never runs on two hosts at once:
+   Cloudflare would split live traffic between them. The ingress matches
+   only the wildcard, so the bare `paintedpillars.com` gets the 404 rule.
 
-3. Secrets live outside the repository: the gh token in the user's profile,
-   the tunnel credentials under `~/.cloudflared`, and the per-PR Django secret
-   keys in gitignored `var/deployments/state.json`. The manager never prints
-   secret values, and PR comments contain only the failure message line.
+   DNS: proxied CNAMEs for `paintedpillars.com`, `www.paintedpillars.com`,
+   and `*.paintedpillars.com` point to
+   `4813d047-1a26-4b07-a6e1-a5ba11b719f0.cfargotunnel.com`. Cloudflare's
+   Universal SSL covers the apex and one-level subdomains, exactly the
+   `pr-<n>` and `mm-pr-<n>` shape. **Gotcha:**
+   `cloudflared tunnel route dns <name> <host>` ignores the tunnel name
+   when the local `~/.cloudflared/config.yml` names another tunnel; it
+   routes to that config's tunnel instead (the 2026-12-12 cutover briefly
+   pointed `www` back at WSL this way). Always pass a config file that
+   names the target tunnel, and the tunnel ID:
 
-## Smoke test: Windows/WSL, proxy, and tunnel
+   ```
+   printf 'tunnel: <id>\ncredentials-file: /home/lucas/.cloudflared/<id>.json\n' > /tmp/route.yml
+   cloudflared --config /tmp/route.yml tunnel route dns --overwrite-dns <id> <host>
+   ```
 
-Run this on the Windows machine inside the WSL workspace. Every step lists
+3. **Periodic sync.** `mmm-pr-sync.timer` triggers `mmm-pr-sync.service`
+   (megans) and `mmm-pr-sync-mm.timer` triggers `mmm-pr-sync-mm.service`
+   (magical-masters), every 5 minutes, as `lucas`. Both oneshot services
+   need `KillMode=process`: with systemd's default, the runserver processes
+   a sync starts are killed when the oneshot ends, so the environment stays
+   recorded `ready` but answers 502. megans has it in the drop-in
+   `/etc/systemd/system/mmm-pr-sync.service.d/keep-servers.conf`;
+   magical-masters has it in the unit itself. To trigger a sync by hand,
+   run the `Run as lucas` command with `sync`, or
+   `ssh mmm-vps-root 'systemctl start mmm-pr-sync-mm.service'`.
+
+4. **Reboot.** Caddy, the tunnel, both timers, and `mmm-production.service`
+   start on boot. PR environments lost their processes, and the next timer
+   run rebuilds each open PR's dead server.
+
+5. **Firewall.** ufw allows only SSH. Ports 8000, 8080, 81xx, and 85xx bind
+   on all interfaces and must stay unreachable from outside.
+
+6. **Secrets** live outside the repositories: the gh token in `lucas`'s
+   `~/.config/gh/hosts.yml`, the tunnel credentials under `~/.cloudflared`,
+   and the per-PR Django secret keys in each manager's gitignored
+   `var/deployments/state.json`. The managers never print secret values,
+   and PR comments contain only the failure message line.
+
+## Smoke test: VPS proxy and tunnel
+
+Run this on the VPS as `lucas` (`ssh mmm-vps`), with this repository's
+`Run as lucas` command from Host setup in place of
+`python3 scripts/pr_environments.py`. Every step lists
 what must be observed before moving on. Prerequisites: `gh auth status` is
 authenticated, pushes to the canonical repo work, the host Python has
 Django and `django-allauth` installed (the same interpreter the loop
 uses; the production deploy manager installs django-allauth on demand —
-PR builds do not), Caddy and `cloudflared` are installed in WSL.
+PR builds do not), and the Host setup above is in place.
 
 1. **Local build.** With one open same-repository PR (create a throwaway PR
    with a trivial change if none exists), run
@@ -239,7 +301,7 @@ PR builds do not), Caddy and `cloudflared` are installed in WSL.
     running server on that port, no route in `proxy_routes.json`, and a PR
     comment that says the build failed and publishes no environment URL. Fix
     and push: the next sync rebuilds and publishes the ready URL again.
-11. **Production safety.** Throughout, the Windows production checkout and its
+11. **Production safety.** Throughout, the production slot and its
     SQLite database are untouched: PR databases live only under
     `var/deployments/pr-<n>/`, and the manager never references the
     production paths.
@@ -275,4 +337,4 @@ PR builds do not), Caddy and `cloudflared` are installed in WSL.
 - A recorded pid is verified against `/proc/<pid>/cmdline` before any signal
   is sent, so a reused pid after a host reboot is never killed; the stale
   environment is simply rebuilt on the next sync.
-- The manager is Linux/WSL-only (`fcntl`, `/proc`).
+- The manager is Linux-only (`fcntl`, `/proc`).

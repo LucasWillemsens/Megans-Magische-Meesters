@@ -7,10 +7,16 @@ description: Operate the paintedpillars.com deployment managers for Megans Magis
 
 `scripts/production.py` serves production at https://www.paintedpillars.com/
 from the `main` branch of the selected source repository — `megans`
-(Megans-Magische-Meesters, the default) or `magical-masters`; `scripts/pr_environments.py` builds and
-serves one environment per eligible PR at
-`https://pr-<number>.paintedpillars.com/`. Both work inside gitignored
-`var/deployments/` runtime state, which must never be committed. Their docs
+(Megans-Magische-Meesters) or `magical-masters`; `scripts/pr_environments.py` builds and
+serves one environment per eligible PR — megans PRs at
+`https://pr-<number>.paintedpillars.com/`, magical-masters PRs at
+`https://mm-pr-<number>.paintedpillars.com/`. Both work inside gitignored
+`var/deployments/` runtime state, which must never be committed.
+
+Everything runs on the paintedpillars.com VPS, over the SSH alias
+`mmm-vps` (user `lucas`); `mmm-vps-root` is only for systemd units. The
+local machine serves nothing: run a manager locally only for the docs'
+local-mirror smoke test. Their docs
 are the source of truth — usage, gates, environment, runtime layout,
 security boundary, routing, and full smoke-test procedures live there,
 never restated here and never written into the scripts as docstrings or
@@ -29,8 +35,8 @@ state or while handling their deployment request. Never run a manager on your
 own initiative. The one standing exception is the fixed finishing step of
 implementation work: after implementing and verifying a change, the coder and
 build agents push its branch and, when it already has an open PR, run
-`scripts/pr_environments.py sync` so the PR test environment serves the new
-head; for a new branch, the devops orchestrator delegates that sync to the
+the PR-environment `sync` on the VPS for that PR's repository (Commands
+below) so the PR test environment serves the new head; for a new branch, the devops orchestrator delegates that sync to the
 deployment agent right after `gh pr create`. Production
 (`scripts/production.py`) is never part of that step.
 
@@ -45,25 +51,39 @@ it. Before a switch, back up `production/db.sqlite3` as the Source selection
 section of `scripts/production.md` describes. Rollback, on the user's
 request: `stop`, restore that database backup (only when the user wants the
 state written meanwhile discarded), then
-`python3 scripts/production.py deploy --source megans --force`. `deploy`
+`ssh mmm-vps '~/MMM/bin/production deploy --source megans --force'`. `deploy`
 refuses when the working repository is not on `main` — report it; never
 switch that checkout's branch yourself.
 
 ## Commands
 
-```
-python3 scripts/production.py deploy [--force]   # fetch the selected source's main, run gates, swap the server
-python3 scripts/production.py deploy --source <megans|magical-masters> [--force]   # switch the served source
-python3 scripts/production.py status            # source, head commit, deploy time, pid/port, failures
-python3 scripts/production.py stop              # stop the gunicorn process
-```
+Production always goes through the VPS wrapper. It loads
+`~/MMM/production.env` and runs the magical-masters checkout's manager
+against the production slot; a bare `python3 scripts/production.py`
+targets the wrong state:
 
 ```
-python3 scripts/pr_environments.py sync           # discover PRs, rebuild changed ones, publish, rewrite routes
-python3 scripts/pr_environments.py status         # list recorded environments
-python3 scripts/pr_environments.py rebuild <pr>  # force one PR's environment back up (evicting if needed)
-python3 scripts/pr_environments.py stop <pr>     # stop one environment, retained for rebuild
+ssh mmm-vps '~/MMM/bin/production deploy [--force]'   # fetch the selected source's main, run gates, swap the server
+ssh mmm-vps '~/MMM/bin/production deploy --source <megans|magical-masters> [--force]'   # switch the served source
+ssh mmm-vps '~/MMM/bin/production status'            # source, head commit, deploy time, pid/port, failures
+ssh mmm-vps '~/MMM/bin/production stop'              # stop the gunicorn process
 ```
+
+PR environments: each repository has its own manager on the VPS. Run the
+one for the PR's repository, with `sync`, `status`, `rebuild <pr>`, or
+`stop <pr>`:
+
+```
+ssh mmm-vps 'cd ~/MMM/repo && python3 scripts/pr_environments.py <command>'   # megans-magische-meesters PRs (pr-<n>)
+ssh mmm-vps '~/MMM/bin/pr-environments-mm <command>'                         # magical-masters PRs (mm-pr-<n>)
+```
+
+`sync` discovers PRs, rebuilds changed ones, publishes, and rewrites
+routes. `status` lists the recorded environments. `rebuild <pr>` forces one
+PR's environment back up, evicting another if needed. `stop <pr>` stops
+one environment and keeps it for a later rebuild. Systemd timers already
+run both syncs every 5 minutes, so a manual `sync` only makes a new head
+serve sooner.
 
 ## Smoke-test checklist
 
@@ -83,5 +103,7 @@ Verify before reporting success — a command's clean exit is not proof:
   security boundary — stop and report.
 
 The exact commands and full end-to-end procedures — the local-mirror
-production smoke test and the Windows/WSL proxy-and-tunnel test — are in the
-Smoke test sections of the two docs above.
+production smoke test and the VPS proxy-and-tunnel test — are in the
+Smoke test sections of the two docs above. Host details — services,
+tunnel, DNS, and rollback to megans or to WSL — are in the Host sections
+of the two docs.
