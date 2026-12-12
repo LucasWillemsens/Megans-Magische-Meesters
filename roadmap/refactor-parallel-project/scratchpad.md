@@ -1,3 +1,11 @@
+## 2026-12-12 — hosted-production-environment subgoal added (orchestrator)
+
+- User asked to extend the refactor goal with setting up a new hosted production environment for the refactored `magical masters` code to run in, distinct from the paintedpillars.com deployment of the current repo.
+- Added subgoal `hosted-production-environment` with acceptance criteria scoped to "an environment exists and is reachable/deployable independently" — left hosting location, deployment-manager reuse, and server checkout layout as open questions for the planner, since those are infra decisions not yet stated by the user.
+- Not merged into fresh-game-repository: that goal's deployment-source selector only lets production *choose* which repo to serve from; it does not stand up a place for `magical masters` to run. Kept as a separate subgoal so the selector and the hosting target can be planned/built independently.
+
+Parked question: none — the planner should ask the user directly for the hosting-location/deployment-manager choices listed in hosted-production-environment/description.txt when it plans this subgoal.
+
 ## 2026-11-28 — two-repository migration planning
 
 - Replaced the proposed second Django app inside this repository with two independent repository goals: shared scaffolding and a fresh game codebase. The view/template/parity goals now target the fresh game repository.

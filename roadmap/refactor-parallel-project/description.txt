@@ -7,3 +7,4 @@ The fresh game repository, `magical masters`, carries forward existing player-vi
 Subgoals:
 - [ ] scaffolding-repository
 - [ ] fresh-game-repository
+- [ ] hosted-production-environment
