@@ -1,3 +1,0 @@
-Move completed games and challenges into a dedicated history page for better post-game navigation.
-
-Includes: round-snapshot-log.

@@ -5,7 +5,7 @@ order). Update this file when you add or change a frontend testing method; it ex
 so the next agent iterates on working patterns instead of rediscovering them.
 
 There is NO real browser in this repo. "Frontend tests" are two layers, all in
-MMM/tests.py (no separate frontend runner, per AGENTS.md):
+MMM/tests.py (no separate frontend runner, per the scaffolding repository's AGENTS.md):
   A. Rendered-HTML end-to-end through the Django test client (real view render)
   B. Executing the real static JS files in node against a hand-rolled fake DOM
 JS/CSS source-text contract assertions (reading a static file and pinning its

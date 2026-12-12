@@ -133,12 +133,11 @@ ADMIN_EMAIL = env_value('MMM_ADMIN_EMAIL', 'paintedpillars@gmail.com')
 # unless MMM_DASHBOARD=1 opts in.
 DASHBOARD_ENABLED = env_flag('MMM_DASHBOARD', not DEBUG)
 
-# The repository the dashboard reports on and whose displayed files its
-# saves edit. Production's deployment environment points MMM_WORKING_REPO at
-# the canonical working repository, whose live files include uncommitted
-# work, so the deployed dashboard follows it; local and PR deployments
-# leave the variable unset and report on their own checkout.
-WORKING_REPO = env_path('MMM_WORKING_REPO', BASE_DIR)
+# The scaffolding repository (roadmap, rules, agents, tooling) the dashboard
+# reports on and whose displayed files its saves edit. By convention it is
+# checked out beside this game repository; MMM_WORKING_REPO overrides that,
+# and the dashboard shows empty sections when the checkout is absent.
+WORKING_REPO = env_path('MMM_WORKING_REPO', BASE_DIR.parent / 'authentic-software-engineering-platform')
 
 SESSION_COOKIE_SECURE = env_flag('MMM_SECURE_COOKIES', False)
 SESSION_COOKIE_HTTPONLY = False  # Set to True to prevent JavaScript access to cookies
