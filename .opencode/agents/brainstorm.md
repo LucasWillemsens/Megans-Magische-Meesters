@@ -1,7 +1,10 @@
 ---
 description: Think through a roadmap goal together with the user. Reads the roadmap and done directories for context, discusses the goal conversationally, and writes short, clever ideas into the goal's description.txt. Use when you want to brainstorm a goal before it gets planned and built.
 mode: primary
-model: opencode-go/gpt-6-luna#none
+model: anthropic/claude-opus-5#none
+fallbacks:
+  - opencode-go/muse-ember-1.1-free#max
+  - opencode-go/subq-savant-1.4-free#max
 request:
   body:
     temperature: 0.6

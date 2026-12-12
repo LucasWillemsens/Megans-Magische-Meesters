@@ -1,7 +1,10 @@
 ---
 description: Maintains the roadmap's memory files for finished work — consolidates a finished goal's scratchpad.md into the goal directory's lessons.md and deletes the scratchpad, cleans completed threads out of an ongoing goal's scratchpad the same way, or records PR-review findings as scratchpad notes, lesson log entries, and rule candidates. Use when a delegated goal has been implemented and verified, when a completed thread's notes must be cleaned from an ongoing goal's scratchpad, or when PR-review findings must be recorded into the memory ladder.
 mode: subagent
-model: opencode-go/gpt-6-luna#none
+model: anthropic/claude-opus-5#none
+fallbacks:
+  - opencode-go/muse-ember-1.1-free#max
+  - opencode-go/subq-savant-1.4-free#max
 request:
   body:
     temperature: 0.1

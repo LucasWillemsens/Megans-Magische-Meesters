@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import threading
@@ -22253,8 +22254,6 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                     )
 
     def _git_repo_with_open_changes(self, repo_root):
-        import subprocess
-
         def git(*arguments):
             completed = subprocess.run(
                 ("git", *arguments),
@@ -22269,20 +22268,41 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                 )
 
         git("init", "--quiet")
+        git("config", "user.name", "Probe Agent")
+        git("config", "user.email", "agent@example.com")
         git("add", ".")
-        git(
-            "-c", "user.name=Probe Fixture", "-c", "user.email=probe@example.com",
-            "commit", "--quiet", "-m", "Probe baseline",
-        )
+        git("commit", "--quiet", "-m", "Probe baseline")
         (repo_root / "STEERING.md").write_text(
             "Probe: steering note from before, now modified."
         )
         (repo_root / "untracked-probe.md").write_text("Probe: never committed.")
 
     def _fake_gh_cli(self, scratch, merge_log_path):
+        closed_at = (
+            datetime.now(clock_timezone.utc) - timedelta(hours=1)
+        ).strftime("%Y-%m-%dT%H:%M:%SZ")
         script_path = Path(scratch) / "fake-gh"
         script_path.write_text(
             "#!/bin/sh\n"
+            "case \"$*\" in *'--state closed'*)\n"
+            "  echo '[{\"number\": 39, \"title\": \"Probe the abandoned attempt\","
+            " \"url\": \"https://github.com/LucasWillemsens/Megans-Magische-Meesters/pull/39\","
+            " \"closedAt\": \"" + closed_at + "\", \"mergedAt\": null},"
+            " {\"number\": 38, \"title\": \"Probe the merged attempt\","
+            " \"url\": \"https://github.com/LucasWillemsens/Megans-Magische-Meesters/pull/38\","
+            " \"closedAt\": \"" + closed_at + "\", \"mergedAt\": \"" + closed_at + "\"}]'\n"
+            "  exit 0;;\n"
+            "*statusCheckRollup*)\n"
+            "  echo '[{\"number\": 41, \"title\": \"Probe the pull request panel\","
+            " \"url\": \"https://github.com/LucasWillemsens/Megans-Magische-Meesters/pull/41\","
+            " \"reviewDecision\": \"\", \"statusCheckRollup\": ["
+            "{\"name\": \"ci/test\", \"conclusion\": \"FAILURE\"},"
+            " {\"name\": \"ci/lint\", \"conclusion\": \"SUCCESS\"}]},"
+            " {\"number\": 42, \"title\": \"Probe the second pull request\","
+            " \"url\": \"https://github.com/LucasWillemsens/Megans-Magische-Meesters/pull/42\","
+            " \"reviewDecision\": \"CHANGES_REQUESTED\", \"statusCheckRollup\": []}]'\n"
+            "  exit 0;;\n"
+            "esac\n"
             "if [ \"$1\" = pr ] && [ \"$2\" = list ]; then\n"
             "  echo '[{\"number\": 41, \"title\": \"Probe the pull request panel\","
             " \"url\": \"https://github.com/LucasWillemsens/Megans-Magische-Meesters/pull/41\"},"
@@ -22339,7 +22359,137 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                     "gh_executable",
                     return_value=str(fake_gh),
                 ):
+                    def problems_panel(page_html):
+                        problems_dom = _BrowserDom(page_html).parse()
+
+                        def flat_text(element):
+                            return " ".join(problems_dom.text_of(element).split())
+
+                        def with_class(class_name, root=None):
+                            return [
+                                element
+                                for element, _ in problems_dom.elements(root)
+                                if class_name
+                                in (element["attributes"].get("class") or "").split()
+                            ]
+
+                        return {
+                            "clean": any(
+                                flat_text(element).startswith("No failure signals")
+                                for element in with_class("dashboardEmpty")
+                            ),
+                            "groups": [
+                                {
+                                    "text": re.sub(
+                                        r"\b[0-9a-f]{7,40} ", "", flat_text(group)
+                                    ),
+                                    "links": [
+                                        element["attributes"].get("href")
+                                        for element, _ in problems_dom.elements(group)
+                                        if element["tag"] == "a"
+                                    ],
+                                }
+                                for group in with_class("dashboardProblemGroup")
+                            ],
+                        }
+
+                    quiet_gh = Path(scratch) / "quiet-gh"
+                    quiet_gh.write_text("#!/bin/sh\necho '[]'\n")
+                    quiet_gh.chmod(0o755)
+                    with mock.patch.object(
+                        dashboard_data, "gh_executable", return_value=str(quiet_gh)
+                    ):
+                        clean_panel = problems_panel(
+                            self.client.get(dashboard_url).content.decode()
+                        )
+                    self.assertEqual(
+                        clean_panel,
+                        {"clean": True, "groups": []},
+                        "A day of only the agent's own commits and quiet pull requests"
+                        " says plainly that there are no failure signals.",
+                    )
+
+                    for author, subject in (
+                        ("Probe User", "Probe direct user fix"),
+                        ("Probe Agent", "Revert the probe baseline"),
+                    ):
+                        subprocess.run(
+                            [
+                                "git", "-c", f"user.name={author}",
+                                "-c", "user.email=probe@example.com",
+                                "commit", "--quiet", "--allow-empty", "-m", subject,
+                            ],
+                            cwd=working_repo,
+                            check=True,
+                        )
+                    with mock.patch.object(
+                        dashboard_data,
+                        "gh_executable",
+                        return_value=str(Path(scratch) / "absent-gh"),
+                    ):
+                        unavailable_response = self.client.get(dashboard_url)
+                    self.assertEqual(unavailable_response.status_code, 200)
+                    self.assertEqual(
+                        [
+                            group["text"]
+                            for group in problems_panel(
+                                unavailable_response.content.decode()
+                            )["groups"]
+                        ],
+                        [
+                            "PRs closed unmerged unavailable: absent-gh is not installed",
+                            "PRs with failing checks unavailable: absent-gh is not installed",
+                            "PRs with changes requested unavailable: absent-gh is not"
+                            " installed",
+                            'reverts Revert the probe baseline (Probe Agent)',
+                            "commits authored outside the agent identity (user direction"
+                            " arrived directly) Probe direct user fix (Probe User)",
+                        ],
+                        "Without gh the dashboard still renders, naming the pull-request"
+                        " signals unavailable while the git signals still report.",
+                    )
+
                     page = self.client.get(dashboard_url).content.decode()
+                    self.assertEqual(
+                        problems_panel(page)["groups"],
+                        [
+                            {
+                                "text": "PRs closed unmerged #39 Probe the abandoned attempt",
+                                "links": [
+                                    "https://github.com/LucasWillemsens"
+                                    "/Megans-Magische-Meesters/pull/39"
+                                ],
+                            },
+                            {
+                                "text": "PRs with failing checks #41 Probe the pull request"
+                                " panel (ci/test)",
+                                "links": [
+                                    "https://github.com/LucasWillemsens"
+                                    "/Megans-Magische-Meesters/pull/41"
+                                ],
+                            },
+                            {
+                                "text": "PRs with changes requested #42 Probe the second"
+                                " pull request",
+                                "links": [
+                                    "https://github.com/LucasWillemsens"
+                                    "/Megans-Magische-Meesters/pull/42"
+                                ],
+                            },
+                            {
+                                "text": 'reverts Revert the probe baseline (Probe Agent)',
+                                "links": [],
+                            },
+                            {
+                                "text": "commits authored outside the agent identity (user"
+                                " direction arrived directly) Probe direct user fix"
+                                " (Probe User)",
+                                "links": [],
+                            },
+                        ],
+                        "Each failure signal of the day is listed under its kind, every"
+                        " pull request linking its GitHub page; the merged one is no signal.",
+                    )
                     browser = _BrowserDom(page).parse()
                     sessions_section = browser.element_by_id("sessions")
 
@@ -22469,7 +22619,13 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             for child in section_flow
                             if child["tag"] == "h3"
                         ],
-                        ["Parked questions", "Sessions", "Token usage", "Pull requests"],
+                        [
+                            "Parked questions",
+                            "Problems",
+                            "Sessions",
+                            "Token usage",
+                            "Pull requests",
+                        ],
                         "The parked questions keep their place beneath the running"
                         " sessions, the listing and its token usage follow the prompt row,"
                         " and the open pull requests close the page beneath them.",

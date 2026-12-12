@@ -92,14 +92,19 @@ IDEA_CONTEXT_LINES_IN_CAPTURE_ORDER = (
 )
 
 
-def _rules_format():
-    spec = importlib.util.spec_from_file_location("mmm_rules_format", RULES_FORMAT_SCRIPT)
+SESSION_REPORT_SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "session_report.py"
+
+
+def _script_module(module_name, script_path):
+    spec = importlib.util.spec_from_file_location(module_name, script_path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
-rules_format = _rules_format()
+rules_format = _script_module("mmm_rules_format", RULES_FORMAT_SCRIPT)
+
+session_report = _script_module("mmm_session_report", SESSION_REPORT_SCRIPT)
 
 
 def working_repo():
@@ -875,6 +880,14 @@ def merge_pull_request(number_text):
 
 def gh_executable():
     return "gh"
+
+
+def failure_signals(max_age_hours=SESSION_LISTING_HOURS):
+    end_ms = int(now().timestamp() * 1000)
+    start_ms = end_ms - max_age_hours * 3600 * 1000
+    return session_report.failure_signals(
+        start_ms, end_ms, repo=working_repo(), gh_command=gh_executable()
+    )
 
 
 def production_deploy_command():

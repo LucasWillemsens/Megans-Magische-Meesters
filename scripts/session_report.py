@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Deterministic report of this repository's OpenCode agent sessions.
+"""Deterministic report of this repository's OpenCode agent sessions and failure signals;
+the PR signal lines are read live from gh, so only the git-derived lines repeat over a closed window.
 Usage:
     python3 scripts/session_report.py
     python3 scripts/session_report.py --date 2026-12-01
@@ -9,6 +10,7 @@ import argparse
 import base64
 import json
 import sqlite3
+import subprocess
 import sys
 import urllib.error
 import urllib.request
@@ -25,6 +27,12 @@ FAILURE_KINDS = {
     "permission.rejected": "permission denied",
     "tool.execution": "execution error",
 }
+
+COMMAND_TIMEOUT_SECONDS = 30
+
+FAILED_CHECK_CONCLUSIONS = {"FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "CANCELLED"}
+
+OUTSIDE_IDENTITY_LABEL = "commits authored outside the agent identity (user direction arrived directly)"
 
 
 def report_window(date_text):
@@ -157,11 +165,122 @@ def server_token_counts(session_ids):
     return counts
 
 
-def print_report(start_ms, end_ms, window_label, sessions):
+def failure_signals(start_ms, end_ms, repo=REPO_ROOT, gh_command="gh"):
+    """Objective failure signals of the window as ordered groups of
+    {label, entries: [{text, url}], unavailable}; never raises on a gh or git failure."""
+    closed_group = {"label": "PRs closed unmerged", "entries": [], "unavailable": ""}
+    failing_group = {"label": "PRs with failing checks", "entries": [], "unavailable": ""}
+    changes_group = {"label": "PRs with changes requested", "entries": [], "unavailable": ""}
+    revert_group = {"label": "reverts", "entries": [], "unavailable": ""}
+    outside_group = {"label": OUTSIDE_IDENTITY_LABEL, "entries": [], "unavailable": ""}
+
+    closed_output, closed_reason = _command_output(
+        [gh_command, "pr", "list", "--state", "closed",
+         "--json", "number,title,url,closedAt,mergedAt", "--limit", "50"],
+        repo,
+    )
+    closed_group["unavailable"] = closed_reason
+    for pull_request in json.loads(closed_output or "[]"):
+        closed_ms = _github_time_ms(pull_request.get("closedAt"))
+        if not pull_request.get("mergedAt") and closed_ms is not None and start_ms <= closed_ms < end_ms:
+            closed_group["entries"].append(_pull_request_entry(pull_request, ""))
+
+    open_output, open_reason = _command_output(
+        [gh_command, "pr", "list", "--state", "open",
+         "--json", "number,title,url,statusCheckRollup,reviewDecision", "--limit", "50"],
+        repo,
+    )
+    failing_group["unavailable"] = open_reason
+    changes_group["unavailable"] = open_reason
+    for pull_request in json.loads(open_output or "[]"):
+        failing_checks = [
+            check.get("name") or check.get("context") or "(unnamed check)"
+            for check in pull_request.get("statusCheckRollup") or []
+            if (check.get("conclusion") or check.get("state")) in FAILED_CHECK_CONCLUSIONS
+        ]
+        if failing_checks:
+            failing_group["entries"].append(
+                _pull_request_entry(pull_request, f" ({', '.join(failing_checks)})")
+            )
+        if pull_request.get("reviewDecision") == "CHANGES_REQUESTED":
+            changes_group["entries"].append(_pull_request_entry(pull_request, ""))
+
+    log_output, log_reason = _command_output(
+        ["git", "log", "--no-merges",
+         f"--since={datetime.fromtimestamp(start_ms / 1000).astimezone().isoformat()}",
+         f"--until={datetime.fromtimestamp(end_ms / 1000).astimezone().isoformat()}",
+         "--format=%h%x1f%an%x1f%ct%x1f%s"],
+        repo,
+    )
+    identity_output, identity_reason = _command_output(["git", "config", "user.name"], repo)
+    agent_identity = identity_output.strip()
+    revert_group["unavailable"] = log_reason
+    outside_group["unavailable"] = log_reason or identity_reason or (
+        "" if agent_identity else "git config user.name is unset"
+    )
+    for line in log_output.splitlines():
+        short_hash, author, commit_seconds, subject = line.split("\x1f", 3)
+        if not start_ms <= int(commit_seconds) * 1000 < end_ms:
+            continue
+        commit_entry = {"text": f"{short_hash} {subject} ({author})", "url": ""}
+        if subject.lower().startswith("revert"):
+            revert_group["entries"].append(commit_entry)
+        if agent_identity and author != agent_identity:
+            outside_group["entries"].append(commit_entry)
+    return [closed_group, failing_group, changes_group, revert_group, outside_group]
+
+
+def _command_output(command, repo):
+    try:
+        completed = subprocess.run(
+            command, cwd=repo, capture_output=True, text=True, timeout=COMMAND_TIMEOUT_SECONDS
+        )
+    except FileNotFoundError:
+        return "", f"{Path(command[0]).name} is not installed"
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return "", f"{Path(command[0]).name} failed: {error}"
+    if completed.returncode != 0:
+        reason = (completed.stderr or completed.stdout).strip().splitlines()
+        return "", (
+            f"{Path(command[0]).name} failed:"
+            f" {reason[0] if reason else f'exit {completed.returncode}'}"
+        )
+    return completed.stdout, ""
+
+
+def _github_time_ms(time_text):
+    if not time_text:
+        return None
+    return int(datetime.fromisoformat(time_text.replace("Z", "+00:00")).timestamp() * 1000)
+
+
+def _pull_request_entry(pull_request, detail):
+    return {
+        "text": f"#{pull_request['number']} {pull_request['title']}{detail}",
+        "url": pull_request["url"],
+    }
+
+
+def print_failure_signals(signal_groups):
+    print()
+    print("failure signals")
+    for group in signal_groups:
+        if group["unavailable"]:
+            print(f"  {group['label']}: unavailable: {group['unavailable']}")
+        elif not group["entries"]:
+            print(f"  {group['label']}: none")
+        else:
+            print(f"  {group['label']}: {len(group['entries'])}")
+            for entry in group["entries"]:
+                print(f"    {entry['text']}" + (f" — {entry['url']}" if entry["url"] else ""))
+
+
+def print_report(start_ms, end_ms, window_label, sessions, signal_groups):
     print(f"OpenCode session report — {REPO_ROOT}")
     print(f"window: {window_label}")
     print(f"window bounds: {_moment_text(start_ms)} — {_moment_text(end_ms)}")
     print(f"sessions: {len(sessions)}")
+    print_failure_signals(signal_groups)
     for session in sessions:
         _print_session_block(session)
     if sessions:
@@ -300,7 +419,7 @@ def main():
         session["parent_title"] = parent_titles.get(session["parent_id"], "")
         if session["id"] in (server_counts or {}):
             session["tokens"] = server_counts[session["id"]]
-    print_report(start_ms, end_ms, window_label, sessions)
+    print_report(start_ms, end_ms, window_label, sessions, failure_signals(start_ms, end_ms))
     return 0
 
 

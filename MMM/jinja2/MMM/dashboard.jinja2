@@ -355,6 +355,33 @@
         {% else %}
         <p class="dashboardEmpty">No questions are parked right now.</p>
         {% endif %}
+        <h3>Problems</h3>
+        {% if failureSignalsClean %}
+        <p class="dashboardEmpty">No failure signals in the last 24 hours — no pull request closed unmerged, failing checks, requested changes, reverts, or commits from outside the agent identity.</p>
+        {% else %}
+        <ul class="dashboardProblemList">
+            {% for group in failureSignals if group.entries or group.unavailable %}
+            <li class="dashboardProblemGroup">
+                <strong>{{ group.label }}</strong>
+                {% if group.unavailable %}
+                <span class="dashboardEmpty">unavailable: {{ group.unavailable }}</span>
+                {% else %}
+                <ul class="dashboardProblemList">
+                    {% for entry in group.entries %}
+                    <li class="dashboardProblem">
+                        {% if entry.url %}
+                        <a class="dashboardPullRequestLink" href="{{ entry.url }}">{{ entry.text }}</a>
+                        {% else %}
+                        {{ entry.text }}
+                        {% endif %}
+                    </li>
+                    {% endfor %}
+                </ul>
+                {% endif %}
+            </li>
+            {% endfor %}
+        </ul>
+        {% endif %}
         <div class="dashboardPromptRow">
             <div class="dashboardOperationalPanel" style="--panel-share: 1">
                 <h3>Steering</h3>

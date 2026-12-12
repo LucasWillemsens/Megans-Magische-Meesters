@@ -1,7 +1,10 @@
 ---
 description: Analyzes one code review comment on a pull request without changing code
 mode: all
-model: opencode-go/glm-5.3-flash#high
+model: anthropic/claude-opus-5#none
+fallbacks:
+  - opencode-go/muse-ember-1.1-free#max
+  - opencode-go/subq-savant-1.4-free#max
 permissions:
   - action: edit
     resource: "*"

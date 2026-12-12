@@ -70,6 +70,7 @@ def dashboard(request):
     prompt_error = request.GET.get("promptError", "")
     if prompt_error not in ("unreachable", "rejected"):
         prompt_error = ""
+    failure_signals = dashboard_data.failure_signals()
     merged_pull_request = request.GET.get("merged", "")
     if not merged_pull_request.isdigit():
         merged_pull_request = ""
@@ -95,6 +96,10 @@ def dashboard(request):
         "mergedPullRequest": merged_pull_request,
         "deployedProduction": request.GET.get("deployed", "") == "true",
         "parkedQuestions": parked_questions,
+        "failureSignals": failure_signals,
+        "failureSignalsClean": not any(
+            group["entries"] or group["unavailable"] for group in failure_signals
+        ),
         "replySessionId": request.GET.get("reply", ""),
         "tokenUsage": server_report["tokenUsage"],
         "usageLimits": server_report["usageLimits"],

@@ -1,7 +1,10 @@
 ---
 description: Independently challenges one material decision proposal for Megans Magische Meesters — reads the decision, its rejected alternatives, and the evidence in code, diff, and roadmap, then answers one disposition — approve and co-own, reject with evidence, or revise with directions. Use when an orchestrator routes a material decision — one that changes user-visible behavior, crosses a rule, or is costly to reverse — through independent review before execution or delivery.
 mode: subagent
-model: opencode-go/glm-5.3#max
+model: opencode-go/grok-4.7#medium
+fallbacks:
+  - opencode-go/muse-ember-1.1-free#max
+  - opencode-go/subq-savant-1.4-free#max
 request:
   body:
     temperature: 0.1

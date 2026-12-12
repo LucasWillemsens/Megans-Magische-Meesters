@@ -1,7 +1,10 @@
 ---
 description: Designs, creates, and reworks the OpenCode agent definitions in .opencode/agents/, their on-demand skills in .opencode/skills/, and the repo's rules framework in rules/ and rules.md. Use when the user asks to add or change an agent or skill, or to add or update a rule.
 mode: all
-model: opencode-go/glm-5.3#max
+model: anthropic/claude-opus-5#none
+fallbacks:
+  - opencode-go/muse-ember-1.1-free#max
+  - opencode-go/subq-savant-1.4-free#max
 request:
   body:
     temperature: 0.4

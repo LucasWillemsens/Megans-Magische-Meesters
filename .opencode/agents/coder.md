@@ -1,10 +1,10 @@
 ---
 description: Implements a direct code change for Megans Magische Meesters — a fix, refactor, or small adjustment described in the prompt, driven entirely by the coding skill. Use for on-demand coding tasks that do not need the planner agent.
 mode: subagent
-model: opencode-go/glm-5.3#max
-request:
-  body:
-    temperature: 0.4
+model: anthropic/claude-opus-5-5#medium
+fallbacks:
+  - opencode-go/muse-ember-1.1-free#max
+  - opencode-go/subq-savant-1.4-free#max
 permissions:
   - action: edit
     resource: "*"

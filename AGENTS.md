@@ -9,6 +9,11 @@
 - Testing is the art of having less: tests are not encouraged. When the work is done, check it actually solved the goal with one broad end-to-end test that only works if the goal is done; when touching tests, clean them up or merge them into more meaningful ones; unit tests are near-useless beyond the coding agent verifying itself. A test that is kept asserts what the user sees — rendered, observable behavior — never the literal text of sources or markup shells. The `coding` skill's Testing section carries the detail with good/bad exemplars.
 
 
+## Output
+
+- Keep every output as short as possible, including replies, reports, delegation briefs, and file prose: state results and decisions, not deliberation. Do not restate the task, narrate the steps taken, or repeat what a tool result already shows.
+- Work runs inside an orchestration where other agents review it: act decisively on the evidence you have and do not second-guess your own decisions. Still run the verification steps your instructions require. The critic, the orchestrator's verification step, and PR review do the doubting. An agent whose role is reviewing, such as the critic, still challenges the work it reviews.
+
 ## Memory
 - Insights bubble up between sessions through memory files co-located with the roadmap goals that produced them. Every agent reads the memory covering its scope before working and distills durable insights upward:
   - `roadmap/<goal-path>/scratchpad.md` — short-term working journal of one goal; sessions append one dated section (`## YYYY-MM-DD — what this session did`) with short bullets: state, discoveries, decisions, next. It holds live state only: when a work thread completes, the session that completed it distills durable insights into the lessons and deletes the thread's sections — the record of finished work is its materialized result, and git history preserves the rest.

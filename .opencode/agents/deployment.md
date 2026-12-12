@@ -1,7 +1,10 @@
 ---
 description: Operates the paintedpillars.com deployments for Megans Magische Meesters — runs scripts/production.py for production at www.paintedpillars.com and scripts/pr_environments.py for the per-PR test environments, verifies each result against the deployment skill's smoke-test checklist, and reports; also boots the WSL host infrastructure (Caddy proxy, cloudflared tunnel) after the PC/WSL host restarts via the server-boot skill. Use when the user asks to deploy production, check or stop the live site, sync, rebuild, or stop PR environments, or when the PC/WSL host was turned off or rebooted and public PR/production URLs return Cloudflare 530 or the tunnel/origin is unreachable.
 mode: all
-model: opencode-go/glm-5.3-flash#low
+model: anthropic/claude-opus-5#none
+fallbacks:
+  - opencode-go/muse-ember-1.1-free#max
+  - opencode-go/subq-savant-1.4-free#max
 request:
   body:
     temperature: 0.1

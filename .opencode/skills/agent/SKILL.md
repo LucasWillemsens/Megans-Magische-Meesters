@@ -23,7 +23,7 @@ Worked example — the task: create a platform agent, an agent owning this repo'
 
 - Its `description` names the project, the role, and the exact user triggers — implement a roadmap goal, make a direct code change, run the CI pipeline. The platform agent states its own scope and triggers the same way.
 - Its `mode: primary` plus `default_agent` in `opencode.json` shows how a session entry point is wired. The platform agent runs both ways, invoked directly and delegated to, so it takes `mode: all` — and making any agent the session default needs the user's approval to change `default_agent`.
-- Its model and temperature follow the work, not the domain: devops routes and verifies, so it runs cheap and cold (`glm-5.3-flash#low`, `0.1`); the platform agent authors files itself, so it flips strong and steady — the repo's platform agent `agent-engineer.md` lands on `glm-5.3#max`, `0.4`.
+- Its model and temperature follow the work, not the domain: devops routes and verifies, so it runs with reasoning off (`claude-opus-5#none`) and cold (`0.1`); only agents that write code — `coder.md` and `build.md` — reason (`claude-opus-5-5#medium`), and they set no temperature because Anthropic rejects one with thinking enabled. The platform agent authors prose, not code, so `agent-engineer.md` stays on `claude-opus-5#none`.
 - Its permissions answer its body's verbs — `subagent` to the planner/build/memory delegations, `todowrite` for subgoal tracking, `shell` for the `git status` check, `read`/`grep`/`glob` for finding goal files. The same test on the platform agent's verbs yields `edit` for agent and rules files, `shell` for validation commands, `read`/`grep`/`glob` for exploring the platform — and no `subagent` grant, because it works directly.
 - Its body shows the shape to reuse: identity paragraph, the routed workflows as a numbered list, per-workflow steps with exact `Task(...)` snippets and a verification step after every delegation, product decisions handed back to the user, and know-how needed only sometimes kept as bare skill pointers (CI, memory). The platform agent reuses the shape and ends with a pointer to the `agent` skill, which carries this contract so the file stays small.
 
@@ -34,6 +34,7 @@ Then read every rule whose scope covers the work — the `rules-management` skil
 - `description` — one or two sentences stating what the agent does and when to use it. It is the selection interface: OpenCode, the devops orchestrator, and the user pick agents by description alone.
 - `mode` — `primary` for user-facing entry agents, `subagent` for delegated workers, `all` when the agent must work both ways.
 - `model` and `request.body.temperature` — copy the existing agent whose work the new agent's work most resembles, unless the user specifies otherwise.
+- `fallbacks` — a repo convention, not an OpenCode field, which OpenCode ignores: an ordered list of free `opencode-go/*-free` models, always on their `#max` variant so the weaker free models reason as much as they can, for use when `model`'s provider hits its usage limit. Agents never check usage limits themselves. Copy the list from an existing agent.
 - `permissions` — grant every tool the body instructs the agent to use, deny the tools it must never use, and grant nothing the instructions never mention.
 
 ## Body

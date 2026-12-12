@@ -1,7 +1,10 @@
 ---
 description: Turns an agreed roadmap goal into an actionable, behavior-level implementation specification by checking project context, existing code, and tests, then updating the relevant description.txt files. Use when a roadmap item needs planning, clarification, or decomposition before implementation.
 mode: subagent
-model: opencode-go/gpt-6-luna#none
+model: anthropic/claude-opus-5#none
+fallbacks:
+  - opencode-go/muse-ember-1.1-free#max
+  - opencode-go/subq-savant-1.4-free#max
 request:
   body:
     temperature: 0.1
